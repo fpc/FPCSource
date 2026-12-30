@@ -105,7 +105,8 @@ Type
    ssUnevaluatedItems,
    ssUnevaluatedProperties,
    ssPropertyNames,
-   ssAdditionalProperties
+   ssAdditionalProperties,
+   ssAdditionalItems
   );
   TJSONSubschemas = set of TJSONSubschema;
 
@@ -296,7 +297,8 @@ const
     jskUnevaluatedItems,
     jskUnevaluatedProperties,
     jskPropertyNames,
-    jskAdditionalProperties
+    jskAdditionalProperties,
+    jskAdditionalItems
   );
 
   StringFormatValidatorNames : Array[TStringFormatValidator] of string = (

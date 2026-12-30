@@ -54,6 +54,17 @@ Type
   end;
 
 
+  // Validate one instance of a test case.
+  TSchemaValidatorFileTest = class(TSchemaFileTest)
+  Private
+    FIndex : Integer;
+  protected
+    function GetTestName: string; override;
+    procedure TestSchema; override;
+  Public
+    constructor Create(aTestDef : TTestDef; aIndex : Integer); reintroduce;
+  end;
+
   { TSchemaFileTests }
 
   TSchemaFileTests = class(TTestSuite)
@@ -82,17 +93,25 @@ Type
     procedure DoAddTestDef(aTest : TTestDef); override;
   end;
 
+  { TSchemaFileValidatorTests }
+
+  TSchemaFileValidatorTests = class(TSchemaFileTests)
+  protected
+    procedure DoAddTestDef(aTest : TTestDef); override;
+  end;
+
 
 Procedure RegisterTestFiles(const aDir : String);
 
 implementation
 
-uses fpjson.schema.loader,  fpjson.schema.reader, fpjson.schema.schema;
+uses fpjson, fpjson.schema.loader, fpjson.schema.reader, fpjson.schema.schema, fpjson.schema.validator;
 
 procedure RegisterTestFiles(const aDir: String);
 begin
   RegisterTest('Reader JSONSchema testsuite',TSchemaFileReaderTests.Create(aDir));
   RegisterTest('Loader JSONSchema testsuite',TSchemaFileLoaderTests.Create(aDir));
+  RegisterTest('Validator JSONSchema testsuite',TSchemaFileValidatorTests.Create(aDir));
 end;
 
 { TSchemaFileTest }
@@ -202,6 +221,52 @@ begin
   end;
 end;
 
+procedure TSchemaValidatorFileTest.TestSchema;
+
+var
+  S : TJSONSchema;
+  Loader : TJsonSchemaLoader;
+  Validator : TJSONSchemaValidator;
+  Instance : TJSONObject;
+
+begin
+  Loader:=Nil;
+  Validator:=Nil;
+  S:=TJSONSchema.Create;
+  try
+    Loader:=TJSONSChemaLoader.Create(Nil);
+    Loader.ReadFromJSON(S,TestDef.Schema);
+    Validator:=TJSONSchemaValidator.Create(Nil);
+    Instance:=TestDef.Tests.Objects[FIndex];
+    AssertEquals('Valid',Instance.Booleans['valid'],Validator.ValidateJSON(Instance.Elements['data'],S));
+  finally
+    Validator.Free;
+    Loader.Free;
+    S.Free;
+  end;
+end;
+
+constructor TSchemaValidatorFileTest.Create(aTestDef: TTestDef; aIndex: Integer);
+begin
+  Inherited Create(aTestDef);
+  FIndex:=aIndex;
+end;
+
+function TSchemaValidatorFileTest.GetTestName: string;
+begin
+  Result:=Inherited GetTestName+' : '+TestDef.Tests.Objects[FIndex].Get('description','');
+end;
+
+procedure TSchemaFileValidatorTests.DoAddTestDef(aTest: TTestDef);
+
+var
+  I : Integer;
+
+begin
+  if Assigned(aTest.Tests) then
+    For I:=0 to aTest.Tests.Count-1 do
+      AddTest(TSchemaValidatorFileTest.Create(aTest,I));
+end;
 
 procedure TSchemaFileTests.AddAllTests(const aDir: string);
 Var

@@ -16,12 +16,15 @@ type
     FFileName : String;
     FDescription: string;
     FSchema: TJSONData;
+    FTests: TJSONArray;
   Public
     constructor create (const aDescription : String; aSchema : TJSONData);
     destructor Destroy; override;
     Property FileName : String Read FFileName Write FFileName;
     Property Description : string read FDescription;
     Property Schema : TJSONData Read FSchema;
+    // Instances with their expected verdict, as in the official testsuite. Can be nil.
+    Property Tests : TJSONArray Read FTests Write FTests;
   end;
 
   { TTestDefs }
@@ -58,7 +61,13 @@ begin
   Descr:=aObj.Get('description','');
   Schema:=aObj.Extract('schema');
   if Schema<>Nil then
+    begin
     Result:=TTestDef.Create(Descr,Schema);
+    if aObj.Find('tests') is TJSONArray then
+      Result.Tests:=TJSONArray(aObj.Extract('tests'));
+    end
+  else
+    Result:=nil;
 end;
 
 function ExtractTestsFromStream(aStream: TStream; aList: TTestDefs; const aFileName : string = ''): Integer;
@@ -126,6 +135,7 @@ end;
 destructor TTestDef.Destroy;
 begin
   FreeAndNil(FSchema);
+  FreeAndNil(FTests);
   inherited Destroy;
 end;
 

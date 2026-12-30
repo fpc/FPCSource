@@ -42,6 +42,9 @@ Type
     Procedure SetSchemaJSON(const aJSON : TJSONStringType);
     Property Validator : TJSONSchemaValidator Read FValidator;
     Property Schema : TJSONSchema Read FSchema;
+
+  protected
+    procedure AssertInvalidJSON(const aSchema, aValid, aInvalid : String);
   Published
     Procedure TestHookup;
     Procedure TestAny;
@@ -89,11 +92,43 @@ Type
     Procedure TestOneOf;
     Procedure TestNot;
     Procedure TestRef;
+    Procedure TestAdditionalPropertiesDeclared;
+    Procedure TestAdditionalPropertiesExtra;
+    Procedure TestEarlierErrorIsKept;
+    Procedure TestRefTargetIsChecked;
+    Procedure TestRefInProperty;
+    Procedure TestRefNestedDefinitions;
+    Procedure TestMinContainsReader;
+    Procedure TestMinContainsLoader;
+    Procedure TestMessagesOfRefInPrefixItems;
+    Procedure TestTupleItems;
+    Procedure TestItemsArrayOfOne;
+    Procedure TestAdditionalItems;
+    Procedure TestAdditionalItemsWithoutTuple;
+    Procedure TestTupleItemsLoader;
+    Procedure TestTupleItemsWriter;
+    Procedure TestDependenciesDraft7;
+    Procedure TestConstIgnoresKeyOrder;
+    Procedure TestEnumComparesNumbers;
+    Procedure TestZeroLimits;
+    Procedure TestElseWithoutThen;
+    Procedure TestIntegerType;
+    Procedure TestStringLengthInCharacters;
+    Procedure TestMultipleOfFraction;
+    Procedure TestUniqueItemsIgnoresKeyOrder;
+    Procedure TestDependentSchemasOnObject;
+    Procedure TestUnevaluatedProperties;
+    Procedure TestUnevaluatedPropertiesSeeAllOf;
+    Procedure TestUnevaluatedPropertiesIgnoreFailedBranch;
+    Procedure TestUnevaluatedPropertiesSeeIfWithoutThen;
+    Procedure TestUnevaluatedPropertiesIgnoreNot;
+    Procedure TestUnevaluatedItems;
+    Procedure TestUnevaluatedItemsSeeContains;
   end;
 
 implementation
 
-uses fpjson.schema.reader;
+uses jsonparser, fpjson.schema.reader, fpjson.schema.loader, fpjson.schema.writer;
 
 Const
   SJSONNull        = 'null';
@@ -713,6 +748,287 @@ procedure TTestSchemaValidator.AssertValid(const Msg: String; aJSON: TJSONData);
 begin
   FValidator.Reset;
   AssertTrue(Msg,FValidator.ValidateJSON(aJSON,Schema));
+end;
+
+procedure TTestSchemaValidator.TestAdditionalPropertiesDeclared;
+begin
+  SetSchemaJSON('{"properties":{"a":{}},"additionalProperties":false}');
+  AssertValid('Declared key','{"a":1}');
+end;
+
+procedure TTestSchemaValidator.TestAdditionalPropertiesExtra;
+begin
+  SetSchemaJSON('{"properties":{"a":{}},"additionalProperties":{"type":"string"}}');
+  AssertValid('Extra key of the right type','{"a":1,"b":"x"}');
+  AssertInValid('Extra key of the wrong type','{"b":1}');
+  AssertInValid('Key differing in case is an extra key','{"A":1}');
+end;
+
+procedure TTestSchemaValidator.TestEarlierErrorIsKept;
+begin
+  SetSchemaJSON('{"properties":{"a":{"type":"string"},"b":{"type":"string"}}}');
+  AssertInValid('Error before a valid property','{"a":1,"b":"x"}');
+end;
+
+procedure TTestSchemaValidator.TestRefTargetIsChecked;
+begin
+  SetSchemaJSON('{"$defs":{"s":{"type":"string"}},"$ref":"#/$defs/s"}');
+  AssertValid('String','"x"');
+  AssertInValid('Number','1');
+end;
+
+procedure TTestSchemaValidator.TestRefInProperty;
+begin
+  SetSchemaJSON('{"definitions":{"s":{"type":"string"}},"properties":{"a":{"$ref":"#/definitions/s"}}}');
+  AssertValid('String','{"a":"x"}');
+  AssertInValid('Number','{"a":1}');
+end;
+
+procedure TTestSchemaValidator.TestRefNestedDefinitions;
+begin
+  SetSchemaJSON('{"definitions":{"o":{"properties":{"s":{"type":"string"}}}},"$ref":"#/definitions/o/properties/s"}');
+  AssertInValid('Number','1');
+  AssertValid('String','"x"');
+end;
+
+procedure TTestSchemaValidator.TestMinContainsReader;
+begin
+  SetSchemaJSON('{"contains":{"const":1},"minContains":2}');
+  AssertValid('Two matches','[1,1]');
+  AssertInValid('One match','[1]');
+end;
+
+procedure TTestSchemaValidator.TestMinContainsLoader;
+
+var
+  Loader : TJsonSchemaLoader;
+  Data : TJSONData;
+
+begin
+  Loader:=Nil;
+  Data:=GetJSON('{"contains":{"const":1},"minContains":2}');
+  try
+    Loader:=TJsonSchemaLoader.Create(Nil);
+    Loader.ReadFromJSON(Schema,Data);
+  finally
+    Loader.Free;
+    Data.Free;
+  end;
+  AssertValid('Two matches','[1,1]');
+  AssertInValid('One match','[1]');
+end;
+
+procedure TTestSchemaValidator.TestMessagesOfRefInPrefixItems;
+begin
+  // Several messages are moved from one list to another here.
+  SetSchemaJSON('{"$defs":{"o":{"type":"object"}},"prefixItems":[{"$ref":"#/$defs/o"},{"$ref":"#/$defs/o"}]}');
+  AssertValid('Two objects','[{},{}]');
+  AssertInValid('Second is a number','[{},1]');
+end;
+
+procedure TTestSchemaValidator.TestUnevaluatedProperties;
+begin
+  SetSchemaJSON('{"properties":{"a":{}},"unevaluatedProperties":false}');
+  AssertValid('{"a":1}','{"a":1}');
+  AssertInValid('{"a":1,"b":2}','{"a":1,"b":2}');
+end;
+
+procedure TTestSchemaValidator.TestUnevaluatedPropertiesSeeAllOf;
+begin
+  SetSchemaJSON('{"allOf":[{"properties":{"a":{}}}],"unevaluatedProperties":false}');
+  AssertValid('{"a":1}','{"a":1}');
+  AssertInValid('{"a":1,"b":2}','{"a":1,"b":2}');
+end;
+
+procedure TTestSchemaValidator.TestUnevaluatedPropertiesIgnoreFailedBranch;
+begin
+  SetSchemaJSON('{"anyOf":[{"properties":{"a":{"type":"string"}}},{"properties":{"b":{}}}],"unevaluatedProperties":false}');
+  AssertValid('{"b":1}','{"b":1}');
+  AssertInValid('{"a":1,"b":2}','{"a":1,"b":2}');
+end;
+
+procedure TTestSchemaValidator.TestUnevaluatedPropertiesSeeIfWithoutThen;
+begin
+  SetSchemaJSON('{"if":{"properties":{"a":{}}},"unevaluatedProperties":false}');
+  AssertValid('{"a":1}','{"a":1}');
+  AssertInValid('{"b":1}','{"b":1}');
+end;
+
+procedure TTestSchemaValidator.TestUnevaluatedPropertiesIgnoreNot;
+begin
+  SetSchemaJSON('{"not":{"not":{"properties":{"a":{}}}},"unevaluatedProperties":false}');
+  AssertValid('{}','{}');
+  AssertInValid('{"a":1}','{"a":1}');
+end;
+
+procedure TTestSchemaValidator.TestUnevaluatedItems;
+begin
+  SetSchemaJSON('{"prefixItems":[{}],"unevaluatedItems":false}');
+  AssertValid('[1]','[1]');
+  AssertInValid('[1,2]','[1,2]');
+end;
+
+procedure TTestSchemaValidator.TestUnevaluatedItemsSeeContains;
+begin
+  SetSchemaJSON('{"contains":{"const":1},"unevaluatedItems":false}');
+  AssertValid('[1,1]','[1,1]');
+  AssertInValid('[1,2]','[1,2]');
+end;
+
+procedure TTestSchemaValidator.TestDependentSchemasOnObject;
+begin
+  SetSchemaJSON('{"dependentSchemas":{"a":{"required":["b"]}}}');
+  AssertValid('Both','{"a":1,"b":2}');
+  AssertValid('No trigger','{"c":1}');
+  AssertInValid('Required by a','{"a":1}');
+end;
+
+procedure TTestSchemaValidator.TestTupleItems;
+begin
+  SetSchemaJSON('{"items":[{"type":"string"},{"type":"number"}]}');
+  AssertValid('Each position its own schema','["a",1,true]');
+  AssertValid('Shorter than the tuple','["a"]');
+  AssertInValid('Swapped','[1,"a"]');
+end;
+
+procedure TTestSchemaValidator.TestItemsArrayOfOne;
+begin
+  SetSchemaJSON('{"items":[{"type":"string"}]}');
+  AssertValid('Only the first item is constrained','["a",1]');
+  AssertInValid('First item','[1]');
+end;
+
+procedure TTestSchemaValidator.TestAdditionalItems;
+begin
+  SetSchemaJSON('{"additionalItems":false,"items":[{"type":"string"}]}');
+  AssertValid('Tuple only','["a"]');
+  AssertInValid('One more','["a","b"]');
+end;
+
+procedure TTestSchemaValidator.TestAdditionalItemsWithoutTuple;
+begin
+  SetSchemaJSON('{"items":{"type":"string"},"additionalItems":{"type":"number"}}');
+  AssertValid('additionalItems is ignored','["a","b"]');
+end;
+
+procedure TTestSchemaValidator.TestTupleItemsLoader;
+
+var
+  Loader : TJsonSchemaLoader;
+  Data : TJSONData;
+
+begin
+  Loader:=Nil;
+  Data:=GetJSON('{"items":[{"type":"string"}],"additionalItems":{"type":"number"}}');
+  try
+    Loader:=TJsonSchemaLoader.Create(Nil);
+    Loader.ReadFromJSON(Schema,Data);
+  finally
+    Loader.Free;
+    Data.Free;
+  end;
+  AssertValid('String then numbers','["a",1,2]');
+  AssertInValid('String among the rest','["a","b"]');
+end;
+
+procedure TTestSchemaValidator.TestTupleItemsWriter;
+
+const
+  Source = '{"items":[{"type":"string"}],"additionalItems":false,"allOf":[{"type":"array"},{"maxItems":1}]}';
+
+var
+  Writer : TJSONSchemaWriterJSON;
+  Data : TJSONData;
+
+begin
+  SetSchemaJSON(Source);
+  Writer:=Nil;
+  Data:=Nil;
+  try
+    Writer:=TJSONSchemaWriterJSON.Create(Nil);
+    Data:=Writer.WriteSchema(Schema);
+    FreeAndNil(FSchema);
+    FSchema:=TJSONSchema.Create;
+    SetSchemaJSON(Data.AsJSON);
+  finally
+    Data.Free;
+    Writer.Free;
+  end;
+  AssertValid('One string','["a"]');
+  AssertInValid('Two elements','["a","b"]');
+  AssertInValid('Not a string','[1]');
+end;
+
+procedure TTestSchemaValidator.AssertInvalidJSON(const aSchema, aValid, aInvalid: String);
+begin
+  // The reader adds to what the schema holds already.
+  FreeAndNil(FSchema);
+  FSchema:=TJSONSchema.Create;
+  SetSchemaJSON(aSchema);
+  AssertValid(aSchema+' should accept '+aValid,aValid);
+  AssertInValid(aSchema+' should reject '+aInvalid,aInvalid);
+end;
+
+procedure TTestSchemaValidator.TestDependenciesDraft7;
+begin
+  SetSchemaJSON('{"$schema":"http://json-schema.org/draft-07/schema#",'
+    +'"dependencies":{"a":["b"],"c":{"required":["d"]}}}');
+  AssertValid('satisfied','{"a":1,"b":2,"c":3,"d":4}');
+  AssertInValid('array form','{"a":1}');
+  AssertInValid('schema form','{"c":1}');
+end;
+
+procedure TTestSchemaValidator.TestConstIgnoresKeyOrder;
+begin
+  AssertInvalidJSON('{"const":{"a":1,"b":[1.0]}}','{"b":[1],"a":1.0}','{"a":1,"b":[2]}');
+end;
+
+procedure TTestSchemaValidator.TestEnumComparesNumbers;
+begin
+  AssertInvalidJSON('{"enum":[1.0,[2],null]}','1','"1"');
+end;
+
+procedure TTestSchemaValidator.TestZeroLimits;
+begin
+  AssertInvalidJSON('{"maximum":0}','0','1');
+  AssertInvalidJSON('{"minimum":0}','0','-1');
+  AssertInvalidJSON('{"exclusiveMaximum":0}','-1','0');
+  AssertInvalidJSON('{"exclusiveMinimum":0}','1','0');
+  AssertInvalidJSON('{"maxLength":0}','""','"a"');
+  AssertInvalidJSON('{"maxItems":0}','[]','[1]');
+  AssertInvalidJSON('{"maxProperties":0}','{}','{"a":1}');
+  AssertInvalidJSON('{"contains":{"type":"integer"},"maxContains":0,"minContains":0}','[]','[1]');
+end;
+
+procedure TTestSchemaValidator.TestElseWithoutThen;
+begin
+  AssertInvalidJSON('{"if":{"type":"integer"},"else":{"type":"string"}}','"a"','true');
+end;
+
+procedure TTestSchemaValidator.TestIntegerType;
+begin
+  AssertInvalidJSON('{"type":"integer"}','10000000000','1.5');
+  AssertInvalidJSON('{"type":"integer"}','1.0','"1"');
+  AssertInvalidJSON('{"not":{"type":["integer","boolean"]}}','"a"','true');
+end;
+
+procedure TTestSchemaValidator.TestStringLengthInCharacters;
+begin
+  // Two characters, four bytes.
+  AssertInvalidJSON('{"maxLength":2}','"\u00e9\u00e9"','"abc"');
+  AssertInvalidJSON('{"minLength":2}','"ab"','"\u00e9"');
+end;
+
+procedure TTestSchemaValidator.TestMultipleOfFraction;
+begin
+  AssertInvalidJSON('{"multipleOf":0.0001}','0.0075','0.00751');
+  AssertInvalidJSON('{"multipleOf":2}','1000000000000000','1000000000000001');
+  AssertInvalidJSON('{"multipleOf":0.5}','1.5','1e308');
+end;
+
+procedure TTestSchemaValidator.TestUniqueItemsIgnoresKeyOrder;
+begin
+  AssertInvalidJSON('{"uniqueItems":true}','[1,"1",true]','[{"a":1,"b":2},{"b":2,"a":1}]');
 end;
 
 initialization

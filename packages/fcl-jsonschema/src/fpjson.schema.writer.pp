@@ -36,6 +36,7 @@ Type
     FWriter : TAbstractJSONWriter;
   Protected
     Procedure WriteProperty(const aName : TJSONStringType; aValue : TSchemaDependentRequiredList);
+    Procedure WriteDependencies(aSchema : TJSONSchema);
     Procedure WriteProperty(const aName : TJSONStringType; aValue : TJSONSchemaVocabularyList);
     Procedure WriteProperty(const aName : TJSONStringType; aValue : TSchemaSimpleTypes);
     procedure WriteProperty(const aName: TJSONStringType; aValue: TJSONSchema);
@@ -64,6 +65,8 @@ Type
   end;
 
 implementation
+
+uses fpjson.schema.consts;
 
 { TJSONSchemaWriter }
 
@@ -106,13 +109,15 @@ begin
   if AllowAsObject and (aValue.Count=1) then
     DoWriteSchema(aValue.Schemas[0])
   else
+    begin
+    FWriter.StartArray;
     for I:=0 to aValue.Count-1 do
       begin
-      FWriter.StartArray;
       FWriter.NextElement;
       DoWriteSchema(aValue.Schemas[i]);
-      FWriter.EndArray;
       end;
+    FWriter.EndArray;
+    end;
   FWriter.EndProperty;
 end;
 
@@ -138,6 +143,29 @@ begin
     EndObject;
     EndProperty;
     end;
+end;
+
+procedure TJSONSchemaWriter.WriteDependencies(aSchema: TJSONSchema);
+
+var
+  I : Integer;
+  D : TSchemaDependentRequired;
+
+begin
+  FWriter.StartProperty(SJKWDependencies);
+  FWriter.StartObject;
+  For I:=0 to aSchema.Validations.DependentRequired.Count-1 do
+    begin
+    D:=aSchema.Validations.DependentRequired[I];
+    FWriter.StartProperty(D.Name);
+    FWriter.WriteValue(D.Required);
+    FWriter.EndProperty;
+    end;
+  if aSchema.HasKeywordData(jskDependentSchemas) then
+    For I:=0 to aSchema.DependentSchemas.Count-1 do
+      WriteProperty(aSchema.DependentSchemas[I].Name,aSchema.DependentSchemas[I]);
+  FWriter.EndObject;
+  FWriter.EndProperty;
 end;
 
 procedure TJSONSchemaWriter.WriteProperty(const aName: TJSONStringType; aValue: TJSONSchemaVocabularyList);
@@ -233,8 +261,8 @@ begin
         jskMaxLength : W.WriteProperty(PropName,aSchema.Validations.MaxLength);
         jskMinLength : W.WriteProperty(PropName,aSchema.Validations.MinLength);
         jskPattern : W.WriteProperty(PropName,aSchema.Validations.Pattern);
-        // jskAdditionalItems : WriteProperty(PropName,aSchema.Validations.AdditionalItems);
-        jskItems : WriteProperty(PropName,aSchema.Items,true);
+        jskAdditionalItems : WriteProperty(PropName,aSchema.AdditionalItems);
+        jskItems : WriteProperty(PropName,aSchema.Items,not aSchema.ItemsIsArray);
         jskPrefixItems : WriteProperty(PropName,aSchema.PrefixItems);
         jskMaxItems : W.WriteProperty(PropName,aSchema.Validations.MaxItems);
         jskMinItems : W.WriteProperty(PropName,aSchema.Validations.MinItems);
@@ -248,9 +276,12 @@ begin
         jskProperties : WriteListAsObject(PropName,aSchema.Properties);
         jskPatternProperties: WriteProperty(PropName,aSchema.PatternProperties);
         jskPropertyNames : WriteProperty(PropName,aSchema.PropertyNames);
-        jskDependentSchemas : WriteProperty(PropName,aSchema.DependentSchemas);
-
-        jskDependentRequired : WriteProperty(PropName,aSchema.Validations.DependentRequired);
+        jskDependentSchemas :
+          if not aSchema.LegacyDependencies then
+            WriteProperty(PropName,aSchema.DependentSchemas);
+        jskDependentRequired :
+          if not aSchema.LegacyDependencies then
+            WriteProperty(PropName,aSchema.Validations.DependentRequired);
         jskEnum: W.WriteProperty(PropName,aSchema.Validations.Enum);
         jskType : WriteProperty(PropName,aSchema.Validations.Types);
 
@@ -280,6 +311,8 @@ begin
         jskVocabulary : WriteProperty(PropName,aSchema.Vocabulary);
         end;
         end;
+    if aSchema.LegacyDependencies then
+      WriteDependencies(aSchema);
     W.EndObject;
     end;
 end;

@@ -53,6 +53,8 @@ begin
 end;
 
 begin
+  // Without this, the parser loses characters outside the system code page.
+  SetMultiByteConversionCodePage(CP_UTF8);
   DefaultFormat := fPlain;
   DefaultRunAllTests := True;
   Application := TMyTestRunner.Create(nil);

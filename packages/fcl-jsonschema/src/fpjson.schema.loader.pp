@@ -76,6 +76,8 @@ Type
     procedure ReadSchemaObject(aObject : TJSONObject; ASchema: TJsonSchema);
   public
     procedure ReadFromJSON(aSchema: TJSONSchema; aJSONData : TJSONData);
+    // The draft-07 "dependencies" keyword: aData is an object with string arrays and schemas.
+    procedure ReadDependencies(aSchema: TJSONSchema; aData : TJSONData);
   Published
     property OnUnknownKeyword : TLoadKeyWordHandler read FOnUnknownKeyword Write FOnUnknownKeyword;
     property Options : TSchemaLoadOptions Read FOptions Write FOptions;
@@ -256,6 +258,7 @@ begin
     end;
   jtArray:
     begin
+    ASchema.ItemsIsArray:=True;
     ReadSchemaArray(aData, ASchema, ASchema.Items);
     end;
   else
@@ -313,6 +316,30 @@ begin
     end;
 end;
 
+procedure TJsonSchemaLoader.ReadDependencies(aSchema: TJSONSchema; aData : TJSONData);
+
+var
+  Enum : TJSONEnum;
+  Item : TSchemaDependentRequired;
+  Child : TJSONSchema;
+
+begin
+  CheckType(aData,jtObject);
+  aSchema.LegacyDependencies:=True;
+  for Enum in TJSONObject(aData) do
+    if Enum.Value.JSONType=jtArray then
+      begin
+      Item:=aSchema.Validations.DependentRequired.AddDependent(Enum.Key);
+      ReadStringArray(Enum.Value,Item.Required);
+      end
+    else
+      begin
+      Child:=aSchema.CreateChildSchema(Enum.Key);
+      aSchema.DependentSchemas.Add(Child);
+      ReadSchema(Enum.Value,Child);
+      end;
+end;
+
 procedure TJsonSchemaLoader.ReadVocabulary(aData : TJSONData; aSchema: TJSONSchema);
 
 var
@@ -368,7 +395,7 @@ begin
       jskMaxProperties: ASchema.Validations.MaxProperties := ReadPositiveInteger(aData);
       jskMinProperties: ASchema.Validations.MinProperties := ReadPositiveInteger(aData);
       jskMaxContains : aSchema.Validations.MaxContains:=ReadPositiveInteger(aData);
-      jskMinContains : aSchema.Validations.MaxContains:=ReadPositiveInteger(aData);
+      jskMinContains : aSchema.Validations.MinContains:=ReadPositiveInteger(aData);
       jskUniqueItems: ASchema.Validations.UniqueItems := ReadBoolean(aData);
       jskExclusiveMaximum: ASchema.Validations.ExclusiveMaximum := ReadNumber(aData);
       jskExclusiveMinimum: ASchema.Validations.ExclusiveMinimum := ReadNumber(aData);
@@ -377,7 +404,7 @@ begin
       jskItems: ReadItems(aData,ASchema);
       jskPrefixItems: ReadSchemaArray(aData,aSchema,aSchema.PrefixItems);
       // For backwards compatibility
-      jskAdditionalItems: ReadItems(aData,aSchema);
+      jskAdditionalItems: ReadSchema(aData,ASchema.AdditionalItems);
       jskAdditionalProperties: ReadSchema(aData,ASchema.AdditionalProperties);
       jskPattern: ASchema.Validations.Pattern := ReadString(aData);
       jskPatternProperties: ReadNamedSchemas(aData,aSchema,ASchema.PatternProperties);
@@ -411,7 +438,9 @@ begin
         Info.Schema:=aSchema;
         Info.Value:=Enum.Value;
         if not HandleUnknownKeyWord(Info) then
-          if Not (loSkipUnknownProperties in Options) then
+          if (Enum.Key=SJKWDependencies) and (aData.JSONType=jtObject) then
+            ReadDependencies(aSchema,aData)
+          else if Not (loSkipUnknownProperties in Options) then
             aSchema.UnknownKeywordData.Add(Info.Keyword,Info.Value.Clone);
         end;
       end;

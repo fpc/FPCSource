@@ -32,7 +32,7 @@ Type
   TValidationMessageType = (vmtInfo,vmtWarning,vmtError);
   TValidationMessageTypes = set of TValidationMessageType;
 
-  { TValidationMessageTypeHelper }
+{ TValidationMessageTypeHelper }
 
   TValidationMessageTypeHelper = type helper for TValidationMessageType
   private
@@ -89,6 +89,14 @@ Type
     FLastArr : TJSONArray;
     FLastContains : TJSONSchema;
     FLastContainsCount : Integer;
+    // Pairs of referenced schema and instance being validated, to stop reference loops.
+    FActiveRefs : TFPList;
+    // Names or indexes of the members of FEvaluatedData that the current schema has looked at.
+    FEvaluated : TStringList;
+    FEvaluatedData : TJSONData;
+    function IsEvaluated(const aKey : String) : Boolean;
+    procedure ValidateMember(const aKey : String; aJSON : TJSONData; aSchema : TJSONSchema);
+    procedure ValidateRef(aJSON : TJSONData; aTarget : TJSONSchema);
     procedure CleanUpValidation;
     function GetCurrentPath: String;
   protected
@@ -113,7 +121,7 @@ Type
     function CheckNumerical(aJSON: TJSONData; aSchema: TJSONSchema; aKeyword: TJSONSchemaKeyword): Boolean; virtual;
     // Array value checks
     function CheckArray(aJSON: TJSONData; aSchema: TJSONSchema; aKeyword: TJSONSchemaKeyword): Boolean; virtual;
-    function CheckArrayItems(Arr: TJSONArray; aStart: Integer; aItems: TJSONSchemaList): Integer; virtual;
+    function CheckArrayItems(Arr: TJSONArray; aStart: Integer; aSchema: TJSONSchema): Integer; virtual;
     function CheckArrayPrefixItems(Arr: TJSONArray; aItems: TJSONSchemaList): Integer; virtual;
     function CheckArrayUniqueItems(Arr: TJSONArray): Integer; virtual;
     function GetArrayContainsCount(Arr: TJSONArray; aContains: TJSONSchema): Integer; virtual;
@@ -141,6 +149,10 @@ Type
      //
     function ResolveSchema(aSchema: TJSONSchema): TJSONSchema; virtual;
 
+    procedure MarkEvaluated(const aKey : String);
+    // unevaluatedItems and unevaluatedProperties. Must run after all other keywords.
+    procedure CheckUnevaluated(aJSON : TJSONData; aSchema : TJSONSchema); virtual;
+
     procedure DoValidateJSON(aJSON : TJSONData; aSchema : TJSONSchema); virtual;
     property CurrentPath : String Read GetCurrentPath;
   Public
@@ -164,6 +176,39 @@ uses
   {$ENDIF}
   ;
 
+
+  // The number of code points in a UTF-8 string.
+function CharacterCount(const aValue : String) : SizeInt;
+
+var
+  I : Integer;
+
+begin
+  Result:=0;
+  For I:=1 to Length(aValue) do
+    if (Ord(aValue[I]) and $C0)<>$80 then
+      Inc(Result);
+end;
+
+// Whether aValue is a whole multiple of aFactor, allowing for rounding in the division.
+function IsMultipleOf(aValue, aFactor, aEpsilon : Double) : Boolean;
+
+var
+  Quotient,Distance : Double;
+
+begin
+  try
+    Quotient:=aValue/aFactor;
+    Distance:=Abs(Frac(Quotient));
+    if Distance>0.5 then
+      Distance:=1-Distance;
+    // About two units in the last place of the quotient.
+    Result:=Distance<=aEpsilon+Abs(Quotient)*4e-16;
+  except
+    on EMathError do
+      Result:=False;
+  end;
+end;
 
 { TValidationMessageTypeHelper }
 
@@ -221,12 +266,12 @@ procedure TValidationMessageList.AddMessages(aList: TValidationMessageList);
 
 var
   Msg : TValidationMessage;
-  I : Integer;
 
 begin
-  For I:=0 to aList.Count-1 do
+  // Extract shrinks the list: always take the first one.
+  While aList.Count>0 do
     begin
-    Msg:=aList.Extract(aList[i]) as TValidationMessage;
+    Msg:=aList.Extract(aList[0]) as TValidationMessage;
     Add(Msg);
     end;
 end;
@@ -403,17 +448,15 @@ begin
     exit;
   Found:=False;
   for St in aSchema.Validations.Types do
-    if st<>sstNone then
-      begin
-      if st=sstAny then
-        Found:=True
-      else
-        begin
-        Found:=Found or (aJSON.JSONType=JSONTypes[st]);
-        if Found and (ST=sstInteger) then
-          Found:=TJSONNumber(aJSON).NumberType=ntInteger;
-        end;
-      end;
+    case St of
+      sstNone : ;
+      sstAny : Found:=True;
+      // 1.0 is an integer too.
+      sstInteger : Found:=Found or ((aJSON.JSONType=jtNumber) and
+        ((TJSONNumber(aJSON).NumberType<>ntFloat) or (Frac(aJSON.AsFloat)=0)));
+    else
+      Found:=Found or (aJSON.JSONType=JSONTypes[St]);
+    end;
   if not Found then
     AddMessage(aSchema,jskType,vmtError,Format(SErrTypeMismatch,[JSONTypeName(aJSON.JSONType),aSchema.Validations.Types.AsString]));
   Result:=Found;
@@ -453,12 +496,12 @@ begin
   case aKeyword of
     jskMinLength :
       begin
-      Ok:=Length(sCheck)>=aSchema.Validations.MinLength;
+      Ok:=CharacterCount(sCheck)>=aSchema.Validations.MinLength;
       sCond:=IntToStr(aSchema.Validations.MinLength);
       end;
     jskMaxLength :
       begin
-      Ok:=Length(sCheck)<=aSchema.Validations.MaxLength;
+      Ok:=CharacterCount(sCheck)<=aSchema.Validations.MaxLength;
       sCond:=IntToStr(aSchema.Validations.MaxLength);
       end;
     jskPattern:
@@ -489,7 +532,7 @@ function TJSONSchemaValidator.CheckNumerical(aJSON: TJSONData; aSchema: TJSONSch
 
 var
   OK : Boolean;
-  Tmp,TValue,CondValue : double;
+  TValue,CondValue : double;
 begin
   if aJSON.JSONType<>jtNumber then
     begin
@@ -501,8 +544,7 @@ begin
     jskMultipleOf :
        begin
        CondValue:=aschema.Validations.MultipleOf;
-       Tmp:=TValue/CondValue;
-       OK:=Frac(Tmp)<Epsilon;
+       OK:=IsMultipleOf(TValue,CondValue,Epsilon);
        end;
     jskMaximum :
        begin
@@ -534,30 +576,22 @@ function TJSONSchemaValidator.CheckArrayUniqueItems(Arr : TJSONArray) : Integer;
 // Return index of element that does not correspond.
 
 var
-  S : TJSONStringType;
-  HT : TFPStringHashTable;
-  I,aCount : Integer;
+  I,J : Integer;
 
 begin
   Result:=-1;
-  aCount:=Arr.Count;
-  if aCount<2 then
-    exit;
-  HT:=TFPStringHashTable.Create;
-  try
-    I:=0;
-    While (Result=-1) and (I<aCount) do
+  I:=1;
+  While (Result=-1) and (I<Arr.Count) do
+    begin
+    J:=0;
+    While (Result=-1) and (J<I) do
       begin
-      S:=Arr.Items[I].AsJSON;
-      if HT.Items[S]='' then
-        HT.Add(S,'Present')
-      else
+      if EqualData(Arr.Items[I],Arr.Items[J]) then
         Result:=I;
-      Inc(I);
+      Inc(J);
       end;
-  finally
-    HT.Free;
-  end;
+    Inc(I);
+    end;
 end;
 
 function TJSONSchemaValidator.GetArrayContainsCount(Arr : TJSONArray; aContains : TJSONSchema) : Integer;
@@ -578,7 +612,10 @@ begin
       begin
       DoValidateJSON(Arr[i],aContains);
       if (Messages.ErrorCount=0) then
+        begin
         inc(FLastContainsCount);
+        MarkEvaluated(IntToStr(I));
+        end;
       Messages.Clear;
       end;
   finally
@@ -612,9 +649,10 @@ var
 begin
   aCount:=Messages.Count;
   PushPath(Obj.Names[aIndex]);
-  ValidateJSON(Obj.Items[aIndex],aSchema);
+  DoValidateJSON(Obj.Items[aIndex],aSchema);
   Result:=Messages.ErrorCount(aCount)=0;
   PopPath;
+  MarkEvaluated(Obj.Names[aIndex]);
 end;
 
 function TJSONSchemaValidator.CheckObjectProperties(Obj : TJSONObject; aProperties: TJSONSchemaList) : Boolean;
@@ -673,20 +711,35 @@ function TJSONSchemaValidator.CheckObjectAdditionalProperties(Obj : TJSONObject;
 var
   List : TStringList;
   lSchema : TJSONSchema;
-  I : Integer;
+  I,aCount : Integer;
 
 begin
   Result:=True;
   lSchema:=aSchema.AdditionalProperties;
-  if (lSchema=Nil) or (lSchema.MatchType=smAny) then
+  if lSchema=Nil then
     exit;
+  if lSchema.MatchType=smAny then
+    begin
+    // Anything is allowed, so every property counts as looked at.
+    for I:=0 to Obj.Count-1 do
+      MarkEvaluated(Obj.Names[I]);
+    exit;
+    end;
   List:=TstringList.Create;
   try
+    List.CaseSensitive:=True;
     CollectObjectProperties(Obj,aSchema.Properties,List);
     CollectPatternProperties(Obj,aSchema.PatternProperties,List);
     for I:=0 to Obj.Count-1 do
-      if List.IndexOf(Obj.Names[I])<>-1 then
-        Result:=ValidateJSON(Obj.Items[i],lSchema) and Result
+      if List.IndexOf(Obj.Names[I])=-1 then
+        begin
+        aCount:=Messages.Count;
+        PushPath(Obj.Names[I]);
+        DoValidateJSON(Obj.Items[I],lSchema);
+        PopPath;
+        MarkEvaluated(Obj.Names[I]);
+        Result:=(Messages.ErrorCount(aCount)=0) and Result;
+        end;
   finally
     List.Free;
   end;
@@ -750,7 +803,6 @@ function TJSONSchemaValidator.CheckObjectDependentSchemas(Obj: TJSONObject; aLis
 var
   I,Current : Integer;
   S : TJSONSchema;
-  Itm : TJSONData;
 
 begin
   Result:=True;
@@ -760,15 +812,13 @@ begin
     S:=aList[I];
     if S.Name<>'' then
       begin
-      Itm:=Obj.Find(S.Name);
-      if Assigned(Itm) then
+      // The schema applies to the whole object, not to the value of the property.
+      if Obj.IndexOfName(S.Name)<>-1 then
         begin
-        PushPath(S.Name);
         Current:=Messages.Count;
-        DoValidateJSON(Itm,S);
+        DoValidateJSON(Obj,S);
         if Messages.ErrorCount(Current)>0 then
           Result:=False;
-        PopPath;
         end;
       end;
     end;
@@ -789,7 +839,7 @@ begin
       begin
       J.AsString:=Obj.names[I];
       PushPath(Obj.names[I]);
-      ValidateJSON(J,aSchema);
+      DoValidateJSON(J,aSchema);
       PopPath;
       end;
   finally
@@ -811,6 +861,8 @@ begin
     AddMessage(aSchema, aKeyword, vmtWarning, Format(SNotArrayData, [aJSON.AsJSON, aKeyword.AsString]), CurrentPath);
     exit(False);
     end;
+  // Keywords that are not implemented must pass.
+  OK:=True;
   ShowError:=True;
   case aKeyword of
     jskMaxProperties:
@@ -868,26 +920,20 @@ begin
       CheckObjectDependentSchemas(Obj,aSchema.DependentSchemas);
       ShowError:=False;
       end;
-    jskUnevaluatedProperties:
-      // Todo
-      ;
   end;
   if ShowError and not OK then
     AddMessage(aSchema,aKeyword,vmtError,Format(SViolatesObjectCondition,[sValue,aKeyword.AsString,sCond]));
   Result:=OK;
 end;
 
-function TJSONSchemaValidator.CheckArrayItems(Arr : TJSONArray; aStart : Integer; aItems : TJSONSchemaList) : Integer;
+function TJSONSchemaValidator.CheckArrayItems(Arr : TJSONArray; aStart : Integer; aSchema : TJSONSchema) : Integer;
 // Return index of element that does not correspond to schema.
 var
   M : TValidationMessageList;
   I,aCount : Integer;
-  aSchema: TJSONSchema;
 
 begin
   Result:=-1;
-  if aItems.Count<1 then exit;
-  aSchema:=aItems[0];
   aCount:=Arr.Count;
   M:=SaveMessages;
   try
@@ -904,6 +950,8 @@ begin
   finally
     RestoreMessages(M);
   end;
+  for I:=aStart to aCount-1 do
+    MarkEvaluated(IntToStr(I));
 end;
 
 function TJSONSchemaValidator.CheckArrayPrefixItems(Arr : TJSONArray; aItems : TJSONSchemaList) : Integer;
@@ -935,6 +983,8 @@ begin
   finally
     RestoreMessages(M);
   end;
+  for I:=0 to aCount-1 do
+    MarkEvaluated(IntToStr(I));
 end;
 
 function TJSONSchemaValidator.CheckArray(aJSON: TJSONData; aSchema: TJSONSchema; aKeyword: TJSONSchemaKeyword): Boolean;
@@ -1028,7 +1078,10 @@ begin
        aStartAt:=aSchema.PrefixItems.Count
      else
        aStartAt:=0;
-     aCount:=CheckArrayItems(Arr,aStartAt,aSchema.Items);
+     if aSchema.ItemsIsArray or (aSchema.Items.Count>1) then
+       aCount:=CheckArrayPrefixItems(Arr,aSchema.Items)
+     else
+       aCount:=CheckArrayItems(Arr,aStartAt,aSchema.Items[0]);
      OK:=aCount=-1;
      if Not OK then
        begin
@@ -1036,6 +1089,18 @@ begin
        sValue:=Format('Item %d',[aCount]);
        end;
      end;
+  jskAdditionalItems:
+     // Only has a meaning next to an items array.
+     if aSchema.ItemsIsArray then
+       begin
+       aCount:=CheckArrayItems(Arr,aSchema.Items.Count,aSchema.AdditionalItems);
+       OK:=aCount=-1;
+       if Not OK then
+         begin
+         sCond:='<Additional items>';
+         sValue:=Format('Item %d',[aCount]);
+         end;
+       end;
   jskPrefixItems:
      begin
      acount:=CheckArrayPrefixItems(Arr,aSchema.PrefixItems);
@@ -1046,9 +1111,6 @@ begin
        sValue:=Format('Item %d',[aCount]);
        end;
      end;
-  jskUnevaluatedItems:
-    // Todo
-    ;
   end;
   if not OK then
     AddMessage(aSchema, aKeyword,vmtError, Format(SViolatesArrayCondition, [sValue, aKeyword.AsString,sCond]));
@@ -1059,13 +1121,18 @@ function TJSONSchemaValidator.CheckNot(aJSON : TJSONData; aNotSchema : TJSONSche
 
 var
   M : TValidationMessageList;
+  lData : TJSONData;
 
 begin
   M:=SaveMessages;
+  lData:=FEvaluatedData;
   try
+    // What is evaluated inside not does not count.
+    FEvaluatedData:=Nil;
     DoValidateJSON(aJSON,aNotSchema);
     Result:=Messages.ErrorCount>0;
   finally
+    FEvaluatedData:=lData;
     RestoreMessages(M);
   end;
   if not Result then
@@ -1082,10 +1149,7 @@ var
 begin
   Result:=True;
   // Exit if no condition
-  if not Assigned(aSchema.IfSchema) then
-    exit;
-  // Exit if no conditions
-  if not (Assigned(aSchema.ThenSchema) or Assigned(aSchema.ThenSchema)) then
+  if not aSchema.HasKeywordData(jskIf) then
     exit;
   M:=SaveMessages;
   try
@@ -1093,9 +1157,10 @@ begin
     IfOK:=Messages.ErrorCount=0;
     Info(aSchema.IfSchema,jskIf,Format(SIfResult,[aSchema.IfSchema.Path,BoolToStr(IfOK,'True','False')]));
     Messages.Clear;
-    if IfOK then
+    CondSchema:=nil;
+    if IfOK and aSchema.HasKeywordData(jskThen) then
       CondSchema:=aSchema.ThenSchema
-    else
+    else if (not IfOK) and aSchema.HasKeywordData(jskElse) then
       CondSchema:=aSchema.ElseSchema;
     if Assigned(CondSchema) then
       begin
@@ -1150,8 +1215,53 @@ end;
 
 function TJSONSchemaValidator.EqualData(aData1,aData2 : TJSONData) : Boolean;
 
+Const
+  Integers = [ntInteger,ntInt64];
+
+var
+  I,J : Integer;
+  Obj1,Obj2 : TJSONObject;
+
 begin
-  Result:=aData1.asJSON=aData2.AsJSON;
+  Result:=aData1.JSONType=aData2.JSONType;
+  if not Result then
+    exit;
+  case aData1.JSONType of
+    jtNumber :
+      if (TJSONNumber(aData1).NumberType in Integers) and (TJSONNumber(aData2).NumberType in Integers) then
+        Result:=aData1.AsInt64=aData2.AsInt64
+      else
+        Result:=aData1.AsFloat=aData2.AsFloat;
+    jtString : Result:=aData1.AsString=aData2.AsString;
+    jtBoolean : Result:=aData1.AsBoolean=aData2.AsBoolean;
+    jtArray :
+      begin
+      Result:=aData1.Count=aData2.Count;
+      I:=0;
+      While Result and (I<aData1.Count) do
+        begin
+        Result:=EqualData(aData1.Items[I],aData2.Items[I]);
+        Inc(I);
+        end;
+      end;
+    jtObject :
+      begin
+      // The order of the members does not matter.
+      Obj1:=TJSONObject(aData1);
+      Obj2:=TJSONObject(aData2);
+      Result:=Obj1.Count=Obj2.Count;
+      I:=0;
+      While Result and (I<Obj1.Count) do
+        begin
+        J:=Obj2.IndexOfName(Obj1.Names[I]);
+        Result:=(J>=0) and EqualData(Obj1.Items[I],Obj2.Items[J]);
+        Inc(I);
+        end;
+      end;
+  else
+    // null
+    Result:=True;
+  end;
 end;
 
 function TJSONSchemaValidator.CheckConst(aJSON: TJSONData; aSchema : TJSONSchema) : Boolean;
@@ -1234,6 +1344,7 @@ begin
     jskMaxContains,
     jskMinContains,
     jskItems,
+    jskAdditionalItems,
     jskPrefixItems : Ok:=CheckArray(aJSON,aSchema,aKeyWord);
     jskDependentRequired,
     jskDependentSchemas,
@@ -1243,7 +1354,6 @@ begin
     jskAdditionalProperties,
     jskPropertyNames,
     jskPatternProperties,
-    jskUnevaluatedProperties,
     jskProperties : Ok:=CheckObject(aJSON,aSchema,aKeyWord);
     jskEnum : OK:=CheckEnum(aJSON,aSchema,aSchema.Validations.Enum);
     jskAllOf,
@@ -1254,8 +1364,8 @@ begin
     jskThen,
     jskElse : ;
 
-    jskAdditionalItems: //Old
-      ;
+    jskUnevaluatedItems,
+    jskUnevaluatedProperties : ; // See CheckUnevaluated
   end;
   Result:=OK;
 end;
@@ -1271,11 +1381,57 @@ begin
   Result:=AddMessage(aSchema,aKeyword, aType,aMessage,CurrentPath);
 end;
 
+function TJSONSchemaValidator.IsEvaluated(const aKey: String): Boolean;
+begin
+  Result:=Assigned(FEvaluated) and (FEvaluated.IndexOf(aKey)>=0);
+end;
+
+procedure TJSONSchemaValidator.MarkEvaluated(const aKey: String);
+begin
+  if FEvaluated=Nil then
+    begin
+    FEvaluated:=TStringList.Create;
+    FEvaluated.CaseSensitive:=True;
+    FEvaluated.Duplicates:=dupIgnore;
+    FEvaluated.Sorted:=True;
+    end;
+  FEvaluated.Add(aKey);
+end;
+
+procedure TJSONSchemaValidator.ValidateMember(const aKey: String; aJSON: TJSONData; aSchema: TJSONSchema);
+begin
+  PushPath(aKey);
+  DoValidateJSON(aJSON,aSchema);
+  PopPath;
+  MarkEvaluated(aKey);
+end;
+
+procedure TJSONSchemaValidator.CheckUnevaluated(aJSON: TJSONData; aSchema: TJSONSchema);
+
+var
+  Obj : TJSONObject absolute aJSON;
+  Arr : TJSONArray absolute aJSON;
+  I : Integer;
+
+begin
+  if (aJSON.JSONType=jtObject) and aSchema.HasKeywordData(jskUnevaluatedProperties) then
+    for I:=0 to Obj.Count-1 do
+      if not IsEvaluated(Obj.Names[I]) then
+        ValidateMember(Obj.Names[I],Obj.Items[I],aSchema.UnevaluatedProperties);
+  if (aJSON.JSONType=jtArray) and aSchema.HasKeywordData(jskUnevaluatedItems) then
+    for I:=0 to Arr.Count-1 do
+      if not IsEvaluated(IntToStr(I)) then
+        ValidateMember(IntToStr(I),Arr[I],aSchema.UnevaluatedItems);
+end;
+
 procedure TJSONSchemaValidator.DoValidateJSON(aJSON: TJSONData; aSchema: TJSONSchema);
 
 var
   aKeyword : TJSONSchemaKeyWord;
   lSchema : TJSONSchema;
+  lOuter : TStringList;
+  lOuterData : TJSONData;
+  lStart : Integer;
 
 begin
   // If no schema, any data matches
@@ -1285,17 +1441,66 @@ begin
   // If no schema, cannot go further
   if (lSchema=Nil) then
     exit;
-  case aSchema.MatchType of
-    smAny : ;
-    smNone : AddMessage(lSchema,jskUnknown,vmtError,SErrNoFalseMatch);
-    smConstrained :
+  lOuter:=FEvaluated;
+  lOuterData:=FEvaluatedData;
+  FEvaluated:=Nil;
+  FEvaluatedData:=aJSON;
+  lStart:=Messages.Count;
+  try
+    if lSchema<>aSchema then
+      ValidateRef(aJSON,lSchema);
+    // Keywords next to $ref apply as well.
+    case aSchema.MatchType of
+      smAny : ;
+      smNone : AddMessage(aSchema,jskUnknown,vmtError,SErrNoFalseMatch);
+      smConstrained :
+        begin
+        for akeyword in TJSonSchemaKeyword do
+          if aSchema.HasKeywordData(aKeyword) then
+            CheckKeyword(aJSON,aSchema,aKeyword);
+        CheckUnevaluated(aJSON,aSchema);
+        CleanUpValidation;
+        end;
+    end;
+  finally
+    // What a successful schema evaluated counts for the caller, if both look at the same value.
+    if Assigned(FEvaluated) and (lOuterData=aJSON) and (Messages.ErrorCount(lStart)=0) then
       begin
-      for akeyword in TJSonSchemaKeyword do
-        if lSchema.HasKeywordData(aKeyword) then
-          CheckKeyword(aJSON,aSchema,aKeyword);
-      CleanUpValidation;
+      if lOuter=Nil then
+        begin
+        lOuter:=FEvaluated;
+        FEvaluated:=Nil;
+        end
+      else
+        lOuter.AddStrings(FEvaluated);
       end;
- end;
+    FreeAndNil(FEvaluated);
+    FEvaluated:=lOuter;
+    FEvaluatedData:=lOuterData;
+  end;
+end;
+
+procedure TJSONSchemaValidator.ValidateRef(aJSON: TJSONData; aTarget: TJSONSchema);
+
+var
+  I : Integer;
+
+begin
+  I:=0;
+  While I<FActiveRefs.Count do
+    begin
+    // Already checking this instance against this schema.
+    if (FActiveRefs[I]=Pointer(aTarget)) and (FActiveRefs[I+1]=Pointer(aJSON)) then
+      exit;
+    Inc(I,2);
+    end;
+  FActiveRefs.Add(aTarget);
+  FActiveRefs.Add(aJSON);
+  try
+    DoValidateJSON(aJSON,aTarget);
+  finally
+    FActiveRefs.Count:=FActiveRefs.Count-2;
+  end;
 end;
 
 procedure TJSONSchemaValidator.CleanUpValidation;
@@ -1309,6 +1514,7 @@ constructor TJSONSchemaValidator.Create(aOwner: TComponent);
 begin
   inherited Create(aOwner);
   FMessages:=CreateMessageList;
+  FActiveRefs:=TFPList.Create;
   FEpsilon:=1E-14;
   FMessageTypes:=[Low(TValidationMessageType)..High(TValidationMessageType)];
 end;
@@ -1316,6 +1522,8 @@ end;
 destructor TJSONSchemaValidator.Destroy;
 begin
   FreeAndNil(FMessages);
+  FreeAndNil(FActiveRefs);
+  FreeAndNil(FEvaluated);
   inherited Destroy;
 end;
 
@@ -1329,6 +1537,8 @@ end;
 function TJSONSchemaValidator.ValidateJSON(aJSON: TJSONData; aSchema: TJSONSchema): Boolean;
 begin
   FMessages.Clear;
+  FreeAndNil(FEvaluated);
+  FEvaluatedData:=Nil;
   DoValidateJSON(aJSON,aSchema);
   Result:=FMessages.ErrorCount=0;
 end;

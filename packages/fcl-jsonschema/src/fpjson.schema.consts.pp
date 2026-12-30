@@ -56,6 +56,8 @@ Const
   SJKWAdditionalProperties = 'additionalProperties';
   SJKWPropertyNames = 'propertyNames';
   SJKWDependentSchemas = 'dependentSchemas';
+  // Draft-07 name for dependentSchemas and dependentRequired together.
+  SJKWDependencies = 'dependencies';
   SJKWDependentRequired = 'dependentRequired';
   SJKWPrefixItems = 'prefixItems';
   SJKWItems = 'items';

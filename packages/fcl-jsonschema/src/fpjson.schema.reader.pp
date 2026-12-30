@@ -74,6 +74,8 @@ Type
     function ReadString: String;
     // Read properties
     function HandleUnknownKeyword(aInfo : TReadKeyWordInfo) : Boolean;
+    // Takes ownership of aData.
+    procedure ReadDependencies(aSchema: TJsonSchema; aData: TJSONData);
     procedure ReadDependentRequired(aSchema: TJsonSchema; aList: TSchemaDependentRequiredList);
 //    procedure ReadSchemaValue(aSchema: TJsonSchema; AValue: TSchemaValue; const AValidTypes: TJsonTokens = []);
     procedure ReadArray(aValues: TJSONArray; Full : Boolean);
@@ -81,6 +83,8 @@ Type
     procedure ReadItems(ASchema: TJsonSchema);
     procedure ReadProperties(ASchema: TJsonSchema);
     procedure ReadSchemaArray(ASchema: TJsonSchema; ASchemaList: TJsonSchemaList);
+    // The same, after the opening bracket has been read.
+    procedure ReadSchemaArrayElements(ASchema: TJsonSchema; ASchemaList: TJsonSchemaList);
     procedure ReadStringArray(AStrings: TStrings);
     procedure ReadTypes(AJsonSchema: TJsonSchema);
     procedure ReadVocabulary(aSchema: TJsonSchema);
@@ -100,7 +104,7 @@ Type
 
 implementation
 
-uses fpjson.schema.consts;
+uses fpjson.schema.consts, fpjson.schema.loader;
 
 
 { ---------------------------------------------------------------------
@@ -496,7 +500,8 @@ begin
     end;
     tkSquaredBraceOpen:
     begin
-      ReadSchemaArray(ASchema, ASchema.Items);
+      ASchema.ItemsIsArray:=True;
+      ReadSchemaArrayElements(ASchema, ASchema.Items);
     end;
   else
     InvalidToken(aToken);
@@ -585,6 +590,22 @@ begin
 end;
 
 
+procedure TJsonSchemaReader.ReadDependencies(aSchema: TJsonSchema; aData: TJSONData);
+
+var
+  Loader : TJsonSchemaLoader;
+
+begin
+  Loader:=Nil;
+  try
+    Loader:=TJsonSchemaLoader.Create(Nil);
+    Loader.ReadDependencies(aSchema,aData);
+  finally
+    Loader.Free;
+    aData.Free;
+  end;
+end;
+
 procedure TJsonSchemaReader.ReadVocabulary(aSchema: TJsonSchema);
 
 var
@@ -658,7 +679,7 @@ begin
           jskMaxProperties: ASchema.Validations.MaxProperties := ReadPositiveInteger;
           jskMinProperties: ASchema.Validations.MinProperties := ReadPositiveInteger;
           jskMaxContains : aSchema.Validations.MaxContains:=ReadPositiveInteger;
-          jskMinContains : aSchema.Validations.MaxContains:=ReadPositiveInteger;
+          jskMinContains : aSchema.Validations.MinContains:=ReadPositiveInteger;
           jskUniqueItems: ASchema.Validations.UniqueItems := ReadBoolean;
           jskExclusiveMaximum: ASchema.Validations.ExclusiveMaximum := ReadNumber;
           jskExclusiveMinimum: ASchema.Validations.ExclusiveMinimum := ReadNumber;
@@ -667,8 +688,7 @@ begin
           jskItems: ReadItems(ASchema);
           jskPrefixItems: ReadSchemaArray(aSchema,aSchema.PrefixItems);
           // For backwards compatibility
-          jskAdditionalItems: ReadItems(aSchema);
-//          jskAdditionalItems: ReadSchemaValue(ASchema, ASchema.AdditionalItems, [tkBoolean, tkCurlyBraceOpen]);
+          jskAdditionalItems: ReadSchema(aSchema.AdditionalItems);
           jskAdditionalProperties: ReadSchema(ASchema.AdditionalProperties);
           jskPattern: ASchema.Validations.Pattern := ReadString;
           jskPatternProperties: ReadNamedSchemas(aSchema,ASchema.PatternProperties);
@@ -705,7 +725,9 @@ begin
             If not HandleUnknownKeyword(info) then
               begin
               aValue:=ReadJSONData;
-              if (roSkipUnknownProperties in Options) then
+              if (PropName=SJKWDependencies) and (aValue.JSONType=jtObject) then
+                ReadDependencies(aSchema,aValue)
+              else if (roSkipUnknownProperties in Options) then
                 aValue.Free
               else
                 aSchema.UnknownKeywordData.Add(PropName,aValue);
@@ -731,6 +753,16 @@ var
 
 begin
   CheckNextToken(tkSquaredBraceOpen);
+  ReadSchemaArrayElements(ASchema,ASchemaList);
+end;
+
+procedure TJsonSchemaReader.ReadSchemaArrayElements(ASchema: TJsonSchema; ASchemaList: TJsonSchemaList);
+
+var
+  schemaItem: TJsonSchema;
+  aToken: TJSONToken;
+
+begin
   aToken:=GetToken;
   while not (aToken in [tkEOF,tkSquaredBraceClose]) do
     begin

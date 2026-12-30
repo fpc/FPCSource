@@ -259,6 +259,8 @@ Type
     FPrefixItems: TJsonSchemaList;
     FProperties: TJsonSchemaList;
     FItems: TJsonSchemaList;
+    FItemsIsArray: Boolean;
+    FLegacyDependencies: Boolean;
     FAllOf: TJsonSchemaList;
     FAnyOf: TJsonSchemaList;
     FOneOf: TJsonSchemaList;
@@ -377,6 +379,12 @@ Type
     // items keyword.
     // Declared in draft 2020-12 as schema, but we keep it a List, so we can handle earlier drafts.
     property Items: TJsonSchemaList read FItems;
+    // items was written as an array: each element has its own schema (before draft 2020-12).
+    property ItemsIsArray: Boolean read FItemsIsArray write FItemsIsArray;
+    // dependentSchemas and dependentRequired were written as one "dependencies" keyword (before draft 2019-09).
+    property LegacyDependencies: Boolean read FLegacyDependencies write FLegacyDependencies;
+    // additionalItems keyword: for the elements after an items array.
+    property AdditionalItems: TJsonSchema index Ord(ssAdditionalItems) read GetSubSchema;
     // prefixItems keyword
     property PrefixItems: TJsonSchemaList read FPrefixItems;
     // patternProperties keyword
@@ -419,6 +427,8 @@ Type
 
 implementation
 
+uses fpjson.schema.consts;
+
 { TJSONSchemaMetadata }
 
 procedure TJSONSchemaMetadata.SetConstrained;
@@ -451,9 +461,9 @@ end;
 
 procedure TJSONSchemaMetadata.SetDescription(AValue: String);
 begin
+  SetKeywordData(jskDescription);
   if FDescription=AValue then Exit;
   FDescription:=AValue;
-  SetKeywordData(jskDescription);
 end;
 
 procedure TJSONSchemaMetadata.SetExamples(AValue: TJSONArray);
@@ -475,9 +485,9 @@ end;
 
 procedure TJSONSchemaMetadata.SetTitle(AValue: String);
 begin
+  SetKeywordData(jskTitle);
   if FTitle=AValue then Exit;
   FTitle:=AValue;
-  SetKeywordData(jskTitle);
 end;
 
 procedure TJSONSchemaMetadata.SetWriteOnly(AValue: Boolean);
@@ -640,16 +650,16 @@ end;
 
 procedure TJSONSchemaValidations.SetcontentEncoding(AValue: String);
 begin
+  SetKeywordData(jskContentEncoding);
   if FcontentEncoding=AValue then Exit;
   FcontentEncoding:=AValue;
-  SetKeywordData(jskContentEncoding);
 end;
 
 procedure TJSONSchemaValidations.SetcontentMediaType(AValue: String);
 begin
+  SetKeywordData(jskContentMediaType);
   if FcontentMediaType=AValue then Exit;
   FcontentMediaType:=AValue;
-  SetKeywordData(jskContentMediaType);
 end;
 
 procedure TJSONSchemaValidations.SetEnum(AValue: TJSONArray);
@@ -664,23 +674,23 @@ end;
 
 procedure TJSONSchemaValidations.SetExclusiveMaximum(AValue: Double);
 begin
+  SetKeywordData(jskExclusiveMaximum);
   if FExclusiveMaximum=AValue then Exit;
   FExclusiveMaximum:=AValue;
-  SetKeywordData(jskExclusiveMaximum);
 end;
 
 procedure TJSONSchemaValidations.SetExclusiveMinimum(AValue: Double);
 begin
+  SetKeywordData(jskExclusiveMinimum);
   if FExclusiveMinimum=AValue then Exit;
   FExclusiveMinimum:=AValue;
-  SetKeywordData(jskExclusiveMinimum);
 end;
 
 procedure TJSONSchemaValidations.SetFormat(AValue: String);
 begin
+  SetKeywordData(jskFormat);
   if FFormat=AValue then Exit;
   FFormat:=AValue;
-  SetKeywordData(jskFormat);
 end;
 
 procedure TJSONSchemaValidations.SetFormatValidator(AValue: TStringFormatValidator);
@@ -690,86 +700,86 @@ end;
 
 procedure TJSONSchemaValidations.SetMaxContains(AValue: Integer);
 begin
+  SetKeywordData(jskMaxContains);
   if FMaxContains=AValue then Exit;
   FMaxContains:=AValue;
-  SetKeywordData(jskMaxContains);
 end;
 
 procedure TJSONSchemaValidations.SetMaximum(AValue: Double);
 begin
+  SetKeywordData(jskMaximum);
   if FMaximum=AValue then Exit;
   FMaximum:=AValue;
-  SetKeywordData(jskMaximum);
 end;
 
 procedure TJSONSchemaValidations.SetMaxItems(AValue: Cardinal);
 begin
+  SetKeywordData(jskMaxItems);
   if FMaxItems=AValue then Exit;
   FMaxItems:=AValue;
-  SetKeywordData(jskMaxItems);
 end;
 
 procedure TJSONSchemaValidations.SetMaxLength(AValue: Cardinal);
 begin
+  SetKeywordData(jskMaxLength);
   if FMaxLength=AValue then Exit;
   FMaxLength:=AValue;
-  SetKeywordData(jskMaxLength);
 end;
 
 procedure TJSONSchemaValidations.SetMaxProperties(AValue: Cardinal);
 begin
+  SetKeywordData(jskMaxProperties);
   if FMaxProperties=AValue then Exit;
   FMaxProperties:=AValue;
-  SetKeywordData(jskMaxProperties);
 end;
 
 procedure TJSONSchemaValidations.SetMinContains(AValue: Integer);
 begin
+  SetKeywordData(jskMinContains);
   if FMinContains=AValue then Exit;
   FMinContains:=AValue;
-  SetKeywordData(jskMinContains);
 end;
 
 procedure TJSONSchemaValidations.SetMinimum(AValue: Double);
 begin
+  SetKeywordData(jskMinimum);
   if FMinimum=AValue then Exit;
   FMinimum:=AValue;
-  SetKeywordData(jskMinimum);
 end;
 
 procedure TJSONSchemaValidations.SetMinItems(AValue: Cardinal);
 begin
+  SetKeywordData(jskMinItems);
   if FMinItems=AValue then Exit;
   FMinItems:=AValue;
-  SetKeywordData(jskMinItems);
 end;
 
 procedure TJSONSchemaValidations.SetMinLength(AValue: Cardinal);
 begin
+  SetKeywordData(jskMinLength);
   if FMinLength=AValue then Exit;
   FMinLength:=AValue;
-  SetKeywordData(jskMinLength);
 end;
 
 procedure TJSONSchemaValidations.SetMinProperties(AValue: Cardinal);
 begin
+  SetKeywordData(jskMinProperties);
   if FMinProperties=AValue then Exit;
   FMinProperties:=AValue;
-  SetKeywordData(jskMinProperties);
 end;
 
 procedure TJSONSchemaValidations.SetMultipleOf(AValue: Double);
 begin
+  SetKeywordData(jskMultipleOf);
   if FMultipleOf=AValue then Exit;
   FMultipleOf:=AValue;
-  SetKeywordData(jskMultipleOf);
 end;
 
 procedure TJSONSchemaValidations.SetPattern(AValue: String);
 begin
+  SetKeywordData(jskPattern);
   if FPattern=AValue then Exit;
   FPattern:=AValue;
-  SetKeywordData(jskPattern);
 end;
 
 procedure TJSONSchemaValidations.SetRequired(AValue: TStrings);
@@ -781,16 +791,16 @@ end;
 
 procedure TJSONSchemaValidations.SetTypes(AValue: TSchemaSimpleTypes);
 begin
+  SetKeywordData(jskType);
   if FTypes=AValue then Exit;
   FTypes:=AValue;
-  SetKeywordData(jskType);
 end;
 
 procedure TJSONSchemaValidations.SetUniqueItems(AValue: Boolean);
 begin
+  SetKeywordData(jskUniqueItems);
   if FUniqueItems=AValue then Exit;
   FUniqueItems:=AValue;
-  SetKeywordData(jskUniqueItems);
 end;
 
 procedure TJSONSchemaValidations.SetConstrained;
@@ -1293,6 +1303,12 @@ begin
   If TestList(FOneOf,Result) then exit;
   If TestList(FDependentSchemas,Result) then exit;
   If TestList(FDefs,Result) then exit;
+  // Before dependentSchemas, the keyword was called dependencies.
+  if (aName=SJKWDependencies) and Assigned(FDependentSchemas) then
+    Result:=FDependentSchemas;
+  // Before $defs, the keyword was called definitions.
+  if (aName=jskDefinitions.AsString) then
+    Result:=FDefs;
 
 end;
 
@@ -1406,7 +1422,7 @@ begin
     Dec(I);
     end;
   if Assigned(Result) and (aSubPath<>'') then
-    Result.Find(aSubPath);
+    Result:=Result.Find(aSubPath);
 end;
 
 function TJSONSchemaList.Add(const aName: string): TJSONSchema;

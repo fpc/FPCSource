@@ -52,6 +52,7 @@ begin
     T:=P.Targets.AddUnit('fpjson.schema.reader.pp');
     with T.Dependencies do
       begin
+      AddUnit('fpjson.schema.loader');
       AddUnit('fpjson.schema.consts');
       AddUnit('fpjson.schema.types');
       AddUnit('fpjson.schema.schema');

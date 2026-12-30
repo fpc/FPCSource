@@ -149,6 +149,7 @@ begin
   TestAs('unevaluatedItems',ssUnevaluatedItems);
   TestAs('unevaluatedProperties',ssUnevaluatedProperties);
   TestAs('propertyNames',ssPropertyNames);
+  TestAs('additionalItems',ssAdditionalItems);
 end;
 
 procedure TTestSimpleTypes.TestStringFormatValidatorToString;
