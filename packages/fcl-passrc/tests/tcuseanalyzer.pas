@@ -189,6 +189,10 @@ type
     procedure TestWP_ForInClass;
     procedure TestWP_AssertSysUtils;
     procedure TestWP_RangeErrorSysUtils;
+    procedure TestWP_RangeErrorSysUtils_Proc;
+    procedure TestWP_RangeErrorSysUtils_Section;
+    procedure TestWP_RangeErrorSysUtils_Unit;
+    procedure TestWP_RangeErrorSysUtils_Off;
     procedure TestWP_ClassInterface;
     procedure TestWP_ClassInterface_OneWayIntfToObj;
     procedure TestWP_ClassInterface_Delegation;
@@ -3527,6 +3531,140 @@ begin
   '  b: byte;',
   'begin',
   '  {$R+}',
+  '  b:=1;',
+  'end;',
+  'begin',
+  '  DoIt;',
+  '']);
+  AnalyzeWholeProgram;
+end;
+
+procedure TTestUseAnalyzer.TestWP_RangeErrorSysUtils_Proc;
+begin
+  AddModuleWithIntfImplSrc('SysUtils.pas',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor {#a_used}Create;',
+    '  end;',
+    '  {#e_used}ERangeError = class',
+    '  end;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin end;',
+    '']) );
+
+  StartProgram(true);
+  Add([
+  'uses sysutils;',
+  '{$R+}',
+  'procedure DoIt;',
+  'var',
+  '  b: byte;',
+  'begin',
+  '  b:=1;',
+  'end;',
+  '{$R-}',
+  'begin',
+  '  DoIt;',
+  '']);
+  AnalyzeWholeProgram;
+end;
+
+procedure TTestUseAnalyzer.TestWP_RangeErrorSysUtils_Section;
+begin
+  AddModuleWithIntfImplSrc('SysUtils.pas',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor {#a_used}Create;',
+    '  end;',
+    '  {#e_used}ERangeError = class',
+    '  end;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin end;',
+    '']) );
+
+  StartProgram(true);
+  Add([
+  '{$R+}',
+  'uses sysutils;',
+  'var b: byte;',
+  '{$R-}',
+  'begin',
+  '  b:=1;',
+  '']);
+  AnalyzeWholeProgram;
+end;
+
+procedure TTestUseAnalyzer.TestWP_RangeErrorSysUtils_Unit;
+begin
+  AddModuleWithIntfImplSrc('SysUtils.pas',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor {#a_used}Create;',
+    '  end;',
+    '  {#e_used}ERangeError = class',
+    '  end;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin end;',
+    '']) );
+
+  AddModuleWithIntfImplSrc('unit2.pp',
+    LinesToStr([
+    'uses sysutils;',
+    'procedure DoIt;',
+    '']),
+    LinesToStr([
+    '{$push}{$R+}',
+    'procedure DoIt;',
+    'var',
+    '  b: byte;',
+    'begin',
+    '  b:=1;',
+    'end;',
+    '{$pop}',
+    'var i: word;',
+    '']) );
+
+  StartProgram(true);
+  Add([
+  'uses unit2;',
+  'begin',
+  '  DoIt;',
+  '']);
+  AnalyzeWholeProgram;
+end;
+
+procedure TTestUseAnalyzer.TestWP_RangeErrorSysUtils_Off;
+begin
+  AddModuleWithIntfImplSrc('SysUtils.pas',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor {#a_notused}Create;',
+    '  end;',
+    '  {#e_notused}ERangeError = class',
+    '  end;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin end;',
+    '']) );
+
+  StartProgram(true);
+  Add([
+  'uses sysutils;',
+  'procedure DoIt;',
+  'var',
+  '  b: byte;',
+  'begin',
   '  b:=1;',
   'end;',
   'begin',

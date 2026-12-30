@@ -20,6 +20,13 @@ var
   CurModuleClass: TClass;
   i: Integer;
   ModScope: TPasModuleScope;
+
+  function HasRangeChecks(Section: TPasSection): boolean;
+  begin
+    Result:=(Section<>nil) and (Section.CustomData is TPasSectionScope)
+        and (bsRangeChecks in TPasSectionScope(Section.CustomData).BoolSwitches);
+  end;
+
 begin
   // Only what is ready: a unit used from the INTERFACE of another finishes while
   // that one still has waiting entries. The list frees itself once empty.
@@ -32,11 +39,15 @@ begin
   CurModuleClass:=CurModule.ClassType;
   ModScope:=CurModule.CustomData as TPasModuleScope;
 
-  if bsRangeChecks in CurrentParser.Scanner.CurrentBoolSwitches then
-    begin
+  if (bsRangeChecks in CurrentParser.Scanner.CurrentBoolSwitches)
+      or HasRangeChecks(CurModule.InterfaceSection)
+      or HasRangeChecks(CurModule.ImplementationSection)
+      or ((CurModuleClass=TPasProgram) and HasRangeChecks(TPasProgram(CurModule).ProgramSection))
+      or ((CurModuleClass=TPasLibrary) and HasRangeChecks(TPasLibrary(CurModule).LibrarySection)) then
     Include(ModScope.Flags,pmsfRangeErrorNeeded);
+  // Note: StoreScannerFlagsInProc sets the flag for procedures
+  if pmsfRangeErrorNeeded in ModScope.Flags then
     FindRangeErrorConstructors(nil);
-    end;
 
   if (CurModuleClass=TPasProgram) then
     begin

@@ -183,6 +183,7 @@ type
     procedure TestWPO_CallInherited;
     procedure TestWPO_UseUnit;
     procedure TestWPO_OmitConstants;
+    procedure TestWPO_RangeErrorConstructor;
     procedure TestWPO_ArrayOfConst_Use;
     procedure TestWPO_ArrayOfConst_NotUsed;
     procedure TestWPO_Class_PropertyInOtherUnit;
@@ -6249,6 +6250,58 @@ begin
     '});',
     '']);
   CheckDiff('TestWPO_UseUnit',ExpectedSrc,ActualSrc);
+end;
+
+procedure TTestOptimizations.TestWPO_RangeErrorConstructor;
+begin
+  AddModuleWithIntfImplSrc('sysutils.pp',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor Create;',
+    '    constructor Make;',
+    '  end;',
+    '  ERangeError = class',
+    '  end;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin',
+    'end;',
+    'constructor TObject.Make;',
+    'begin',
+    'end;',
+    '']));
+  StartProgram(true);
+  Add([
+  'uses sysutils;',
+  '{$R+}',
+  'function DoIt(a: longint): byte;',
+  'begin',
+  '  Result:=a;',
+  'end;',
+  '{$R-}',
+  'begin',
+  '  DoIt(300);',
+  '']);
+  ConvertProgram;
+  CheckUnit('sysutils.pp',
+  LinesToStr([
+  'rtl.module("sysutils", ["system"], function () {',
+  '  var $mod = this;',
+  '  rtl.createClass(this, "TObject", null, function () {',
+  '    this.$init = function () {',
+  '    };',
+  '    this.$final = function () {',
+  '    };',
+  '    this.Create = function () {',
+  '      return this;',
+  '    };',
+  '  });',
+  '  rtl.createClass(this, "ERangeError", this.TObject, function () {',
+  '  });',
+  '});',
+  '']));
 end;
 
 procedure TTestOptimizations.TestWPO_OmitConstants;
