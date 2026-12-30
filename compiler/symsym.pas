@@ -456,6 +456,9 @@ interface
           constdefderef : tderef;
           consttyp    : tconsttyp;
           value       : tconstvalue;
+          { a constant declared in a statement list (see tscopesymtable): name is not its declared
+            name. Never registered, thus not stored in PPU: a use of it is a constant node }
+          is_blocklocal : boolean;
           constructor create_ord(const n : TSymStr;t : tconsttyp;v : tconstexprint;def:tdef);virtual;
           constructor create_ordptr(const n : TSymStr;t : tconsttyp;v : tconstptruint;def:tdef);virtual;
           constructor create_ptr(const n : TSymStr;t : tconsttyp;v : pointer;def:tdef);virtual;
@@ -464,6 +467,7 @@ interface
           constructor create_undefined(const n : TSymStr;def:tdef);virtual;
           constructor ppuload(ppufile:tcompilerppufile);
           destructor  destroy;override;
+          function SymtableName:TSymStr;override;
           procedure buildderef;override;
           procedure deref;override;
           { do not override this routine in platform-specific subclasses,
@@ -621,8 +625,10 @@ implementation
 
     function sym_source_upname(sym:TSymEntry):TSymStr;
       begin
-        if (sym.typ in [localvarsym,staticvarsym]) and
-           tabstractnormalvarsym(sym).is_blocklocal then
+        if ((sym.typ in [localvarsym,staticvarsym]) and
+            tabstractnormalvarsym(sym).is_blocklocal) or
+           ((sym.typ=constsym) and
+            tconstsym(sym).is_blocklocal) then
           result:=upper(sym.realname)
         else
           result:=sym.name;
@@ -3187,6 +3193,16 @@ implementation
             dispose(pguid(value.valueptr));
         end;
         inherited destroy;
+      end;
+
+
+    function tconstsym.SymtableName:TSymStr;
+      begin
+        if not is_blocklocal then
+          exit(inherited SymtableName);
+        { nothing looks it up: constants of sibling blocks can share it }
+        result:='INLINECONST$';
+        result:=result+copy(upper(realname),1,maxidlen-length(result));
       end;
 
 

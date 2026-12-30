@@ -306,7 +306,7 @@ interface
             opened since: a field hides the declared name, as in Delphi (without
             m_duplicate_names checkduplicate refuses such a name) }
           procedure push;
-          procedure addsym(sym:tabstractnormalvarsym);
+          procedure addsym(sym:tsym);
           function checkduplicate(var hashedid:THashedIDString;sym:TSymEntry):boolean;override;
           procedure insertsym(sym:TSymEntry;checkdup:boolean=true);override;
           procedure insertdef(def:TDefEntry);override;
@@ -3016,7 +3016,7 @@ implementation
       end;
 
 
-    procedure tscopesymtable.addsym(sym:tabstractnormalvarsym);
+    procedure tscopesymtable.addsym(sym:tsym);
       var
         hashedid : THashedIDString;
       begin

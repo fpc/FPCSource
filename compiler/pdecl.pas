@@ -35,6 +35,9 @@ interface
       { pass_1 }
       node;
 
+    { creates the symbol of the constant whose value is p, which the caller frees; reports an
+      error and returns nil if p is no constant }
+    function  create_constant_sym(const orgname:string;p:tnode):tconstsym;
     function  readconstant(const orgname:string;const filepos:tfileposinfo; out nodetype: tnodetype):tconstsym;
 
     procedure const_dec(out had_generic:boolean);
@@ -79,25 +82,16 @@ implementation
        cpuinfo
        ;
 
-    function readconstant(const orgname:string;const filepos:tfileposinfo; out nodetype: tnodetype):tconstsym;
+    function create_constant_sym(const orgname:string;p:tnode):tconstsym;
       var
         hp : tconstsym;
-        p : tnode;
         ps : pointer;
         pd : pbestreal;
         pg : pguid;
         sp : pchar;
         pw : tcompilerwidestring;
-        storetokenpos : tfileposinfo;
       begin
-        readconstant:=nil;
-        if orgname='' then
-         internalerror(9584582);
         hp:=nil;
-        p:=comp_expr([ef_accept_equal]);
-        nodetype:=p.nodetype;
-        storetokenpos:=current_tokenpos;
-        current_tokenpos:=filepos;
         case p.nodetype of
            ordconstn:
              begin
@@ -204,10 +198,25 @@ implementation
             include(hp.symoptions,sp_generic_const);
             include(hp.symoptions,sp_generic_para);
           end;
+        result:=hp;
+      end;
+
+
+    function readconstant(const orgname:string;const filepos:tfileposinfo; out nodetype: tnodetype):tconstsym;
+      var
+        p : tnode;
+        storetokenpos : tfileposinfo;
+      begin
+        if orgname='' then
+         internalerror(9584582);
+        p:=comp_expr([ef_accept_equal]);
+        nodetype:=p.nodetype;
+        storetokenpos:=current_tokenpos;
+        current_tokenpos:=filepos;
+        result:=create_constant_sym(orgname,p);
         current_tokenpos:=storetokenpos;
         p.free;
         p := nil;
-        readconstant:=hp;
       end;
 
     procedure const_dec(out had_generic:boolean);

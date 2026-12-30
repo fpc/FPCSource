@@ -63,7 +63,9 @@ function Scale(a: longint): longint; inline;
 begin
   const k = a * 2;
   const m: longint = 5;
-  result := k + m;
+  { no storage }
+  const z = 7;
+  result := k + m + z - 7;
 end;
 
 { the variable is initialized and finalized by its block, once for each pass of the loop }

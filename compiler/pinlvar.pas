@@ -66,6 +66,10 @@ interface
       names, which it creates if there is none }
     function inline_var_declare(const orgname:TIDString;const namepos:tfileposinfo;def:tdef;isconst:boolean;var names:tscopesymtable):tabstractnormalvarsym;
 
+    { creates an inline constant without storage whose value is p, which the caller frees, and
+      makes its name visible in names, which it creates if there is none }
+    procedure inline_const_declare(const orgname:TIDString;const namepos:tfileposinfo;p:tnode;var names:tscopesymtable);
+
     { the end of the statement list the names were declared in }
     procedure inline_forget_names(var names:tscopesymtable);
 
@@ -98,13 +102,13 @@ implementation
        { common }
        cutils,
        { global }
-       globals,verbose,constexp,
+       globals,verbose,constexp,compinnr,
        systems,
        { symtable }
        symbase,symdef,symcpu,symutil,defutil,
        { pass 1 }
        pass_1,
-       nutils,ngenutil,nbas,ncnv,ncon,nld,nflw,nmem,ninfer,
+       nutils,ngenutil,nbas,ncnv,ncon,nld,nflw,ninl,nmem,ninfer,
        { parser }
        scanner,tokens,
        pbase,ptype,pexpr,pdecl,pdecsub,pparautl,procdefutil,
@@ -166,11 +170,30 @@ implementation
       end;
 
 
+    { makes the name of sym visible in names, which it creates if there is none; st, the
+      routine's symtable, owns sym }
+    procedure inline_insert_sym(sym:tsym;st:tsymtable;const namepos:tfileposinfo;var names:tscopesymtable);
+      var
+        oldfilepos : tfileposinfo;
+      begin
+        oldfilepos:=current_filepos;
+        current_filepos:=namepos;
+        sym.fileinfo:=namepos;
+        if not assigned(names) then
+          begin
+            names:=tscopesymtable.create(st);
+            names.push;
+          end;
+        names.addsym(sym);
+        st.insertsym(sym,false);
+        current_filepos:=oldfilepos;
+      end;
+
+
     function inline_var_declare(const orgname:TIDString;const namepos:tfileposinfo;def:tdef;isconst:boolean;var names:tscopesymtable):tabstractnormalvarsym;
       var
         st : tsymtable;
         vsp : tvarspez;
-        oldfilepos : tfileposinfo;
       begin
         { the locals of a unit's initialization or finalization and of the main program
           are in the static symtable }
@@ -186,19 +209,57 @@ implementation
         result.is_blocklocal:=true;
         { the name the symtable keeps it under is made of its id }
         result.register_sym;
-        oldfilepos:=current_filepos;
-        current_filepos:=namepos;
-        result.fileinfo:=namepos;
-        if not assigned(names) then
-          begin
-            names:=tscopesymtable.create(st);
-            names.push;
-          end;
-        names.addsym(result);
-        st.insertsym(result,false);
-        current_filepos:=oldfilepos;
+        inline_insert_sym(result,st,namepos,names);
         if (result.typ=staticvarsym) and (def.typ<>errordef) then
           cnodeutils.insertbssdata(tstaticvarsym(result));
+      end;
+
+
+    procedure inline_const_declare(const orgname:TIDString;const namepos:tfileposinfo;p:tnode;var names:tscopesymtable);
+      var
+        sym : tconstsym;
+        oldtokenpos : tfileposinfo;
+      begin
+        oldtokenpos:=current_tokenpos;
+        current_tokenpos:=namepos;
+        sym:=create_constant_sym(orgname,p);
+        current_tokenpos:=oldtokenpos;
+        { an error is reported already }
+        if not assigned(sym) then
+          exit;
+        sym.is_blocklocal:=true;
+        inline_insert_sym(sym,current_procinfo.procdef.localst,namepos,names);
+      end;
+
+
+    { whether an inline constant with the initial value n is a constant without storage, one that
+      can be used in a constant expression. In Delphi it never is }
+    function inline_is_true_const(n:tnode):boolean;
+      begin
+        result:=false;
+        if m_delphi in current_settings.modeswitches then
+          exit;
+        case n.nodetype of
+          ordconstn,
+          setconstn:
+{$ifdef jvm}
+            { enumerations and sets are objects created at run time }
+            result:=not(n.resultdef.typ in [enumdef,setdef]);
+{$else jvm}
+            result:=true;
+{$endif jvm}
+          stringconstn,
+          realconstn,
+          pointerconstn,
+          niln:
+            result:=true;
+          inlinen:
+            { of a generic parameter: the value is known once it is specialized }
+            result:=parse_generic and
+              (tinlinenode(n).inlinenumber in [in_sizeof_x,in_bitsizeof_x]);
+          else
+            result:=nf_generic_para in n.flags;
+        end;
       end;
 
 
@@ -798,6 +859,14 @@ implementation
               Message(parser_e_inline_var_multi_init);
             initexpr:=comp_expr([ef_accept_equal,ef_infer_type]);
             inline_call_procvar_value(initexpr,false);
+            if isconst and
+               not(tnf_error in initexpr.transientflags) and
+               inline_is_true_const(initexpr) then
+              begin
+                inline_const_declare(orgnames[0],namepos[0],initexpr,scope^.names);
+                initexpr.free; // no nil needed
+                exit(cnothingnode.create);
+              end;
             { an error in the expression is reported already }
             if tnf_error in initexpr.transientflags then
               hdef:=generrordef
@@ -859,7 +928,11 @@ implementation
         savedaddrtaken : boolean;
       begin
         if not assigned(scope.decls) then
-          exit;
+          begin
+            { constants without storage have a name only }
+            inline_forget_names(scope.names);
+            exit;
+          end;
         { the statements of the list that hold its declarations: the declarations are closed
           from the last to the first, and closing one changes only what follows its own
           statement }

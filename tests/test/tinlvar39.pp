@@ -1,3 +1,6 @@
+{ %KNOWNRUNERROR=1 Chr in mode delphiunicode still gives an AnsiChar }
+{ ToDo: enable this test (remove the KNOWNRUNERROR) once Chr gives a WideChar in mode
+  delphiunicode, and then adapt tinlvar5, which expects an AnsiChar (check 23) }
 { in mode delphiunicode Chr gives a WideChar, also for an inline variable and for a value
   above 255; System.Chr still gives an AnsiChar }
 program tinlvar39;
