@@ -53,8 +53,10 @@ type
     procedure OnFilerGetSrc(Sender: TObject; aFilename: string; out p: PChar;
       out Count: integer);
     function OnConverterIsElementUsed(Sender: TObject; El: TPasElement): boolean;
+    function OnConverterIsNameUsed(Sender: TObject; El: TPasElement; const JSName: string): boolean;
     function OnConverterIsTypeInfoUsed(Sender: TObject; El: TPasElement): boolean;
     function OnRestConverterIsElementUsed(Sender: TObject; El: TPasElement): boolean;
+    function OnRestConverterIsNameUsed(Sender: TObject; El: TPasElement; const JSName: string): boolean;
     function OnRestConverterIsTypeInfoUsed(Sender: TObject; El: TPasElement): boolean;
     function OnRestResolverFindUnit(const aUnitName: String): TPasModule;
   protected
@@ -195,6 +197,7 @@ type
     procedure TestPC_ShareRefs;
     procedure TestPC_CombineVars;
     procedure TestPC_SkipArrayClone;
+    procedure TestPC_OmitConstants;
     procedure TestPC_SetOfAnonymousEnumType;
     procedure TestPC_ArrayOfAnonymousEnumIndex;
     procedure TestPC_Record;
@@ -313,6 +316,12 @@ begin
   Result:=Analyzer.IsUsed(El);
 end;
 
+function TCustomTestPrecompile.OnConverterIsNameUsed(Sender: TObject;
+  El: TPasElement; const JSName: string): boolean;
+begin
+  Result:=Analyzer.IsNameUsed(El,JSName);
+end;
+
 function TCustomTestPrecompile.OnConverterIsTypeInfoUsed(Sender: TObject;
   El: TPasElement): boolean;
 begin
@@ -323,6 +332,12 @@ function TCustomTestPrecompile.OnRestConverterIsElementUsed(Sender: TObject;
   El: TPasElement): boolean;
 begin
   Result:=RestAnalyzer.IsUsed(El);
+end;
+
+function TCustomTestPrecompile.OnRestConverterIsNameUsed(Sender: TObject;
+  El: TPasElement; const JSName: string): boolean;
+begin
+  Result:=RestAnalyzer.IsNameUsed(El,JSName);
 end;
 
 function TCustomTestPrecompile.OnRestConverterIsTypeInfoUsed(Sender: TObject;
@@ -389,6 +404,7 @@ begin
   Analyzer.Resolver:=ResolverEngine;
   Analyzer.Options:=Analyzer.Options+[paoImplReferences];
   Converter.OnIsElementUsed:=@OnConverterIsElementUsed;
+  Converter.OnIsNameUsed:=@OnConverterIsNameUsed;
   Converter.OnIsTypeInfoUsed:=@OnConverterIsTypeInfoUsed;
 end;
 
@@ -515,6 +531,7 @@ begin
     RestConverter:=CreateConverter;
     RestConverter.Options:=Converter.Options;
     RestConverter.OnIsElementUsed:=@OnRestConverterIsElementUsed;
+    RestConverter.OnIsNameUsed:=@OnRestConverterIsNameUsed;
     RestConverter.OnIsTypeInfoUsed:=@OnRestConverterIsTypeInfoUsed;
     try
       RestJSModule:=RestConverter.ConvertPasElement(RestResolver.RootElement,RestResolver) as TJSSourceElements;
@@ -2666,6 +2683,38 @@ begin
   '  if n>1 then exit(a);',
   '  Result:=a;',
   'end;',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_OmitConstants;
+begin
+  Converter.Options:=Converter.Options+[coOmitConstants];
+  StartUnit(false);
+  Add([
+  'interface',
+  'const Pub = 1;',
+  'function DoIt: longint;',
+  'implementation',
+  'const',
+  '  InAsm = 2;',
+  '  InInit = 3;',
+  '  None = 4;',
+  'function DoIt: longint;',
+  'const',
+  '  Loc = 5;',
+  '  LocAsm = 6;',
+  'begin',
+  '  Result:=Pub+InAsm+InInit+None+Loc+LocAsm;',
+  '  asm',
+  '  Result = $impl.InAsm+LocAsm;',
+  '  end;',
+  'end;',
+  'initialization',
+  '  DoIt;',
+  '  asm',
+  '  DoLog($impl.InInit);',
+  '  end;',
   '']);
   WriteReadUnit;
 end;

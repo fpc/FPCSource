@@ -560,6 +560,7 @@ type
     Procedure TestArray_ArrayLitAsParam;
     Procedure TestArray_ArrayLitMultiDimAsParam;
     Procedure TestArray_ArrayLitStaticAsParam;
+    Procedure TestArray_ArrayLitRecordClone;
     Procedure TestArray_ForInArrOfString;
     Procedure TestArray_ForInArrOfRecord;
     Procedure TestExternalClass_TypeCastArrayToExternalClass;
@@ -835,6 +836,7 @@ type
     Procedure TestTypeHelper_PassResultElement;
     Procedure TestTypeHelper_PassArgs;
     Procedure TestTypeHelper_PassVarConst;
+    Procedure TestTypeHelper_PassClassConst;
     Procedure TestTypeHelper_PassFuncResult;
     Procedure TestTypeHelper_PassPropertyField;
     Procedure TestTypeHelper_PassPropertyGetter;
@@ -14426,6 +14428,79 @@ begin
     '$mod.a = rtl.arrayConcat("slice", [$mod.i.slice(0)], $mod.a);',
     '$mod.DoInt([[1, 1]]);',
     '$mod.DoInt([[1, 2], [3, 4]]);',
+    '']));
+end;
+
+procedure TTestModule.TestArray_ArrayLitRecordClone;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch AdvancedRecords}',
+  '{$modeswitch arrayoperators}',
+  'type',
+  '  TRec = record',
+  '    x: longint;',
+  '    constructor Create(ax: longint);',
+  '  end;',
+  '  PRec = ^TRec;',
+  '  TRecs = array of TRec;',
+  'constructor TRec.Create(ax: longint);',
+  'begin',
+  '  x:=ax;',
+  'end;',
+  'procedure Open(const o: array of TRec);',
+  'begin',
+  'end;',
+  'var',
+  '  a: TRecs;',
+  '  r: TRec;',
+  '  p: PRec;',
+  'begin',
+  '  a:=[p^,(p^),TRec(p^)];',
+  '  a:=[r.Create(1),p^.Create(2)];',
+  '  with r do a:=[Create(3)];',
+  '  a:=[TRec.Create(4),Default(TRec)];',
+  '  with TRec do a:=[Create(5)];',
+  '  a:=a+[p^];',
+  '  Insert(p^,a,0);',
+  '  Insert(r.Create(6),a,0);',
+  '  Open([p^]);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_ArrayLitRecordClone',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '  this.Create = function (ax) {',
+    '    this.x = ax;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.Open = function (o) {',
+    '};',
+    'this.a = [];',
+    'this.r = this.TRec.$new();',
+    'this.p = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.a = [$mod.TRec.$clone($mod.p), $mod.TRec.$clone($mod.p), $mod.TRec.$clone($mod.p)];',
+    '$mod.a = [$mod.TRec.$clone($mod.r.Create(1)), $mod.TRec.$clone($mod.p.Create(2))];',
+    'var $with = $mod.r;',
+    '$mod.a = [$mod.TRec.$clone($with.Create(3))];',
+    '$mod.a = [$mod.TRec.$new().Create(4), $mod.TRec.$new()];',
+    'var $with1 = $mod.TRec;',
+    '$mod.a = [$with1.$new().Create(5)];',
+    '$mod.a = rtl.arrayPush($mod.TRec, $mod.a, $mod.p);',
+    '$mod.a = rtl.arrayInsert($mod.TRec.$clone($mod.p), $mod.a, 0);',
+    '$mod.a = rtl.arrayInsert($mod.TRec.$clone($mod.r.Create(6)), $mod.a, 0);',
+    '$mod.Open([$mod.TRec.$clone($mod.p)]);',
     '']));
 end;
 
@@ -29121,6 +29196,62 @@ begin
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestTypeHelper_PassClassConst;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch typehelpers}',
+  'type',
+  '  THelper = type helper for longint',
+  '    procedure DoIt;',
+  '  end;',
+  '  TObject = class',
+  '    const C = 3;',
+  '  end;',
+  'procedure THelper.DoIt;',
+  'begin',
+  'end;',
+  'var o: TObject;',
+  'begin',
+  '  TObject.C.DoIt;',
+  '  o.C.DoIt;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestTypeHelper_PassClassConst',
+    LinesToStr([ // statements
+    'rtl.createHelper(this, "THelper", null, function () {',
+    '  this.DoIt = function () {',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.C = 3;',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'this.o = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.THelper.DoIt.call({',
+    '  get: function () {',
+    '      return 3;',
+    '    },',
+    '  set: function (v) {',
+    '      rtl.raiseE("EPropReadOnly");',
+    '    }',
+    '});',
+    '$mod.THelper.DoIt.call({',
+    '  get: function () {',
+    '      return 3;',
+    '    },',
+    '  set: function (v) {',
+    '      rtl.raiseE("EPropReadOnly");',
+    '    }',
+    '});',
     '']));
 end;
 

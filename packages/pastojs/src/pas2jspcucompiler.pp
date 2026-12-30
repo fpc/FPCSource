@@ -59,6 +59,7 @@ Type
     FPCUReader: TPCUCustomReader;
     FPCUReaderStream: TStream;
     function OnPCUConverterIsElementUsed(Sender: TObject; El: TPasElement): boolean;
+    function OnPCUConverterIsNameUsed(Sender: TObject; El: TPasElement; const JSName: string): boolean;
     function OnPCUConverterIsTypeInfoUsed(Sender: TObject; El: TPasElement): boolean;
     function OnWriterIsElementUsed(Sender: TObject; El: TPasElement): boolean;
     procedure OnFilerGetSrc(Sender: TObject; aFilename: string; out p: PAnsiChar; out Count: integer);
@@ -330,6 +331,7 @@ begin
     MyFile.CreateConverter;
     MyFile.Converter.Options:=MyFile.Converter.Options+PCUMinConverterOptions;
     MyFile.Converter.OnIsElementUsed:=@OnPCUConverterIsElementUsed;
+    MyFile.Converter.OnIsNameUsed:=@OnPCUConverterIsNameUsed;
     MyFile.Converter.OnIsTypeInfoUsed:=@OnPCUConverterIsTypeInfoUsed;
     JS:=MyFile.Converter.ConvertPasElement(MyFile.PasModule,MyFile.PascalResolver);
     MyFile.PCUSupport.SetInitialCompileFlags;
@@ -397,6 +399,13 @@ begin
     Result:=true
   else
     Result:=MyFile.UseAnalyzer.IsUsed(El);
+end;
+
+function TFilerPCUSupport.OnPCUConverterIsNameUsed(Sender: TObject;
+  El: TPasElement; const JSName: string): boolean;
+begin
+  if Sender=nil then ;
+  Result:=MyFile.UseAnalyzer.IsNameUsed(El,JSName);
 end;
 
 function TFilerPCUSupport.OnPCUConverterIsTypeInfoUsed(Sender: TObject;

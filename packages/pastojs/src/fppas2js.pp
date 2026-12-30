@@ -1480,7 +1480,8 @@ type
     coShareSets, // create constant set literals once per module
     coShareRefs, // create reference objects of local variables once per function
     coCombineVars, // combine consecutive var statements of a function
-    coSkipArrayClone // do not clone or share arrays that have no other reference
+    coSkipArrayClone, // do not clone or share arrays that have no other reference
+    coOmitConstants // omit the declaration of constants, that are only used as literals
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -1589,6 +1590,7 @@ type
       end;
       PLocalUseData = ^TLocalUseData;
     procedure OnCheckLocalUse(El: TPasElement; arg: pointer);
+    procedure OnCheckReturnsOther(El: TPasElement; arg: pointer);
   protected
     type
       TRefUseData = record
@@ -1806,6 +1808,9 @@ type
     function IsLastStatement(El: TPasImplElement): boolean; virtual;
     function IsReturnedLocalArray(Expr: TPasExpr): boolean; virtual;
     function IsResultAssignAtEnd(El: TPasImplAssign): boolean; virtual;
+    function ReturnsOwnResult(Proc: TPasProcedure; User: TPasElement): boolean; virtual;
+    function EvalInlineConst(El: TPasConst): TResEvalValue; virtual;
+    function IsInlineConst(El: TPasElement): boolean; virtual;
     function IsLocalVariable(El: TPasElement): boolean; virtual;
     function GetRefUses(Root: TPasImplBlock): TPas2JSRefUses; virtual;
   end;
@@ -2045,6 +2050,7 @@ type
   end;
 
   TPas2JSIsElementUsedEvent = function(Sender: TObject; El: TPasElement): boolean of object;
+  TPas2JSIsNameUsedEvent = function(Sender: TObject; El: TPasElement; const JSName: string): boolean of object;
   TJSReservedWordList = array of String;
 
   TRefPathKind = (
@@ -2078,6 +2084,7 @@ type
   private
     FGlobals: TPasToJSConverterGlobals;
     FOnIsElementUsed: TPas2JSIsElementUsedEvent;
+    FOnIsNameUsed: TPas2JSIsNameUsedEvent;
     FOnIsTypeInfoUsed: TPas2JSIsElementUsedEvent;
     FOptions: TPasToJsConverterOptions;
     FReservedWords: TJSReservedWordList; // sorted with CompareStr
@@ -2149,6 +2156,7 @@ type
     Function ElNeedsGlobalAlias(El: TPasElement): boolean; virtual;
     // utility functions for creating stuff
     Function IsElementUsed(El: TPasElement): boolean; virtual;
+    Function CanOmitConst(El: TPasConst; AContext: TConvertContext): boolean; virtual;
     Function IsSystemUnit(aModule: TPasModule): boolean; virtual;
     Function HasTypeInfo(El: TPasType; AContext: TConvertContext): boolean; virtual;
     Function IsClassRTTICreatedBefore(aClass: TPasClassType; Before: TPasElement; AConText: TConvertContext): boolean;
@@ -2581,6 +2589,8 @@ type
     Property UseSwitchStatement: boolean read GetUseSwitchStatement write SetUseSwitchStatement;// default false, because slower than "if" in many engines
     Property UseEnumNumbers: boolean read GetUseEnumNumbers write SetUseEnumNumbers; // default false
     Property OnIsElementUsed: TPas2JSIsElementUsedEvent read FOnIsElementUsed write FOnIsElementUsed;
+    // returns true if El can be accessed by its JavaScript name, e.g. in an asm block
+    Property OnIsNameUsed: TPas2JSIsNameUsedEvent read FOnIsNameUsed write FOnIsNameUsed;
     Property OnIsTypeInfoUsed: TPas2JSIsElementUsedEvent read FOnIsTypeInfoUsed write FOnIsTypeInfoUsed;
     Property ReservedWords: TJSReservedWordList read FReservedWords write SetReservedWords;
   end;
@@ -3219,6 +3229,8 @@ begin
     HandleBoolean(coCombineVars,true);
   'jsskiparrayclone':
     HandleBoolean(coSkipArrayClone,true);
+  'jsomitconstants':
+    HandleBoolean(coOmitConstants,true);
   else
     DoLog(mtWarning,nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,['optimization '+OptName]);
   end;
@@ -3629,6 +3641,14 @@ begin
       end;
     Parent:=Parent.Parent;
     end;
+end;
+
+procedure TPas2JSResolver.OnCheckReturnsOther(El: TPasElement; arg: pointer);
+// set the boolean arg^ if El is an asm block or an exit(value)
+begin
+  if (El is TPasImplAsmStatement)
+      or ((El is TParamsExpr) and IsExitWithValue(TParamsExpr(El))) then
+    PBoolean(arg)^:=true;
 end;
 
 procedure TPas2JSResolver.OnCollectRefUse(El: TPasElement; arg: pointer);
@@ -8371,6 +8391,55 @@ begin
   Result:=(Decl.Parent=DeclProc.ProcType) and IsLastStatement(El);
 end;
 
+function TPas2JSResolver.ReturnsOwnResult(Proc: TPasProcedure;
+  User: TPasElement): boolean;
+// true if a call of Proc always returns the variable Result of Proc.
+// Proc must be in the same module as User.
+var
+  ImplProc: TPasProcedure;
+  ReturnsOther: boolean;
+begin
+  Result:=false;
+  if not (Proc.ProcType is TPasFunctionType) or Proc.ProcType.IsAsync then exit;
+  if Proc.IsExternal or Proc.IsVirtual or Proc.IsOverride or Proc.IsAbstract then exit;
+  if Proc.GetModule<>User.GetModule then exit;
+  if not (Proc.CustomData is TPas2JSProcedureScope) then exit;
+  ImplProc:=TPas2JSProcedureScope(Proc.CustomData).ImplProc;
+  if ImplProc=nil then
+    ImplProc:=Proc;
+  if (ImplProc.Body=nil) or (ImplProc.Body.Body=nil) then exit;
+  ReturnsOther:=false;
+  ImplProc.Body.ForEachCall(@OnCheckReturnsOther,@ReturnsOther);
+  Result:=not ReturnsOther;
+end;
+
+function TPas2JSResolver.EvalInlineConst(El: TPasConst): TResEvalValue;
+// returns the value of a constant that is always written as literal, otherwise nil
+begin
+  Result:=nil;
+  if not El.IsConst or (El.Expr=nil) then exit;
+  Result:=Eval(El.Expr,[refConst]);
+  if (Result<>nil)
+      and not (Result.Kind in [revkNil,revkBool,revkInt,revkUInt,revkFloat,revkEnum]) then
+    begin
+    ReleaseEvalValue(Result);
+    Result:=nil;
+    end;
+end;
+
+function TPas2JSResolver.IsInlineConst(El: TPasElement): boolean;
+// returns true if El is a constant that is always written as literal
+var
+  Value: TResEvalValue;
+begin
+  Result:=false;
+  if El.ClassType<>TPasConst then exit;
+  Value:=EvalInlineConst(TPasConst(El));
+  if Value=nil then exit;
+  ReleaseEvalValue(Value);
+  Result:=true;
+end;
+
 function TPas2JSResolver.IsLocalVariable(El: TPasElement): boolean;
 var
   C: TClass;
@@ -12165,7 +12234,8 @@ begin
     end; // property redirect
 
   if aResolver.IsClassField(Decl)
-      and (AContext.Access in [caAssign,caByReference]) then
+      and (AContext.Access in [caAssign,caByReference])
+      and not aResolver.IsInlineConst(Decl) then
     begin
     // writing a class var  -> aClass.VarName
     PathExpr:=CreateReferencePathExpr(Decl.Parent,AContext);
@@ -12178,14 +12248,11 @@ begin
     if TPasConst(Decl).IsConst and (TPasConst(Decl).Expr<>nil) then
       begin
       // const with expression
-      Value:=aResolver.Eval(TPasConst(Decl).Expr,[refConst]);
+      Value:=aResolver.EvalInlineConst(TPasConst(Decl));
       if Value<>nil then
         try
-          if Value.Kind in [revkNil,revkBool,revkInt,revkUInt,revkFloat,revkEnum] then
-            begin
-            Result:=ConvertConstValue(Value,AContext,El);
-            exit;
-            end;
+          Result:=ConvertConstValue(Value,AContext,El);
+          exit;
         finally
           ReleaseEvalValue(Value);
         end;
@@ -26722,6 +26789,17 @@ begin
     Result:=true;
 end;
 
+function TPasToJSConverter.CanOmitConst(El: TPasConst; AContext: TConvertContext
+  ): boolean;
+// returns true if all uses of El are literals
+begin
+  Result:=(coOmitConstants in Options)
+      and Assigned(OnIsNameUsed)
+      and (AContext.Resolver<>nil)
+      and AContext.Resolver.IsInlineConst(El)
+      and not OnIsNameUsed(Self,El,TransformElToJSName(El,AContext));
+end;
+
 function TPasToJSConverter.IsSystemUnit(aModule: TPasModule): boolean;
 begin
   Result:=(CompareText(aModule.Name,'system')=0) and (aModule.ClassType=TPasModule);
@@ -29886,6 +29964,50 @@ function TPasToJSConverter.CreateArrayEl(El: TPasExpr; JS: TJSElement;
   AContext: TConvertContext): TJSElement;
 // call this function for every element of an array literal
 // e.g. [aSet,aStaticArray]
+
+  function GetElRef: TResolvedReference;
+  // returns the reference of the last identifier of El, nil if there is none
+  var
+    RefEl: TPasExpr;
+  begin
+    Result:=nil;
+    RefEl:=El;
+    while not (RefEl.CustomData is TResolvedReference) do
+      if RefEl is TParamsExpr then
+        RefEl:=TParamsExpr(RefEl).Value
+      else if (RefEl is TBinaryExpr) and (TBinaryExpr(RefEl).OpCode=eopSubIdent) then
+        RefEl:=TBinaryExpr(RefEl).right
+      else
+        exit;
+    Result:=TResolvedReference(RefEl.CustomData);
+  end;
+
+  function IsNewRecord: boolean;
+  // returns true for RecordType.Create(...)
+  var
+    Ref: TResolvedReference;
+  begin
+    Ref:=GetElRef;
+    Result:=(Ref<>nil) and (rrfNewInstance in Ref.Flags);
+  end;
+
+  function IsOwnResult: boolean;
+  // returns true if El calls a function or getter, that returns its own Result
+  var
+    Ref: TResolvedReference;
+    Decl: TPasElement;
+  begin
+    Result:=false;
+    if not IsExprTemporaryVar(El,AContext) then exit;
+    Ref:=GetElRef;
+    if Ref=nil then exit;
+    Decl:=Ref.Declaration;
+    if Decl is TPasProperty then
+      Decl:=AContext.Resolver.GetPasPropertyGetter(TPasProperty(Decl));
+    Result:=(Decl is TPasProcedure)
+      and AContext.Resolver.ReturnsOwnResult(TPasProcedure(Decl),El);
+  end;
+
 var
   ResolvedEl: TPasResolverResult;
   ArrayType: TPasArrayType;
@@ -29914,13 +30036,19 @@ begin
           // add static array variable  ->  clone
           Result:=CreateCloneStaticArray(El,ArrayType,Result,AContext);
         end
-      else if C=TPasRecordType then
+      else if (C=TPasRecordType)
+          and not ((coSkipArrayClone in Options) and IsOwnResult) then
         begin
         // add record variable ->  clone
         Result:=CreateRecordCallClone(El,TPasRecordType(TypeEl),Result,AContext);
         end;
       end;
-    end;
+    end
+  else if (ResolvedEl.BaseType=btContext)
+      and (ResolvedEl.LoTypeEl is TPasRecordType)
+      and not IsNewRecord then
+    // add aPointer^ or aRecord.Create(...)  ->  clone
+    Result:=CreateRecordCallClone(El,TPasRecordType(ResolvedEl.LoTypeEl),Result,AContext);
 end;
 
 function TPasToJSConverter.CreateArgumentAccess(Arg: TPasArgument;
@@ -30133,7 +30261,7 @@ end;
 
 function TPasToJSConverter.ConvertConst(El: TPasConst; AContext: TConvertContext
   ): TJSElement;
-// Important: returns nil if const was added to higher context
+// Important: returns nil if const was added to higher context or is not needed
 Var
   AssignSt: TJSSimpleAssignStatement;
   Obj: TJSObjectLiteral;
@@ -30150,6 +30278,8 @@ begin
     exit; // absolute: do not add a declaration
   if vmExternal in El.VarModifiers then
     exit; // external: do not add a declaration
+  if CanOmitConst(El,AContext) then
+    exit;
   if not AContext.IsGlobal then
     begin
     // local const are stored in interface/implementation

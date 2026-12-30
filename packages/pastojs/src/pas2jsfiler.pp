@@ -306,7 +306,8 @@ const
     'ShareSets',
     'ShareRefs',
     'CombineVars',
-    'SkipArrayClone'
+    'SkipArrayClone',
+    'OmitConstants'
     );
 
   PCUDefaultTargetPlatform = PlatformBrowser;

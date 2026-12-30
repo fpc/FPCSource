@@ -170,6 +170,7 @@ type
     coShareRefs, // -O1
     coCombineVars, // -O1
     coSkipArrayClone, // -O1
+    coOmitConstants, // -O1
     // source map
     coSourceMapCreate,
     coSourceMapInclude,
@@ -194,10 +195,11 @@ const
   DefaultResourceMode = rmHTML;
 
   coShowAll = [coShowErrors..coShowDebug];
-  coAllOptimizations = [coEnumValuesAsNumbers..coSkipArrayClone];
+  coAllOptimizations = [coEnumValuesAsNumbers..coOmitConstants];
   coO0 = [coKeepNotUsedPrivates,coKeepNotUsedDeclarationsWPO];
   coO1 = [coEnumValuesAsNumbers,coSetShortcuts,coInlineRefIndex,coFoldConstants,
-    coDirectReturn,coShareSets,coShareRefs,coCombineVars,coSkipArrayClone];
+    coDirectReturn,coShareSets,coShareRefs,coCombineVars,coSkipArrayClone,
+    coOmitConstants];
   coO2 = coO1+[coShortRefGlobals
     {$IFDEF EnableObfuscateIdentifiers},coObfuscateLocalIdentifiers{$ENDIF}];
 
@@ -243,6 +245,7 @@ const
     'Create reference objects of local variables once per function',
     'Combine consecutive var statements of a function',
     'Do not clone arrays that have no other reference',
+    'Omit constants that are only used as literals',
     'Create source map',
     'Include Pascal sources in source map',
     'Do not shorten filenames in source map',
@@ -413,6 +416,7 @@ type
     function GetUsedByCount(Section: TUsedBySection): integer;
     procedure HandleResources(Sender: TObject; const aFileName: String; aOptions: TStrings);
     function OnConverterIsElementUsed(Sender: TObject; El: TPasElement): boolean;
+    function OnConverterIsNameUsed(Sender: TObject; El: TPasElement; const JSName: string): boolean;
     function OnConverterIsTypeInfoUsed(Sender: TObject; El: TPasElement): boolean;
     procedure OnPasResolverLog(Sender: TObject; const Msg: String);
     procedure OnParserLog(Sender: TObject; const Msg: String);
@@ -1136,6 +1140,8 @@ begin
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coCombineVars);
   if coSkipArrayClone in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coSkipArrayClone);
+  if coOmitConstants in Compiler.Options then
+    Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coOmitConstants);
 
   if coLowerCase in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coLowerCase)
@@ -1278,6 +1284,17 @@ begin
     Result:=UseAnalyzer.IsUsed(El)
   else
     Result:=true;
+  if Sender=nil then ;
+end;
+
+function TPas2jsCompilerFile.OnConverterIsNameUsed(Sender: TObject;
+  El: TPasElement; const JSName: string): boolean;
+begin
+  if (Compiler.WPOAnalyzer<>nil)
+      and not (coKeepNotUsedDeclarationsWPO in Compiler.Options) then
+    Result:=Compiler.WPOAnalyzer.IsNameUsed(El,JSName)
+  else
+    Result:=UseAnalyzer.IsNameUsed(El,JSName);
   if Sender=nil then ;
 end;
 
@@ -1625,6 +1642,7 @@ begin
     // convert
     CreateConverter;
     Converter.OnIsElementUsed:=@OnConverterIsElementUsed;
+    Converter.OnIsNameUsed:=@OnConverterIsNameUsed;
     Converter.OnIsTypeInfoUsed:=@OnConverterIsTypeInfoUsed;
     FJSModule:=Converter.ConvertPasElement(PasModule,PascalResolver);
     if FResourceHandler.Outputmode=romJS then
@@ -3878,6 +3896,7 @@ begin
         Log.LogPlain('ShareRefs');
         Log.LogPlain('CombineVars');
         Log.LogPlain('SkipArrayClone');
+        Log.LogPlain('OmitConstants');
       end;
     't':
       // write list of supported targets
@@ -3941,6 +3960,7 @@ begin
      'sharerefs': SetOption(coShareRefs,Enable);
      'combinevars': SetOption(coCombineVars,Enable);
      'skiparrayclone': SetOption(coSkipArrayClone,Enable);
+     'omitconstants': SetOption(coOmitConstants,Enable);
     else
       Log.LogMsgIgnoreFilter(nUnknownOptimizationOption,[QuoteStr(aValue)]);
     end;
@@ -4982,6 +5002,7 @@ begin
   w('      -OoShareRefs[-]: Create the reference objects for var and out arguments once per local variable. Default in -O1.');
   w('      -OoCombineVars[-]: Combine consecutive var statements of a function, e.g. var a = 0, b = 0. Default in -O1.');
   w('      -OoSkipArrayClone[-]: Do not clone arrays that have no other reference, e.g. a returned local array. Default in -O1.');
+  w('      -OoOmitConstants[-]: Omit constants that are only used as literals. Constants visible to other units are only omitted with -Jc. Default in -O1.');
   {$IFDEF EnableObfuscateIdentifiers}
   w('      -OoObfuscateLocalIdentifiers[-]: Use auto generated names for private and local Pascal identifiers. Default enabled in -O2');
   {$ENDIF}
@@ -5224,6 +5245,7 @@ begin
   Log.LogPlain('  ShareRefs');
   Log.LogPlain('  CombineVars');
   Log.LogPlain('  SkipArrayClone');
+  Log.LogPlain('  OmitConstants');
   Log.LogLn;
   Log.LogPlain('Supported Whole Program Optimizations:');
   Log.LogPlain('  RemoveNotUsedDeclarations');

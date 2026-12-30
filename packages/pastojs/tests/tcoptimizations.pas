@@ -38,6 +38,7 @@ type
     FAnalyzerProgram: TPas2JSAnalyzer;
     FWholeProgramOptimization: boolean;
     function OnConverterIsElementUsed(Sender: TObject; El: TPasElement): boolean;
+    function OnConverterIsNameUsed(Sender: TObject; El: TPasElement; const JSName: string): boolean;
     function OnConverterIsTypeInfoUsed(Sender: TObject; El: TPasElement): boolean;
   protected
     procedure SetUp; override;
@@ -137,7 +138,14 @@ type
     procedure TestOptSkipArrayClone_ReturnLocal;
     procedure TestOptSkipArrayClone_ReturnKeep;
     procedure TestOptSkipArrayClone_Temporary;
+    procedure TestOptSkipArrayClone_RecordElement;
     procedure TestOptSkipArrayClone_Off;
+    procedure TestOptOmitConstants;
+    procedure TestOptOmitConstants_Members;
+    procedure TestOptOmitConstants_Asm;
+    procedure TestOptOmitConstants_Unit;
+    procedure TestOptOmitConstants_LibraryExport;
+    procedure TestOptOmitConstants_Off;
 
     // Whole Program Optimization - omit not used elements
     procedure TestWPO_OmitLocalVar;
@@ -162,6 +170,7 @@ type
     procedure TestWPO_Class_KeepNewInstance;
     procedure TestWPO_CallInherited;
     procedure TestWPO_UseUnit;
+    procedure TestWPO_OmitConstants;
     procedure TestWPO_ArrayOfConst_Use;
     procedure TestWPO_ArrayOfConst_NotUsed;
     procedure TestWPO_Class_PropertyInOtherUnit;
@@ -196,6 +205,16 @@ begin
   {$IF defined(VerbosePas2JS) or defined(VerbosePasAnalyzer)}
   writeln('TCustomTestOptimizations.OnConverterIsElementUsed El=',GetObjName(El),' WPO=',WholeProgramOptimization,' Result=',Result);
   {$ENDIF}
+end;
+
+function TCustomTestOptimizations.OnConverterIsNameUsed(Sender: TObject;
+  El: TPasElement; const JSName: string): boolean;
+begin
+  if WholeProgramOptimization then
+    Result:=AnalyzerProgram.IsNameUsed(El,JSName)
+  else
+    Result:=AnalyzerModule.IsNameUsed(El,JSName);
+  if Sender=nil then ;
 end;
 
 function TCustomTestOptimizations.OnConverterIsTypeInfoUsed(Sender: TObject;
@@ -266,6 +285,7 @@ function TCustomTestOptimizations.CreateConverter: TPasToJSConverter;
 begin
   Result:=inherited CreateConverter;
   Result.OnIsElementUsed:=@OnConverterIsElementUsed;
+  Result.OnIsNameUsed:=@OnConverterIsNameUsed;
   Result.OnIsTypeInfoUsed:=@OnConverterIsTypeInfoUsed;
 end;
 
@@ -4489,6 +4509,111 @@ begin
     '']));
 end;
 
+procedure TTestOptimizations.TestOptSkipArrayClone_RecordElement;
+begin
+  StartProgram(true,[supTObject]);
+  Add([
+  '{$optimization JSSkipArrayClone}',
+  '{$modeswitch advancedrecords}',
+  'type',
+  '  TRec = record',
+  '    x: longint;',
+  '    function Me: TRec;',
+  '  end;',
+  '  TBird = class',
+  '    function GetR: TRec;',
+  '    function GetV: TRec; virtual;',
+  '    property R: TRec read GetR;',
+  '    property V: TRec read GetV;',
+  '  end;',
+  'var',
+  '  g: TRec;',
+  '  b: TBird;',
+  '  a: array of TRec;',
+  'function TRec.Me: TRec;',
+  'begin',
+  '  Result:=Self;',
+  'end;',
+  'function TBird.GetR: TRec;',
+  'begin',
+  'end;',
+  'function TBird.GetV: TRec;',
+  'begin',
+  'end;',
+  'function Get(n: longint): TRec;',
+  'begin',
+  '  Result.x:=n;',
+  'end;',
+  'function ExitVar: TRec;',
+  'begin',
+  '  exit(g);',
+  'end;',
+  'function HasAsm: TRec;',
+  'begin',
+  '  asm',
+  '  end;',
+  'end;',
+  'function GetExt: TRec; external name ''GetExt'';',
+  'begin',
+  '  a:=[Get(1),g.Me,b.R];',
+  '  a:=[g,TRec(g),a[0]];',
+  '  a:=[ExitVar,HasAsm,b.V];',
+  '  a:=[GetExt()];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSkipArrayClone_RecordElement',
+    LinesToStr([
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '  this.Me = function () {',
+    '    var Result = $mod.TRec.$new();',
+    '    Result.$assign(this);',
+    '    return Result;',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TBird", pas.system.TObject, function () {',
+    '  this.GetR = function () {',
+    '    var Result = $mod.TRec.$new();',
+    '    return Result;',
+    '  };',
+    '  this.GetV = function () {',
+    '    var Result = $mod.TRec.$new();',
+    '    return Result;',
+    '  };',
+    '});',
+    'this.g = this.TRec.$new();',
+    'this.b = null;',
+    'this.a = [];',
+    'this.Get = function (n) {',
+    '  var Result = $mod.TRec.$new();',
+    '  Result.x = n;',
+    '  return Result;',
+    '};',
+    'this.ExitVar = function () {',
+    '  var Result = $mod.TRec.$new();',
+    '  return $mod.g;',
+    '  return Result;',
+    '};',
+    'this.HasAsm = function () {',
+    '  var Result = $mod.TRec.$new();',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.a = [$mod.Get(1), $mod.g.Me(), $mod.b.GetR()];',
+    '$mod.a = [$mod.TRec.$clone($mod.g), $mod.TRec.$clone($mod.g), $mod.TRec.$clone($mod.a[0])];',
+    '$mod.a = [$mod.TRec.$clone($mod.ExitVar()), $mod.TRec.$clone($mod.HasAsm()), $mod.TRec.$clone($mod.b.GetV())];',
+    '$mod.a = [$mod.TRec.$clone(GetExt())];',
+    '']));
+end;
+
 procedure TTestOptimizations.TestOptSkipArrayClone_Off;
 begin
   StartProgram(false);
@@ -4533,6 +4658,321 @@ begin
     LinesToStr([
     '$mod.d = rtl.arrayRef($mod.GetD());',
     '$mod.GetS();',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptOmitConstants;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSOmitConstants}',
+  'type TColor = (red,green);',
+  'const',
+  '  Int = 2;',
+  '  Neg = -Int;',
+  '  Fl = 1.5;',
+  '  Yes = true;',
+  '  Ptr = nil;',
+  '  Col = green;',
+  '  Str = ''abc'';',
+  '  Cols = [red];',
+  '  Typed: longint = 7;',
+  '  Arr: array[0..Int] of longint = (Int,Neg,5);',
+  '{$writeableconst off}',
+  '  ReadOnly: longint = 8;',
+  'function DoIt(n: longint = Int): longint;',
+  'const',
+  '  Loc = 9;',
+  '  LocTyped: longint = 10;',
+  '  LocStr = ''loc'';',
+  'begin',
+  '  Result:=Loc+LocTyped+ReadOnly;',
+  '  if LocStr=Str then ;',
+  'end;',
+  'var',
+  '  d: double;',
+  '  c: TColor;',
+  '  p: pointer;',
+  '  s: string;',
+  'begin',
+  '  if Yes then d:=Fl;',
+  '  c:=Col;',
+  '  p:=Ptr;',
+  '  s:=Str;',
+  '  if c in Cols then ;',
+  '  Typed:=Neg;',
+  '  Typed:=Arr[Int];',
+  '  DoIt;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptOmitConstants',
+    LinesToStr([
+    'this.TColor = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1',
+    '};',
+    'this.Str = "abc";',
+    'this.Cols = rtl.createSet(this.TColor.red);',
+    'this.Typed = 7;',
+    'this.Arr = [2, -2, 5];',
+    'var LocStr = "loc";',
+    'this.DoIt = function (n) {',
+    '  var Result = 0;',
+    '  Result = 9 + 10 + 8;',
+    '  if (LocStr === $mod.Str) ;',
+    '  return Result;',
+    '};',
+    'this.d = 0.0;',
+    'this.c = 0;',
+    'this.p = null;',
+    'this.s = "";',
+    '']),
+    LinesToStr([
+    'if (true) $mod.d = 1.5;',
+    '$mod.c = $mod.TColor.green;',
+    '$mod.p = null;',
+    '$mod.s = $mod.Str;',
+    'if ($mod.c in $mod.Cols) ;',
+    '$mod.Typed = -2;',
+    '$mod.Typed = $mod.Arr[2];',
+    '$mod.DoIt(2);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptOmitConstants_Members;
+begin
+  StartProgram(false,[supTObject]);
+  Add([
+  '{$optimization JSOmitConstants}',
+  '{$modeswitch advancedrecords}',
+  '{$modeswitch typehelpers}',
+  'type',
+  '  THelper = type helper for longint',
+  '    procedure Run;',
+  '  end;',
+  '  TRec = record',
+  '    const CR = 1;',
+  '    var x: longint;',
+  '  end;',
+  '  TObject = class',
+  '  public',
+  '    const CA = 2;',
+  '    const CS = ''a'';',
+  '    const CT: longint = 3;',
+  '  end;',
+  'procedure THelper.Run;',
+  'begin',
+  'end;',
+  'var',
+  '  o: TObject;',
+  '  r: TRec;',
+  '  s: string;',
+  'begin',
+  '  r.x:=r.CR+TObject.CA+o.CT;',
+  '  s:=o.CS;',
+  '  TObject.CA.Run;',
+  '  with o do CA.Run;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptOmitConstants_Members',
+    LinesToStr([
+    'rtl.createHelper(this, "THelper", null, function () {',
+    '  this.Run = function () {',
+    '  };',
+    '});',
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '}, true);',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.CS = "a";',
+    '  this.CT = 3;',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'this.o = null;',
+    'this.r = this.TRec.$new();',
+    'this.s = "";',
+    '']),
+    LinesToStr([
+    '$mod.r.x = 1 + 2 + $mod.o.CT;',
+    '$mod.s = $mod.o.CS;',
+    '$mod.THelper.Run.call({',
+    '  get: function () {',
+    '      return 2;',
+    '    },',
+    '  set: function (v) {',
+    '      rtl.raiseE("EPropReadOnly");',
+    '    }',
+    '});',
+    'var $with = $mod.o;',
+    '$mod.THelper.Run.call({',
+    '  get: function () {',
+    '      return 2;',
+    '    },',
+    '  set: function (v) {',
+    '      rtl.raiseE("EPropReadOnly");',
+    '    }',
+    '});',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptOmitConstants_Asm;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSOmitConstants}',
+  'const',
+  '  InBody = 1;',
+  '  InProc = 2;',
+  '  InMain = 3;',
+  '  Quoted = 4;',
+  '  inbodY2 = 5;',
+  '  None = 6;',
+  'function Pure: longint; assembler;',
+  'asm',
+  '  return $mod.InProc;',
+  'end;',
+  'function DoIt: longint;',
+  'const Loc = 7;',
+  'begin',
+  '  Result:=InBody+InProc+InMain+Quoted+inbodY2+None+Loc;',
+  '  if Result>0 then',
+  '    asm',
+  '    Result = $mod.InBody+Loc+$mod["Quoted"]+InBodY2;',
+  '    end;',
+  'end;',
+  'begin',
+  '  Pure;',
+  '  DoIt;',
+  '  asm',
+  '  DoLog($mod.InMain);',
+  '  end;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptOmitConstants_Asm',
+    LinesToStr([
+    'this.InBody = 1;',
+    'this.InProc = 2;',
+    'this.InMain = 3;',
+    'this.Quoted = 4;',
+    'this.Pure = function () {',
+    '  return $mod.InProc;',
+    '};',
+    'var Loc = 7;',
+    'this.DoIt = function () {',
+    '  var Result = 0;',
+    '  Result = 1 + 2 + 3 + 4 + 5 + 6 + 7;',
+    '  if (Result > 0) Result = $mod.InBody+Loc+$mod["Quoted"]+InBodY2;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Pure();',
+    '$mod.DoIt();',
+    'DoLog($mod.InMain);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptOmitConstants_Unit;
+begin
+  StartUnit(false,[supTObject]);
+  Add([
+  '{$optimization JSOmitConstants}',
+  'interface',
+  'const Pub = 1;',
+  'type',
+  '  TObject = class',
+  '  private',
+  '    const CPriv = 2;',
+  '  public',
+  '    const CPub = 3;',
+  '    function Get: longint;',
+  '  end;',
+  'implementation',
+  'const Impl = 4;',
+  'function TObject.Get: longint;',
+  'begin',
+  '  Result:=Pub+CPriv+CPub+Impl;',
+  'end;',
+  '']);
+  ConvertUnit;
+  CheckSource('TestOptOmitConstants_Unit',
+    LinesToStr([
+    'this.Pub = 1;',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.CPub = 3;',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.Get = function () {',
+    '    var Result = 0;',
+    '    Result = 1 + 2 + 3 + 4;',
+    '    return Result;',
+    '  };',
+    '});',
+    '']),
+    '');
+end;
+
+procedure TTestOptimizations.TestOptOmitConstants_LibraryExport;
+begin
+  StartLibrary(false);
+  Add([
+  '{$optimization JSOmitConstants}',
+  'const',
+  '  Two = 2;',
+  '  Three = 3;',
+  'procedure Run(n: longint = Three);',
+  'begin',
+  'end;',
+  'exports',
+  '  Two, Run;',
+  'begin',
+  '  Run;',
+  '']);
+  ConvertLibrary;
+  CheckSource('TestOptOmitConstants_LibraryExport',
+    LinesToStr([
+    'this.Two = 2;',
+    'this.Run = function (n) {',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run(3);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptOmitConstants_Off;
+begin
+  StartProgram(false);
+  Converter.Options:=Converter.Options+[coOmitConstants];
+  Add([
+  '{$optimization JSOmitConstants-}',
+  'const Two = 2;',
+  'var i: longint;',
+  'begin',
+  '  i:=Two;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptOmitConstants_Off',
+    LinesToStr([
+    'this.Two = 2;',
+    'this.i = 0;',
+    '']),
+    LinesToStr([
+    '$mod.i = 2;',
     '']));
 end;
 
@@ -5214,6 +5654,50 @@ begin
     '});',
     '']);
   CheckDiff('TestWPO_UseUnit',ExpectedSrc,ActualSrc);
+end;
+
+procedure TTestOptimizations.TestWPO_OmitConstants;
+begin
+  Converter.Options:=Converter.Options+[coOmitConstants];
+  AddModuleWithIntfImplSrc('unit1.pp',
+    LinesToStr([
+    '{$optimization JSOmitConstants}',
+    'const',
+    '  Two = 2;',
+    '  InProgAsm = 3;',
+    '  Str = ''a'';',
+    'function Get: longint;',
+    '']),
+    LinesToStr([
+    'function Get: longint;',
+    'begin',
+    '  Result:=Two+InProgAsm+length(Str);',
+    'end;',
+    '']));
+  StartProgram(true);
+  Add([
+  'uses unit1;',
+  'var i: longint;',
+  'begin',
+  '  i:=Two+Get;',
+  '  asm',
+  '  DoLog(pas.unit1.InProgAsm);',
+  '  end;',
+  '']);
+  ConvertProgram;
+  CheckUnit('unit1.pp',
+  LinesToStr([
+  'rtl.module("unit1", ["system"], function () {',
+  '  var $mod = this;',
+  '  this.InProgAsm = 3;',
+  '  this.Str = "a";',
+  '  this.Get = function () {',
+  '    var Result = 0;',
+  '    Result = 2 + 3 + $mod.Str.length;',
+  '    return Result;',
+  '  };',
+  '});',
+  '']));
 end;
 
 procedure TTestOptimizations.TestWPO_ArrayOfConst_Use;
