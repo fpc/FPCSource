@@ -1,3 +1,4 @@
+{$inline on}
 uses
   Math;
 
@@ -16,6 +17,12 @@ begin
       if first_error=0 then
         first_error:=error;
     end;
+end;
+
+
+function plusone(const c: currency): currency; inline;
+begin
+  plusone:=c+1;
 end;
 {$endif}
 
@@ -43,6 +50,14 @@ begin
       inc(failure_count);
       if first_error=0 then
         first_error:=200;
+    end;
+  { inlining makes the argument a constant }
+  if round(plusone(0.25))<>1 then
+    begin
+      writeln('round(plusone(0.25)) = ',round(plusone(0.25)),' instead of 1');
+      inc(failure_count);
+      if first_error=0 then
+        first_error:=250;
     end;
   writeln('Rounding mode: rmNearest (even)');
   testround(0.5,0.0,1);

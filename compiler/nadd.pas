@@ -1212,6 +1212,12 @@ const
                         t:=crealconstnode.create((lvd/rvd)*BestReal(10000.0),resultrealdef);
                         Include(t.flags,nf_is_currency);
                       end
+                    else if (nf_internal in flags) and
+                      (nf_is_currency in left.flags) and
+                      (nf_is_currency in right.flags) then
+                      { The scalar was removed: a constant of the type Currency
+                        would get it back in trealconstnode.simplify }
+                      t:=crealconstnode.create(lvd/rvd,pbestrealtype^)
                     else
                       begin
                         t:=crealconstnode.create(lvd/rvd,resultrealdef);
