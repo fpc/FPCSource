@@ -285,7 +285,7 @@ interface
     function create_set_for_in_loop(hloopvar, hloopbody, expr: tnode): tnode;
     function create_enumerator_for_in_loop(hloopvar, hloopbody, expr: tnode;
        enumerator_get, enumerator_move: tprocdef; enumerator_current: tpropertysym): tnode;
-    function create_for_in_loop(hloopvar, hloopbody, expr: tnode): tnode;
+    function create_for_in_loop(hloopvar, hloopbody, expr: tnode; preferarray: boolean): tnode;
 
     { a try-finally around body that the compiler adds. A bare raise in body is one of the
       exception handler body stands in. Where the raise cannot unwind the try-finally, it leaves
@@ -1168,7 +1168,7 @@ implementation
       end;
 
 
-    function create_for_in_loop(hloopvar, hloopbody, expr: tnode): tnode;
+    function create_for_in_loop(hloopvar, hloopbody, expr: tnode; preferarray: boolean): tnode;
       var
         pd, movenext: tprocdef;
         helperdef: tobjectdef;
@@ -1267,8 +1267,11 @@ implementation
                 else
                   begin
                     { prefer set if loop var could be a set var and the loop
-                      expression can indeed be a set }
-                    if (expr.nodetype=arrayconstructorn) and
+                      expression can indeed be a set, unless the caller wants
+                      the elements as written, in their order and with
+                      duplicates (a constructor with a range is a set already) }
+                    if not preferarray and
+                        (expr.nodetype=arrayconstructorn) and
                         (hloopvar.resultdef.typ in [enumdef,orddef]) and
                         arrayconstructor_can_be_set(expr) then
                       begin

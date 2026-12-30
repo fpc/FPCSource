@@ -998,8 +998,8 @@ implementation
           end;
 
 
-          { expr is read here unless it is assigned }
-          function for_in_loop_create(hloopvar,expr: tnode): tnode;
+          { expr is read here unless it is assigned; isinline: the loop declares its variable }
+          function for_in_loop_create(hloopvar,expr: tnode; isinline: boolean): tnode;
             var
               hloopbody,hp: tnode;
               loopvarsym: tabstractvarsym;
@@ -1025,7 +1025,10 @@ implementation
               hloopbody:=statement;
               if assigned(loopvarsym) then
                 exclude(loopvarsym.varoptions,vo_is_loop_counter);
-              result:=create_for_in_loop(hloopvar,hloopbody,expr);
+              { Delphi: "for var x in ['c','a','a']" iterates over an array, as "var x := [..]"
+                makes one }
+              result:=create_for_in_loop(hloopvar,hloopbody,expr,
+                isinline and (m_delphi in current_settings.modeswitches));
 
               expr.free;
               expr := nil;
@@ -1098,7 +1101,7 @@ implementation
               oldexceptblock:=current_exceptblock;
               inline_protect_jumps(hdef);
               if isforin then
-                result:=for_in_loop_create(hloopvar,expr)
+                result:=for_in_loop_create(hloopvar,expr,true)
               else
                 result:=for_loop_create(hloopvar,hfrom,hto,backward);
               current_exceptblock:=oldexceptblock;
@@ -1135,7 +1138,7 @@ implementation
          if try_to_consume(_ASSIGNMENT) then
            result:=for_loop_create(hloopvar,nil,nil,false)
          else if try_to_consume(_IN) then
-           result:=for_in_loop_create(hloopvar,nil)
+           result:=for_in_loop_create(hloopvar,nil,false)
          else
            begin
              consume(_ASSIGNMENT); // fail

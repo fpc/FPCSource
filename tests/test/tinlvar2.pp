@@ -182,6 +182,21 @@ begin
       Inc(Count, X);
     end;
   Check(Count = 60, 66);
+  { a literal of enum values, the elements and a range }
+  Count := 0;
+  for var E in [eA, eC] do
+    begin
+      Check(TI(E) = TypeInfo(TEnum), 191);
+      Inc(Count, 10 + Ord(E));
+    end;
+  Check(Count = 22, 192);
+  Count := 0;
+  for var E in [eB..eC] do
+    begin
+      Check(TI(E) = TypeInfo(TEnum), 193);
+      Inc(Count, 10 + Ord(E));
+    end;
+  Check(Count = 23, 194);
   S := [eA, eC];
   Count := 0;
   for var E in S do
