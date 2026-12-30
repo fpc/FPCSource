@@ -31,6 +31,9 @@ begin
   Check('objfpc, middle', (K(a2[0]) = 'ShortString') and (a2[1] = 'a'));
   var a3 := ['bob', 'carol', 'a'];
   Check('objfpc, last', (K(a3[0]) = 'ShortString') and (a3[2] = 'a'));
+  var AbcArr := ['a', 'b', 'c'];
+  Check('objfpc, only characters', (K(AbcArr[0]) = 'AnsiChar') and (Length(AbcArr) = 3) and
+    (AbcArr[0] = 'a') and (AbcArr[1] = 'b') and (AbcArr[2] = 'c'));
 end;
 
 {$H+}
@@ -38,6 +41,9 @@ procedure ModeObjFPCLongStrings;
 begin
   var a1 := ['a', 'bob', 'carol'];
   Check('objfpc H+, first', (K(a1[0]) = 'AnsiString') and (a1[0] = 'a') and (a1[2] = 'carol'));
+  var AbcArr := ['a', 'b', 'c'];
+  Check('objfpc H+, only characters', (K(AbcArr[0]) = 'AnsiChar') and (Length(AbcArr) = 3) and
+    (AbcArr[0] = 'a') and (AbcArr[1] = 'b') and (AbcArr[2] = 'c'));
 end;
 
 begin

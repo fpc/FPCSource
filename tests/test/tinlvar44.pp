@@ -31,6 +31,9 @@ begin
   Check('middle', (K(a2[0]) = 'UnicodeString') and (a2[1] = 'a'));
   var a3 := ['bob', 'carol', 'a'];
   Check('last', (K(a3[0]) = 'UnicodeString') and (a3[2] = 'a'));
+  var AbcArr := ['a', 'b', 'c'];
+  Check('only characters', (K(AbcArr[0]) = 'WideChar') and (Length(AbcArr) = 3) and
+    (AbcArr[0] = 'a') and (AbcArr[1] = 'b') and (AbcArr[2] = 'c'));
 end;
 
 begin

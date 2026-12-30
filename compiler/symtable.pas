@@ -303,7 +303,8 @@ interface
        public
           constructor create(localst:TSymtable);
           { puts it on the stack above the scopes around it, but below the with statements
-            opened since: a field hides the declared name, as in Delphi }
+            opened since: a field hides the declared name, as in Delphi (without
+            m_duplicate_names checkduplicate refuses such a name) }
           procedure push;
           procedure addsym(sym:tabstractnormalvarsym);
           function checkduplicate(var hashedid:THashedIDString;sym:TSymEntry):boolean;override;
@@ -3056,22 +3057,56 @@ implementation
           end;
         end;
 
+      { the member of the with statement's symtable withst that a use of the name finds }
+      function find_with_member(withst:TSymtable):tsym;
+        var
+          contextstructdef : tabstractrecorddef;
+        begin
+          result:=nil;
+          { the members of a generic parameter are known only when specializing }
+          if assigned(withst.defowner) and (withst.defowner.typ=undefineddef) then
+            exit;
+          result:=tsym(withst.FindWithHash(hashedid));
+          if not assigned(result) then
+            exit;
+          { visibility as in searchsym_maybe_with_symoption }
+          if assigned(withst.defowner) and
+             (withst.defowner.typ in [recorddef,objectdef]) and
+             (withst.defowner.owner.symtabletype in [globalsymtable,staticsymtable,objectsymtable,recordsymtable]) and
+             (withst.defowner.owner.iscurrentunit) then
+            contextstructdef:=tabstractrecorddef(withst.defowner)
+          else
+            contextstructdef:=current_structdef;
+          if (result.owner.symtabletype in [objectsymtable,recordsymtable]) and
+             not is_visible_for_object(result,contextstructdef) then
+            result:=nil;
+        end;
+
       var
         item : psymtablestackitem;
         hsym : tsym;
       begin
-        { the scopes around it, and the variable of an "on e: exception do" }
+        { the scopes around it, the variable of an "on e: exception do" and, in the modes where
+          a local cannot have the name of a class member either, the members of the with
+          statements around it: they would hide the declared name }
         item:=symtablestack.stack;
         while item^.symtable<>flocalst do
           begin
-            if item^.symtable.symtabletype in [scopesymtable,exceptsymtable] then
-              begin
+            hsym:=nil;
+            case item^.symtable.symtabletype of
+              scopesymtable,
+              exceptsymtable:
                 hsym:=tsym(item^.symtable.FindWithHash(hashedid));
-                if assigned(hsym) then
-                  begin
-                    duplicatesym(hashedid,sym,hsym,false);
-                    exit(true);
-                  end;
+              withsymtable:
+                if not(m_duplicate_names in current_settings.modeswitches) then
+                  hsym:=find_with_member(item^.symtable);
+              else
+                ;
+            end;
+            if assigned(hsym) then
+              begin
+                duplicatesym(hashedid,sym,hsym,false);
+                exit(true);
               end;
             item:=item^.next;
           end;
