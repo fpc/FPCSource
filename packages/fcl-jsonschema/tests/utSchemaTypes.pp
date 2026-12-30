@@ -109,6 +109,8 @@ begin
   TestAs('then',jskThen);
   TestAs('$dynamicRef',jskDynamicRef);
   TestAs('$dynamicAnchor',jskDynamicAnchor);
+  TestAs('$recursiveRef',jskRecursiveRef);
+  TestAs('$recursiveAnchor',jskRecursiveAnchor);
   TestAs('contains',jskContains);
   TestAs('$comment',jskComment);
   TestAs('const',jskConst);

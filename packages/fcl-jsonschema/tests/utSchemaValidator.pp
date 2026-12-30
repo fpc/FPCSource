@@ -31,6 +31,7 @@ Type
   private
     FSchema: TJSONSchema;
     FValidator: TJSONSchemaValidator;
+    FRemote: TJSONSchema;
     function AddPrefixItem(aType: TSchemaSimpleType): TJSONSchema;
   Public
     Procedure SetUp; override;
@@ -44,6 +45,7 @@ Type
     Property Schema : TJSONSchema Read FSchema;
 
   protected
+    procedure ResolveRemote(Sender : TObject; const aRef : String; var aSchema : TJSONSchema);
     procedure AssertInvalidJSON(const aSchema, aValid, aInvalid : String);
   Published
     Procedure TestHookup;
@@ -107,6 +109,19 @@ Type
     Procedure TestAdditionalItemsWithoutTuple;
     Procedure TestTupleItemsLoader;
     Procedure TestTupleItemsWriter;
+    Procedure TestRefToListElement;
+    Procedure TestRefSiblingsInDraft7;
+    Procedure TestDefaultSchema;
+    Procedure TestContainsNotEvaluatingIn201909;
+    Procedure TestRecursiveRef;
+    Procedure TestRecursiveRefWithoutAnchor;
+    Procedure TestUnresolvedRefFails;
+    Procedure TestUnresolvedRefUnderNotFails;
+    Procedure TestRefRelativeToId;
+    Procedure TestRefWithEscapedPointer;
+    Procedure TestRefIntoSingleItems;
+    Procedure TestRefResolvedByHandler;
+    Procedure TestDynamicRef;
     Procedure TestDependenciesDraft7;
     Procedure TestConstIgnoresKeyOrder;
     Procedure TestEnumComparesNumbers;
@@ -959,6 +974,56 @@ begin
   AssertInValid('Not a string','[1]');
 end;
 
+procedure TTestSchemaValidator.TestRefToListElement;
+begin
+  SetSchemaJSON('{"items":[{"type":"integer"},{"$ref":"#/items/0"}]}');
+  AssertValid('Two numbers','[1,2]');
+  AssertInValid('Second is a string','[1,"a"]');
+end;
+
+procedure TTestSchemaValidator.TestRefSiblingsInDraft7;
+begin
+  // Up to draft-07, keywords next to $ref are ignored.
+  SetSchemaJSON('{"$schema":"http://json-schema.org/draft-07/schema#","definitions":{"a":{"type":"array"}},'+
+                '"properties":{"x":{"$ref":"#/definitions/a","maxItems":1}}}');
+  AssertValid('maxItems is ignored','{"x":[1,2]}');
+  AssertInValid('The reference still applies','{"x":1}');
+end;
+
+procedure TTestSchemaValidator.TestDefaultSchema;
+begin
+  SetSchemaJSON('{"definitions":{"a":{"type":"array"}},"$ref":"#/definitions/a","maxItems":1}');
+  AssertInValid('Keywords next to $ref apply','[1,2]');
+  FValidator.DefaultSchema:='http://json-schema.org/draft-07/schema#';
+  AssertValid('Unless the draft says otherwise','[1,2]');
+end;
+
+procedure TTestSchemaValidator.TestContainsNotEvaluatingIn201909;
+begin
+  SetSchemaJSON('{"$schema":"https://json-schema.org/draft/2019-09/schema","contains":{"const":1},"unevaluatedItems":false}');
+  AssertInValid('contains does not evaluate items','[1]');
+end;
+
+// A tree of which the outer document can restrict every node.
+const
+  STree = '"$defs":{"tree":{"$id":"tree.json","$recursiveAnchor":true,"type":"object",'+
+          '"additionalProperties":{"$recursiveRef":"#"}}},"$ref":"#/$defs/tree","maxProperties":1}';
+
+procedure TTestSchemaValidator.TestRecursiveRef;
+begin
+  SetSchemaJSON('{"$recursiveAnchor":true,'+STree);
+  AssertValid('One member at each level','{"a":{"b":{}}}');
+  AssertInValid('Two members in a child','{"a":{"b":{},"c":{}}}');
+  AssertInValid('A child that is no object','{"a":1}');
+end;
+
+procedure TTestSchemaValidator.TestRecursiveRefWithoutAnchor;
+begin
+  SetSchemaJSON('{'+STree);
+  AssertValid('The outer restriction is for the root only','{"a":{"b":{},"c":{}}}');
+  AssertInValid('A child that is no object','{"a":1}');
+end;
+
 procedure TTestSchemaValidator.AssertInvalidJSON(const aSchema, aValid, aInvalid: String);
 begin
   // The reader adds to what the schema holds already.
@@ -967,6 +1032,75 @@ begin
   SetSchemaJSON(aSchema);
   AssertValid(aSchema+' should accept '+aValid,aValid);
   AssertInValid(aSchema+' should reject '+aInvalid,aInvalid);
+end;
+
+procedure TTestSchemaValidator.ResolveRemote(Sender: TObject; const aRef: String; var aSchema: TJSONSchema);
+begin
+  if aRef='http://example.com/other.json' then
+    aSchema:=FRemote;
+end;
+
+procedure TTestSchemaValidator.TestUnresolvedRefFails;
+begin
+  SetSchemaJSON('{"$ref":"#/$defs/nope"}');
+  AssertInValid('nothing to check against','1');
+end;
+
+procedure TTestSchemaValidator.TestUnresolvedRefUnderNotFails;
+begin
+  SetSchemaJSON('{"not":{"$ref":"#/$defs/nope"}}');
+  AssertInValid('not must not hide it','1');
+end;
+
+procedure TTestSchemaValidator.TestRefRelativeToId;
+begin
+  AssertInvalidJSON('{"$id":"http://example.com/a/root.json","$ref":"item.json",'
+    +'"$defs":{"i":{"$id":"item.json","type":"integer"}}}','1','"x"');
+end;
+
+procedure TTestSchemaValidator.TestRefWithEscapedPointer;
+begin
+  AssertInvalidJSON('{"$ref":"#/$defs/a~1b%25","$defs":{"a/b%":{"type":"integer"}}}','1','"x"');
+end;
+
+procedure TTestSchemaValidator.TestRefIntoSingleItems;
+begin
+  AssertInvalidJSON('{"$ref":"#/$defs/list/items","$defs":{"list":{"items":{"type":"integer"}}}}','1','"x"');
+end;
+
+procedure TTestSchemaValidator.TestRefResolvedByHandler;
+
+var
+  Remote : TJSONSchema;
+  Loader : TJSONSchemaLoader;
+  Data : TJSONData;
+
+begin
+  Loader:=Nil;
+  Data:=Nil;
+  Remote:=TJSONSchema.Create;
+  try
+    Data:=GetJSON('{"$defs":{"n":{"type":"integer"}}}');
+    Loader:=TJSONSchemaLoader.Create(Nil);
+    Loader.ReadFromJSON(Remote,Data);
+    FRemote:=Remote;
+    FValidator.OnResolveSchemaURI:=@ResolveRemote;
+    AssertInvalidJSON('{"$id":"http://example.com/root.json","$ref":"other.json#/$defs/n"}','1','"x"');
+  finally
+    FRemote:=Nil;
+    Data.Free;
+    Loader.Free;
+    Remote.Free;
+  end;
+end;
+
+procedure TTestSchemaValidator.TestDynamicRef;
+begin
+  // The list says its elements are "whatever item means to the caller".
+  AssertInvalidJSON('{"$id":"http://example.com/strings","$ref":"list",'
+    +'"$defs":{"s":{"$dynamicAnchor":"item","type":"string"},'
+    +'"list":{"$id":"list","type":"array","items":{"$dynamicRef":"#item"},'
+    +'"$defs":{"any":{"$dynamicAnchor":"item"}}}}}','["a"]','[1]');
 end;
 
 procedure TTestSchemaValidator.TestDependenciesDraft7;

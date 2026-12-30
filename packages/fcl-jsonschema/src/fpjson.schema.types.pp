@@ -92,7 +92,9 @@ Type
     jskDeprecated,
     jskReadOnly,
     jskWriteOnly,
-    jskVocabulary
+    jskVocabulary,
+    jskRecursiveRef,     // draft 2019-09
+    jskRecursiveAnchor   // draft 2019-09
   );
   TJSONSchemaKeywords = Set of TJSONSchemaKeyword;
 
@@ -285,7 +287,9 @@ const
     SJKWDeprecated, { jskDeprecated}
     SJKWReadOnly, {jskReadOnly }
     SJKWWriteOnly, {jskWriteOnly }
-    SJKWVocabulary { jskVocabulary }
+    SJKWVocabulary, { jskVocabulary }
+    SJKWRecursiveRef, { jskRecursiveRef }
+    SJKWRecursiveAnchor { jskRecursiveAnchor }
   );
 
   JSONSubschemaKeys : Array[TJSONSubschema] of TJSONSchemaKeyWord = (

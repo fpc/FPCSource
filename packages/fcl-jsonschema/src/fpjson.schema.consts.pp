@@ -43,6 +43,8 @@ Const
   SJKWComment = '$comment';
   SJKWDynamicRef = '$dynamicRef';
   SJKWDynamicAnchor = '$dynamicAnchor';
+  SJKWRecursiveRef = '$recursiveRef';
+  SJKWRecursiveAnchor = '$recursiveAnchor';
   // Applicator
   SJKWAllOf = 'allOf';
   SJKWAnyOf = 'anyOf';
@@ -167,6 +169,7 @@ Resourcestring
   SErrNotEqual = 'Not equal to JSON value %s';
   SErrSchemaMatchesNot = 'JSON data Matches "not" schema';
   SErrNotInList = 'Not in list of JSON values %s';
+  SErrUnresolvedRef = 'Unable to resolve reference "%s"';
 
 implementation
 

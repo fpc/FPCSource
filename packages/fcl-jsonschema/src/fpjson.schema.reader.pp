@@ -669,6 +669,8 @@ begin
           jskId: ASchema.Id := ReadString;
           jskAnchor: ASchema.Anchor:= ReadString;
           jskDynamicAnchor: ASchema.DynamicAnchor:= ReadString;
+          jskRecursiveAnchor: ASchema.RecursiveAnchor:=ReadBoolean;
+          jskRecursiveRef: ASchema.RecursiveRef:=ReadString;
           jskComment: ASchema.Comment:=ReadString;
           jskMinimum: ASchema.Validations.Minimum := ReadNumber;
           jskMaximum: ASchema.Validations.Maximum := ReadNumber;

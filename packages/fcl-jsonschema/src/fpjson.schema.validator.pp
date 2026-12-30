@@ -76,6 +76,9 @@ Type
     Property Messages[aIndex : Integer] : TValidationMessage Read GetMessage; default;
   end;
 
+  // The drafts that differ in how a schema is to be applied.
+  TValidationDialect = (vdDraft7, vdDraft201909, vdLatest);
+
   { TJSONSchemaValidator }
   TResolveSchemaEvent = Procedure (Sender : TObject; const aRef : String; Var aSchema : TJSONSchema) of object;
   TJSONSchemaValidator = class(TComponent)
@@ -91,9 +94,30 @@ Type
     FLastContainsCount : Integer;
     // Pairs of referenced schema and instance being validated, to stop reference loops.
     FActiveRefs : TFPList;
+    // The schemas being applied right now, outermost first.
+    FScope : TFPList;
+    // What $ref can point to: "uri" and "uri#anchor" of all documents seen so far.
+    FResources : TStringList;
+    // The "uri#name" of every $dynamicAnchor.
+    FDynamicAnchors : TStringList;
+    // The indexed documents, with the URI they were retrieved from.
+    FDocuments : TStringList;
+    FUnresolved : TStringList;
     // Names or indexes of the members of FEvaluatedData that the current schema has looked at.
     FEvaluated : TStringList;
     FEvaluatedData : TJSONData;
+    FDefaultSchema : String;
+    FDialect : TValidationDialect;
+    function DialectOf(aSchema : TJSONSchema) : TValidationDialect;
+    function RecursiveTarget(aSchema : TJSONSchema) : TJSONSchema;
+    function ResourceID(aSchema : TJSONSchema) : String;
+    function BaseURI(aSchema : TJSONSchema) : String;
+    procedure IndexSchema(aSchema : TJSONSchema; aBase : String);
+    procedure IndexDocument(aSchema : TJSONSchema; const aURI : String);
+    function FindResource(const aKey : String) : TJSONSchema;
+    function FetchSchema(const aURI, aRetrievedFrom : String) : TJSONSchema;
+    function LookupRef(const aURI : String) : TJSONSchema;
+    function DynamicTarget(const aName : String; aTarget : TJSONSchema) : TJSONSchema;
     function IsEvaluated(const aKey : String) : Boolean;
     procedure ValidateMember(const aKey : String; aJSON : TJSONData; aSchema : TJSONSchema);
     procedure ValidateRef(aJSON : TJSONData; aTarget : TJSONSchema);
@@ -163,6 +187,8 @@ Type
     property Messages : TValidationMessageList Read FMessages;
     Property MessageTypes : TValidationMessageTypes Read FMessageTypes Write FMessageTypes;
     Property Epsilon : Double Read FEpsilon Write FEpsilon;
+    // The $schema to assume for a document that does not declare one.
+    Property DefaultSchema : String Read FDefaultSchema Write FDefaultSchema;
     Property OnResolveSchemaURI : TResolveSchemaEvent Read FOnResolveSchemaURI Write FOnResolveSchemaURI;
   end;
 
@@ -170,14 +196,95 @@ implementation
 
 uses
   {$IFDEF FPC_DOTTEDUNITS}
-  FpJson.Schema.Consts, System.Regexpr, Fcl.UriParser
+  FpJson.Schema.Consts, System.Regexpr
   {$ELSE}
-  FpJson.Schema.Consts, RegExpr, URIParser
+  FpJson.Schema.Consts, RegExpr
   {$ENDIF}
   ;
 
 
-  // The number of code points in a UTF-8 string.
+{ URI helpers }
+
+function HasScheme(const aURI : String) : Boolean;
+
+var
+  I : Integer;
+
+begin
+  I:=1;
+  While (I<=Length(aURI)) and not (aURI[I] in [':','/','?','#']) do
+    Inc(I);
+  Result:=(I>1) and (I<=Length(aURI)) and (aURI[I]=':');
+end;
+
+// Splits "document#fragment".
+procedure SplitURI(const aURI : String; out aDocument, aFragment : String);
+
+var
+  P : Integer;
+
+begin
+  P:=Pos('#',aURI);
+  if P=0 then
+    P:=Length(aURI)+1;
+  aDocument:=Copy(aURI,1,P-1);
+  aFragment:=Copy(aURI,P+1);
+end;
+
+// Reference resolution as in RFC 3986, for the forms that occur in schemas.
+function ResolveURI(const aBase, aRef : String) : String;
+
+var
+  Base,Fragment : String;
+  Root,P,Last : Integer;
+
+begin
+  if HasScheme(aRef) then
+    Exit(aRef);
+  SplitURI(aBase,Base,Fragment);
+  if aRef='' then
+    Exit(Base);
+  if (Base='') or (aRef[1]='#') then
+    Exit(Base+aRef);
+  if Copy(aRef,1,2)='//' then
+    Exit(Copy(Base,1,Pos(':',Base))+aRef);
+  // Root is the length of "scheme://authority".
+  Root:=Pos('://',Base);
+  if Root>0 then
+    begin
+    P:=Pos('/',Copy(Base,Root+3,Length(Base)));
+    if P=0 then
+      begin
+      Root:=Length(Base);
+      Base:=Base+'/';
+      end
+    else
+      Root:=Root+1+P;
+    end;
+  if aRef[1]='/' then
+    Exit(Copy(Base,1,Root)+aRef);
+  Last:=Length(Base);
+  While (Last>Root) and (Base[Last]<>'/') do
+    Dec(Last);
+  Base:=Copy(Base,1,Last);
+  Result:=aRef;
+  // Leading ./ and ../ segments
+  While (Pos('./',Result)=1) or (Pos('../',Result)=1) do
+    begin
+    if Pos('../',Result)=1 then
+      begin
+      Last:=Length(Base)-1;
+      While (Last>Root) and (Base[Last]<>'/') do
+        Dec(Last);
+      if Last>Root then
+        Base:=Copy(Base,1,Last);
+      end;
+    Delete(Result,1,Pos('/',Result));
+    end;
+  Result:=Base+Result;
+end;
+
+// The number of code points in a UTF-8 string.
 function CharacterCount(const aValue : String) : SizeInt;
 
 var
@@ -208,6 +315,29 @@ begin
     on EMathError do
       Result:=False;
   end;
+end;
+
+function PercentDecode(const aValue : String) : String;
+
+var
+  I,Code : Integer;
+
+begin
+  Result:='';
+  I:=1;
+  While I<=Length(aValue) do
+    begin
+    if (aValue[I]='%') and (I+2<=Length(aValue)) and TryStrToInt('$'+Copy(aValue,I+1,2),Code) then
+      begin
+      Result:=Result+AnsiChar(Code);
+      Inc(I,3);
+      end
+    else
+      begin
+      Result:=Result+aValue[I];
+      Inc(I);
+      end;
+    end;
 end;
 
 { TValidationMessageTypeHelper }
@@ -367,56 +497,196 @@ begin
   FMessages:=aList;
 end;
 
-function TJSONSchemaValidator.ResolveSchema(aSchema: TJSONSchema): TJSONSchema;
+function TJSONSchemaValidator.ResourceID(aSchema: TJSONSchema): String;
 
 var
-  aRef,OurID : String;
-  S : TJSONSchema;
+  Fragment : String;
 
-  URI : TURI;
+begin
+  Result:='';
+  if not aSchema.HasKeywordData(jskID) then
+    exit;
+  // Before draft 2019-09, $ref hides its siblings, $id included.
+  if (FDialect=vdDraft7) and aSchema.HasKeywordData(jskRef) then
+    exit;
+  SplitURI(aSchema.Id,Result,Fragment);
+end;
+
+function TJSONSchemaValidator.BaseURI(aSchema: TJSONSchema): String;
+
+var
+  I : Integer;
+  ID : String;
+
+begin
+  if Assigned(aSchema.Parent) then
+    Result:=BaseURI(aSchema.Parent)
+  else
+    begin
+    I:=FDocuments.Count-1;
+    While (I>=0) and (FDocuments.Objects[I]<>aSchema) do
+      Dec(I);
+    if I>=0 then
+      Result:=FDocuments[I]
+    else
+      Result:='';
+    end;
+  ID:=ResourceID(aSchema);
+  if ID<>'' then
+    Result:=ResolveURI(Result,ID);
+end;
+
+procedure TJSONSchemaValidator.IndexSchema(aSchema: TJSONSchema; aBase: String);
+
+  procedure Register(const aKey : String);
+
+  begin
+    // The first one wins.
+    if FResources.IndexOf(aKey)<0 then
+      FResources.AddObject(aKey,aSchema);
+  end;
+
+var
+  I : Integer;
+  ID,Document,Fragment : String;
+
+begin
+  ID:=ResourceID(aSchema);
+  if ID<>'' then
+    aBase:=ResolveURI(aBase,ID);
+  if (ID<>'') or (aSchema.Parent=Nil) then
+    Register(aBase);
+  // Draft-07 writes an anchor as "$id": "#name".
+  if aSchema.HasKeywordData(jskID) then
+    begin
+    SplitURI(aSchema.Id,Document,Fragment);
+    if Fragment<>'' then
+      Register(aBase+'#'+Fragment);
+    end;
+  if aSchema.Anchor<>'' then
+    Register(aBase+'#'+aSchema.Anchor);
+  if aSchema.DynamicAnchor<>'' then
+    begin
+    Register(aBase+'#'+aSchema.DynamicAnchor);
+    FDynamicAnchors.Add(aBase+'#'+aSchema.DynamicAnchor);
+    end;
+  For I:=0 to aSchema.ChildSchemaCount-1 do
+    IndexSchema(aSchema.ChildSchemas[I],aBase);
+end;
+
+procedure TJSONSchemaValidator.IndexDocument(aSchema: TJSONSchema; const aURI: String);
+
+var
   I : Integer;
 
 begin
-  if Not (aSchema.HasKeywordData(jskRef) or aSchema.HasKeywordData(jskDynamicRef)) then
-    Exit(aSchema);
-  aRef:=aSchema.Ref;
-  if aRef='' then
-    aRef:=aSchema.DynamicRef;
-  if aRef='' then
-    Exit(aSchema);
-  Result:=Nil;
-  if aSchema.HasKeywordData(jskId) then
-    OurID:=aSchema.ID;
-  if Pos(ourID,aRef)=1 then
-    Delete(aRef,1,Length(OurID));
+  For I:=0 to FDocuments.Count-1 do
+    if FDocuments.Objects[I]=aSchema then
+      exit;
+  FDocuments.AddObject(aURI,aSchema);
+  // A document can be referred to by the URI it came from, whatever its $id says.
+  if FResources.IndexOf(aURI)<0 then
+    FResources.AddObject(aURI,aSchema);
+  IndexSchema(aSchema,aURI);
+end;
 
-  URI:=ParseURI(aRef,'',0,True);
-  if (Uri.Protocol='') then
-    begin
-    // Local ref
-    if (Uri.Path='') and (Uri.Document='') then
-      Result:=aSchema.Find('#'+Uri.BookMark)
-    else
-      begin
-      // search defs
-      I:=0;
-      While (Result=Nil) and (I<aSchema.Defs.Count) do
-        begin
-        S:=aSchema.Defs[i];
-        if S.HasKeywordData(jskAnchor) and (Uri.BookMark=S.Anchor) then
-          Result:=S
-        else if S.HasKeywordData(jskDynamicAnchor) and (Uri.BookMark=S.DynamicAnchor) then
-          Result:=S
-        else if (S.Name<>'') and (Uri.BookMark=S.Name) then
-          Result:=S;
-        Inc(I);
-        end;
-      end;
-    end
+function TJSONSchemaValidator.FindResource(const aKey: String): TJSONSchema;
+
+var
+  I : Integer;
+
+begin
+  I:=FResources.IndexOf(aKey);
+  if I<0 then
+    Result:=Nil
   else
-    Result:=Nil;
+    Result:=TJSONSchema(FResources.Objects[I]);
+end;
+
+function TJSONSchemaValidator.FetchSchema(const aURI, aRetrievedFrom: String): TJSONSchema;
+
+begin
+  Result:=Nil;
+  if Assigned(OnResolveSchemaURI) then
+    OnResolveSchemaURI(Self,aURI,Result);
+  if Assigned(Result) then
+    IndexDocument(Result.RootSchema,aRetrievedFrom);
+end;
+
+function TJSONSchemaValidator.LookupRef(const aURI: String): TJSONSchema;
+
+var
+  Document,Fragment : String;
+  Resource : TJSONSchema;
+
+begin
+  SplitURI(aURI,Document,Fragment);
+  Fragment:=PercentDecode(Fragment);
+  Resource:=FindResource(Document);
+  if Resource=Nil then
+    begin
+    // The handler may answer for the whole reference, or only for the document.
+    Result:=FetchSchema(aURI,Document);
+    if Assigned(Result) or (Document=aURI) then
+      exit;
+    Resource:=FetchSchema(Document,Document);
+    if Resource=Nil then
+      exit;
+    end;
+  if Fragment='' then
+    Result:=Resource
+  else if Fragment[1]='/' then
+    Result:=Resource.Find(Copy(Fragment,2,Length(Fragment)))
+  else
+    Result:=FindResource(Document+'#'+Fragment);
   if (Result=Nil) and Assigned(OnResolveSchemaURI) then
-    OnResolveSchemaURI(Self,aRef,Result);
+    OnResolveSchemaURI(Self,aURI,Result);
+end;
+
+// The outermost schema in scope with a $dynamicAnchor of this name takes over.
+function TJSONSchemaValidator.DynamicTarget(const aName: String; aTarget: TJSONSchema): TJSONSchema;
+
+var
+  I : Integer;
+  Key : String;
+
+begin
+  For I:=0 to FScope.Count-1 do
+    begin
+    Key:=BaseURI(TJSONSchema(FScope[I]))+'#'+aName;
+    if FDynamicAnchors.IndexOf(Key)>=0 then
+      Exit(FindResource(Key));
+    end;
+  Result:=aTarget;
+end;
+
+function TJSONSchemaValidator.ResolveSchema(aSchema: TJSONSchema): TJSONSchema;
+
+var
+  aRef,Document,Fragment : String;
+  IsDynamic : Boolean;
+
+begin
+  IsDynamic:=False;
+  aRef:='';
+  if aSchema.HasKeywordData(jskRef) then
+    aRef:=aSchema.Ref;
+  if (aRef='') and aSchema.HasKeywordData(jskDynamicRef) then
+    begin
+    aRef:=aSchema.DynamicRef;
+    IsDynamic:=True;
+    end;
+  if aRef='' then
+    Exit(aSchema);
+  IndexDocument(aSchema.RootSchema,'');
+  Result:=LookupRef(ResolveURI(BaseURI(aSchema),aRef));
+  // $dynamicRef only looks further when it first lands on a matching $dynamicAnchor.
+  if IsDynamic and Assigned(Result) then
+    begin
+    SplitURI(aRef,Document,Fragment);
+    if (Fragment<>'') and (Result.DynamicAnchor=Fragment) then
+      Result:=DynamicTarget(Fragment,Result);
+    end;
 end;
 
 function TJSONSchemaValidator.CheckOtherKeyword(aJSON: TJSONData; aSchema: TJSONSchema; aKeyword: TJSONStringType): Boolean;
@@ -614,7 +884,8 @@ begin
       if (Messages.ErrorCount=0) then
         begin
         inc(FLastContainsCount);
-        MarkEvaluated(IntToStr(I));
+        if FDialect<>vdDraft201909 then
+          MarkEvaluated(IntToStr(I));
         end;
       Messages.Clear;
       end;
@@ -1366,6 +1637,11 @@ begin
 
     jskUnevaluatedItems,
     jskUnevaluatedProperties : ; // See CheckUnevaluated
+    jskRecursiveAnchor : ; // See RecursiveTarget
+    jskRecursiveRef :
+      // "#" is the only value the specification defines.
+      if aSchema.RecursiveRef='#' then
+        ValidateRef(aJSON,RecursiveTarget(aSchema));
   end;
   Result:=OK;
 end;
@@ -1440,16 +1716,25 @@ begin
   lSchema:=ResolveSchema(aSchema);
   // If no schema, cannot go further
   if (lSchema=Nil) then
+    begin
+    // Reported at the end of validation, so that "not" or "anyOf" cannot hide it.
+    if aSchema.Ref<>'' then
+      FUnresolved.Add(aSchema.Ref)
+    else
+      FUnresolved.Add(aSchema.DynamicRef);
     exit;
+    end;
   lOuter:=FEvaluated;
   lOuterData:=FEvaluatedData;
   FEvaluated:=Nil;
   FEvaluatedData:=aJSON;
   lStart:=Messages.Count;
+  FScope.Add(aSchema);
   try
     if lSchema<>aSchema then
       ValidateRef(aJSON,lSchema);
-    // Keywords next to $ref apply as well.
+    // Keywords next to $ref apply as well, but not before draft 2019-09.
+    if not ((lSchema<>aSchema) and (FDialect=vdDraft7)) then
     case aSchema.MatchType of
       smAny : ;
       smNone : AddMessage(aSchema,jskUnknown,vmtError,SErrNoFalseMatch);
@@ -1477,7 +1762,35 @@ begin
     FreeAndNil(FEvaluated);
     FEvaluated:=lOuter;
     FEvaluatedData:=lOuterData;
+    FScope.Delete(FScope.Count-1);
   end;
+end;
+
+function TJSONSchemaValidator.RecursiveTarget(aSchema: TJSONSchema): TJSONSchema;
+
+  // The closest schema with an $id, or the document itself.
+  function ResourceOf(S : TJSONSchema) : TJSONSchema;
+  begin
+    While Assigned(S.Parent) and not S.HasKeywordData(jskID) do
+      S:=S.Parent;
+    Result:=S;
+  end;
+
+var
+  I : Integer;
+  S : TJSONSchema;
+
+begin
+  Result:=ResourceOf(aSchema);
+  if not Result.RecursiveAnchor then
+    exit;
+  // The outermost resource that has an anchor too takes over.
+  For I:=0 to FScope.Count-1 do
+    begin
+    S:=ResourceOf(TJSONSchema(FScope[I]));
+    if S.RecursiveAnchor then
+      Exit(S);
+    end;
 end;
 
 procedure TJSONSchemaValidator.ValidateRef(aJSON: TJSONData; aTarget: TJSONSchema);
@@ -1515,6 +1828,17 @@ begin
   inherited Create(aOwner);
   FMessages:=CreateMessageList;
   FActiveRefs:=TFPList.Create;
+  FScope:=TFPList.Create;
+  FResources:=TStringList.Create;
+  FResources.CaseSensitive:=True;
+  FResources.Sorted:=True;
+  FDynamicAnchors:=TStringList.Create;
+  FDynamicAnchors.CaseSensitive:=True;
+  FDynamicAnchors.Sorted:=True;
+  FDocuments:=TStringList.Create;
+  FUnresolved:=TStringList.Create;
+  FUnresolved.CaseSensitive:=True;
+  FUnresolved.Sorted:=True;
   FEpsilon:=1E-14;
   FMessageTypes:=[Low(TValidationMessageType)..High(TValidationMessageType)];
 end;
@@ -1523,8 +1847,33 @@ destructor TJSONSchemaValidator.Destroy;
 begin
   FreeAndNil(FMessages);
   FreeAndNil(FActiveRefs);
+  FreeAndNil(FScope);
+  FreeAndNil(FResources);
+  FreeAndNil(FDynamicAnchors);
+  FreeAndNil(FDocuments);
+  FreeAndNil(FUnresolved);
   FreeAndNil(FEvaluated);
   inherited Destroy;
+end;
+
+function TJSONSchemaValidator.DialectOf(aSchema: TJSONSchema): TValidationDialect;
+
+var
+  URI : String;
+
+begin
+  URI:='';
+  if Assigned(aSchema) then
+    URI:=aSchema.Schema;
+  if URI='' then
+    URI:=DefaultSchema;
+  // draft-04, draft-06 and draft-07
+  if Pos('/draft-0',URI)>0 then
+    Result:=vdDraft7
+  else if Pos('/2019-09/',URI)>0 then
+    Result:=vdDraft201909
+  else
+    Result:=vdLatest;
 end;
 
 procedure TJSONSchemaValidator.Reset;
@@ -1535,12 +1884,24 @@ begin
 end;
 
 function TJSONSchemaValidator.ValidateJSON(aJSON: TJSONData; aSchema: TJSONSchema): Boolean;
+
+var
+  I : Integer;
+
 begin
   FMessages.Clear;
   FreeAndNil(FEvaluated);
   FEvaluatedData:=Nil;
+  FDialect:=DialectOf(aSchema);
+  // The documents may have changed since the last call.
+  FResources.Clear;
+  FDynamicAnchors.Clear;
+  FDocuments.Clear;
+  FUnresolved.Clear;
   DoValidateJSON(aJSON,aSchema);
-  Result:=FMessages.ErrorCount=0;
+  For I:=0 to FUnresolved.Count-1 do
+    AddMessage(aSchema,jskRef,vmtError,Format(SErrUnresolvedRef,[FUnresolved[I]]));
+  Result:=(FMessages.ErrorCount=0) and (FUnresolved.Count=0);
 end;
 
 end.

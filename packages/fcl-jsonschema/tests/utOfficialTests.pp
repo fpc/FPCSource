@@ -105,7 +105,7 @@ Procedure RegisterTestFiles(const aDir : String);
 
 implementation
 
-uses fpjson, fpjson.schema.loader, fpjson.schema.reader, fpjson.schema.schema, fpjson.schema.validator;
+uses contnrs, fpjson, jsonparser, fpjson.schema.loader, fpjson.schema.reader, fpjson.schema.schema, fpjson.schema.validator;
 
 procedure RegisterTestFiles(const aDir: String);
 begin
@@ -221,6 +221,80 @@ begin
   end;
 end;
 
+// The testsuite keeps one folder per draft, and most schemas in it do not say which.
+function DefaultSchemaOf(const aFileName : String) : String;
+
+var
+  Dir : String;
+
+begin
+  Dir:=ExtractFileName(ExtractFileDir(aFileName));
+  case Dir of
+    'draft4','draft6','draft7' : Result:='http://json-schema.org/draft-07/schema#';
+    'draft2019-09' : Result:='https://json-schema.org/draft/2019-09/schema';
+  else
+    Result:='';
+  end;
+end;
+
+type
+  // Serves the suite's "remotes" folder, which the tests address as http://localhost:1234/
+  TRemoteSchemas = class
+    Folder : String;
+    Loaded : TFPObjectList;
+    constructor Create(const aTestFile : String);
+    destructor Destroy; override;
+    procedure Resolve(Sender : TObject; const aRef : String; var aSchema : TJSONSchema);
+  end;
+
+constructor TRemoteSchemas.Create(const aTestFile: String);
+begin
+  // <suite>/tests/<draft>/<file>.json
+  Folder:=ExtractFilePath(ExcludeTrailingPathDelimiter(ExtractFilePath(ExcludeTrailingPathDelimiter(ExtractFilePath(aTestFile)))))+'remotes'+PathDelim;
+  Loaded:=TFPObjectList.Create(True);
+end;
+
+destructor TRemoteSchemas.Destroy;
+begin
+  FreeAndNil(Loaded);
+  inherited Destroy;
+end;
+
+procedure TRemoteSchemas.Resolve(Sender: TObject; const aRef: String; var aSchema: TJSONSchema);
+
+const
+  Base = 'http://localhost:1234/';
+
+var
+  FileName : String;
+  Stream : TFileStream;
+  Data : TJSONData;
+  Loader : TJsonSchemaLoader;
+  Schema : TJSONSchema;
+
+begin
+  if (Pos(Base,aRef)<>1) or (Pos('#',aRef)>0) then
+    exit;
+  FileName:=Folder+SetDirSeparators(Copy(aRef,Length(Base)+1,Length(aRef)));
+  if not FileExists(FileName) then
+    exit;
+  Data:=Nil;
+  Loader:=Nil;
+  Stream:=TFileStream.Create(FileName,fmOpenRead or fmShareDenyWrite);
+  try
+    Data:=GetJSON(Stream);
+    Loader:=TJsonSchemaLoader.Create(Nil);
+    Schema:=TJSONSchema.Create;
+    Loaded.Add(Schema);
+    Loader.ReadFromJSON(Schema,Data);
+    aSchema:=Schema;
+  finally
+    Loader.Free;
+    Data.Free;
+    Stream.Free;
+  end;
+end;
+
 procedure TSchemaValidatorFileTest.TestSchema;
 
 var
@@ -228,18 +302,24 @@ var
   Loader : TJsonSchemaLoader;
   Validator : TJSONSchemaValidator;
   Instance : TJSONObject;
+  Remotes : TRemoteSchemas;
 
 begin
   Loader:=Nil;
   Validator:=Nil;
+  Remotes:=Nil;
   S:=TJSONSchema.Create;
   try
     Loader:=TJSONSChemaLoader.Create(Nil);
     Loader.ReadFromJSON(S,TestDef.Schema);
     Validator:=TJSONSchemaValidator.Create(Nil);
+    Validator.DefaultSchema:=DefaultSchemaOf(TestDef.FileName);
+    Remotes:=TRemoteSchemas.Create(TestDef.FileName);
+    Validator.OnResolveSchemaURI:=@Remotes.Resolve;
     Instance:=TestDef.Tests.Objects[FIndex];
     AssertEquals('Valid',Instance.Booleans['valid'],Validator.ValidateJSON(Instance.Elements['data'],S));
   finally
+    Remotes.Free;
     Validator.Free;
     Loader.Free;
     S.Free;

@@ -268,6 +268,8 @@ Type
     FDefs: TJSONSchemaList;
     FDynamicAnchor: String;
     FDynamicRef: String;
+    FRecursiveRef: String;
+    FRecursiveAnchor: Boolean;
     FMetaData: TJSONSchemaMetadata;
     FName: String;
     FId: String;
@@ -289,6 +291,7 @@ Type
     function GetUnknownKeywordData: TJSONObject;
     procedure SetMetadata(AValue: TJSONSchemaMetadata);
     procedure SetString(AIndex: Integer; AValue: String);
+    procedure SetRecursiveAnchor(AValue: Boolean);
     procedure SetValidations(AValue: TJsonSchemaValidations);
     procedure SetVocabulary(AValue: TJSONSchemaVocabularyList);
   protected
@@ -350,6 +353,10 @@ Type
     property DynamicAnchor: String Index Ord(jskDynamicAnchor) read FDynamicAnchor write SetString;
     // $dynamicRef
     property DynamicRef: String Index Ord(jskDynamicRef) read FDynamicRef write SetString;
+    // $recursiveRef
+    property RecursiveRef: String Index Ord(jskRecursiveRef) read FRecursiveRef write SetString;
+    // $recursiveAnchor
+    property RecursiveAnchor: Boolean read FRecursiveAnchor write SetRecursiveAnchor;
     // $vocabulary
     property Vocabulary : TJSONSchemaVocabularyList Read FVocabulary Write SetVocabulary;
     // $defs
@@ -428,6 +435,13 @@ Type
 implementation
 
 uses fpjson.schema.consts;
+
+function UnescapePointer(const aSegment : String) : String;
+
+begin
+  Result:=StringReplace(aSegment,'~1','/',[rfReplaceAll]);
+  Result:=StringReplace(Result,'~0','~',[rfReplaceAll]);
+end;
 
 { TJSONSchemaMetadata }
 
@@ -1061,7 +1075,14 @@ begin
     jskAnchor: FAnchor:=aValue;
     jskDynamicAnchor: FDynamicAnchor:=aValue;
     jskDynamicRef: FDynamicRef:=aValue;
+    jskRecursiveRef: FRecursiveRef:=aValue;
   end;
+end;
+
+procedure TJsonSchema.SetRecursiveAnchor(AValue: Boolean);
+begin
+  SetKeyWordData(jskRecursiveAnchor);
+  FRecursiveAnchor:=AValue;
 end;
 
 procedure TJsonSchema.SetValidations(AValue: TJsonSchemaValidations);
@@ -1330,6 +1351,7 @@ begin
     aName:=Copy(aPath,1,P-1);
     aSubPath:=Copy(aPath,P+1);
     end;
+  aName:=UnescapePointer(aName);
   if aName='' then
     Result:=Self
   else if aName='#' then
@@ -1338,7 +1360,16 @@ begin
     begin
     SchemaList:=GetNamedList(aName);
     if Assigned(SchemaList) then
-      Exit(SchemaList.FindIDOrNames(aSubPath))
+      begin
+      // A single items schema is kept in a list, a pointer to it has no index.
+      if (SchemaList=FItems) and (not ItemsIsArray) and (FItems.Count=1) and (aSubPath<>'0') and (Pos('0/',aSubPath)<>1) then
+        begin
+        if aSubPath='' then
+          Exit(FItems[0]);
+        Exit(FItems[0].Find(aSubPath));
+        end;
+      Exit(SchemaList.FindIDOrNames(aSubPath));
+      end
     else
       Result:=FindChild(aName);
     end;
@@ -1411,6 +1442,7 @@ begin
     aName:=Copy(aPath,1,P-1);
     aSubPath:=Copy(aPath,P+1);
     end;
+  aName:=UnescapePointer(aName);
   if aName='' then
     exit;
   I:=Count-1;
@@ -1421,6 +1453,9 @@ begin
       Result:=Nil;
     Dec(I);
     end;
+  // In a JSON pointer, a list element is addressed by its index.
+  if (Result=Nil) and TryStrToInt(aName,I) and (I>=0) and (I<Count) then
+    Result:=Schemas[I];
   if Assigned(Result) and (aSubPath<>'') then
     Result:=Result.Find(aSubPath);
 end;

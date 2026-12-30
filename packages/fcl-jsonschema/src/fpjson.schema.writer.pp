@@ -296,6 +296,8 @@ begin
         jskThen : WriteProperty(PropName,aSchema.ThenSchema);
         jskDynamicRef : W.WriteProperty(PropName,aSchema.DynamicRef);
         jskDynamicAnchor : W.WriteProperty(PropName,aSchema.DynamicAnchor);
+        jskRecursiveRef : W.WriteProperty(PropName,aSchema.RecursiveRef);
+        jskRecursiveAnchor : W.WriteProperty(PropName,aSchema.RecursiveAnchor);
         jskContains : WriteProperty(PropName,aSchema.Contains);
         jskComment : W.WriteProperty(PropName,aSchema.Comment);
         jskConst : W.WriteProperty(PropName,aSchema.Validations.constValue);

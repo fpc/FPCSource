@@ -385,6 +385,8 @@ begin
       jskId: ASchema.Id := ReadString(aData);
       jskAnchor: ASchema.Anchor:= ReadString(aData);
       jskDynamicAnchor: ASchema.DynamicAnchor:= ReadString(aData);
+      jskRecursiveAnchor: ASchema.RecursiveAnchor:=ReadBoolean(aData);
+      jskRecursiveRef: ASchema.RecursiveRef:=ReadString(aData);
       jskComment: ASchema.Comment:=ReadString(aData);
       jskMinimum: ASchema.Validations.Minimum := ReadNumber(aData);
       jskMaximum: ASchema.Validations.Maximum := ReadNumber(aData);
