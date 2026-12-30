@@ -28,6 +28,7 @@ uses
   tsstring,
   tsutils,
   tstypes,
+  tspunit,
   redir,
   bench,
   classes;
@@ -1544,6 +1545,46 @@ begin
   RelativeToConfigMarker.Free;
 end;
 
+{ Command line arguments for the execution of the current test }
+function TestArgs:string;
+begin
+  TestArgs:=Config.Args;
+  if Config.PUnit then
+    TestArgs:=Trim(TestArgs+' '+PUnitLineOption);
+end;
+
+
+{ Copy the punit records of a successful test to the long log }
+procedure AddPUnitLog;
+var
+  lOutput,lRecords : TStringList;
+  lLine : string;
+  p : longint;
+begin
+  if not FileExists(EXELogFile) then
+    exit;
+  lRecords:=nil;
+  lOutput:=TStringList.Create;
+  try
+    lRecords:=TStringList.Create;
+    lRecords.SkipLastLineBreak:=true;
+    lRecords.Add(line_separation);
+    lRecords.Add(successfully_run+PPFileInfo[current]);
+    lOutput.LoadFromFile(EXELogFile);
+    for lLine in lOutput do
+      begin
+        p:=PUnitRecordPos(lLine);
+        if p>0 then
+          lRecords.Add(Copy(lLine,p,Length(lLine)));
+      end;
+    AddLog(LongLogFile,lRecords.Text);
+  finally
+    lRecords.Free;
+    lOutput.Free;
+  end;
+end;
+
+
 function RunExecutable:boolean;
 const
 {$ifdef unix}
@@ -1582,8 +1623,8 @@ begin
       { Add -Ssource_file_name for dosbox_wrapper }
       if pos('dosbox_wrapper',EmulatorName)>0 then
         s:=s+' -S'+PPFile[current];
-      if Config.Args<>'' then
-        s:=s+' '+Config.Args;
+      if TestArgs<>'' then
+        s:=s+' '+TestArgs;
       execres:=ExecuteEmulated(EmulatorName,EmulatorOpts+' '+s,FullExeLogFile,StartTicks,EndTicks);
       {$I-}
        ChDir(OldDir);
@@ -1641,8 +1682,8 @@ begin
         execcmd:=execcmd+' ./'+SplitFileName(TestRemoteExe)
       else
         execcmd:=execcmd+' '+TestRemoteExe;
-      if Config.Args<>'' then
-        execcmd:=execcmd+' '+Config.Args;
+      if TestArgs<>'' then
+        execcmd:=execcmd+' '+TestArgs;
       execcmd:=execcmd+' ; echo TestExitCode: $?';
       if (deAfter in DelExecutable) and
          not Config.NeededAfter then
@@ -1700,9 +1741,9 @@ begin
       { don't redirect interactive and graph programs }
       StartTicks:=GetMicroSTicks;
       if Config.IsInteractive or Config.UsesGraph then
-        execres:=ExecuteRedir(CurrDir+SplitFileName(TestExe),Config.Args,'','','')
+        execres:=ExecuteRedir(CurrDir+SplitFileName(TestExe),TestArgs,'','','')
       else
-        execres:=ExecuteRedir(CurrDir+SplitFileName(TestExe),Config.Args,'',FullExeLogFile,'stdout');
+        execres:=ExecuteRedir(CurrDir+SplitFileName(TestExe),TestArgs,'',FullExeLogFile,'stdout');
       EndTicks:=GetMicroSTicks;
       {$I-}
        ChDir(OldDir);
@@ -1764,6 +1805,8 @@ begin
   else
    begin
      AddLog(ResLogFile,successfully_run+PPFileInfo[current]);
+     if Config.PUnit then
+       AddPUnitLog;
      RunExecutable:=true;
    end;
 

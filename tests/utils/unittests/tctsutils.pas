@@ -51,6 +51,8 @@ Type
     Procedure TestWPOPasses;
     Procedure TestDelFiles;
     Procedure TestInteractive;
+    Procedure TestArgs;
+    Procedure TestPUnit;
   end;
 
 implementation
@@ -252,6 +254,24 @@ begin
   DoRead;
   AssertTrue('Value',FConfig.NeededAfter);
 end;
+
+procedure TTestUtilsCase.TestArgs;
+
+begin
+  CreateFile(['{ %ARGS=-a b }']);
+  DoRead;
+  AssertEquals('Value','-a b',FConfig.Args);
+end;
+
+
+procedure TTestUtilsCase.TestPUnit;
+
+begin
+  CreateFile(['{ %PUNIT }']);
+  DoRead;
+  AssertTrue('Value',FConfig.PUnit);
+end;
+
 
 procedure TTestUtilsCase.TestTimeout;
 begin

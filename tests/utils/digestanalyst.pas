@@ -5,7 +5,7 @@ unit digestanalyst;
 interface
 
 uses
-  Classes, SysUtils, tsstring, tsutils, tstypes, tsdb;
+  Classes, SysUtils, tsstring, tsutils, tstypes, tsdb, tspunit;
 
 Type
   // Program configuration
@@ -19,6 +19,7 @@ Type
     relsrcdir: string;
     verbose: string;
     sql: string;
+    punit: boolean;
   end;
 
 
@@ -33,6 +34,7 @@ Type
     FCurLongLogLine : Integer;
     FLongLogRestartCount : Integer;
     FPrefix : String;
+    FPUnitLogs : TPUnitLogs;
     // Call global verbose with prefix to message.
     procedure Verbose(aLevel : TVerboseLevel; const aMsg : string);
     // Get the execute log for a given test
@@ -43,6 +45,8 @@ Type
     function CheckIDs(var aData: TTestRunData): Boolean;
     // process a log file.
     procedure Processfile(const aFileName: String; var aData: TTestRunData);
+    // Save the results of the tests in a punit test program. aResult has the data common to the whole testrun.
+    procedure SavePUnitResults(const aProgram: String; aLog: TPUnitLog; aResult: TTestResultData; var aData: TTestRunData);
     // Update the test run statistics.
     procedure UpdateTestRun(const aData: TTestRunData);
     // Get contents from longlog
@@ -51,6 +55,7 @@ Type
     function GetLog(Line, FN: String): String;
   public
     constructor Create(aDB : TTestSQL; const aPrefix : String);
+    destructor Destroy; override;
     // Extract the status from a log line. Will change the log line.
     class function AnalyseLine(var Line: string; var Status: TTestStatus): Boolean;
     // Extract test filename from a log line
@@ -70,6 +75,13 @@ constructor TDBDigestAnalyzer.Create(aDB: TTestSQL; const aPrefix: String);
 begin
   FDB:=aDB;
   FPrefix:=aPrefix;
+end;
+
+destructor TDBDigestAnalyzer.Destroy;
+begin
+  FPUnitLogs.Free;
+  LongLogFile.Free;
+  inherited Destroy;
 end;
 
 procedure TDBDigestAnalyzer.Verbose(aLevel: TVerboseLevel; const aMsg: string);
@@ -104,6 +116,14 @@ begin
     LongLogFile.LoadFromFile(aData.longlogfile);
     UseLongLog:=LongLogFile.Count>0;
     end;
+  if aConfig.punit then
+    if UseLongLog then
+      begin
+      FPUnitLogs:=TPUnitLogs.Create;
+      FPUnitLogs.Load(LongLogFile);
+      end
+    else
+      Verbose(V_Warning,'The results of punit tests are not saved, they need a long log file');
   if not GetIDS(aData) then
     exit;
   ProcessFile(aData.logfile,aData);
@@ -327,9 +347,35 @@ begin
     end;
 end;
 
+procedure TDBDigestAnalyzer.SavePUnitResults(const aProgram: String; aLog: TPUnitLog; aResult: TTestResultData;
+  var aData: TTestRunData);
+
+var
+  I : Integer;
+  lName : String;
+
+begin
+  For I:=0 to aLog.Count-1 do
+    begin
+    lName:=aProgram+'/'+aLog[I].Name;
+    aResult.ID:=0;
+    aResult.TestID:=FDB.RequireTestID(lName,aProgram);
+    if aResult.TestID=-1 then
+      begin
+      Verbose(V_Warning,'No test ID: "'+lName+'", skipping');
+      Continue;
+      end;
+    aResult.TestResult:=aLog[I].Status;
+    aResult.Log:=Copy(aLog[I].Log,1,MaxLogSize);
+    SaveTestResult(aResult);
+    Inc(aData.StatusCount[aResult.TestResult]);
+    end;
+end;
+
 procedure TDBDigestAnalyzer.Processfile(const aFileName: String; var aData: TTestRunData);
 
 var
+  lPUnitLog : TPUnitLog;
   logfile : TStrings;
   fullline,line,prevLine : string;
   TS : TTestStatus;
@@ -403,11 +449,16 @@ begin
             lResult.TestResult:=TS;
             If (lResult.TestID<>-1) then
               begin
+              lPUnitLog:=Nil;
+              if Assigned(FPUnitLogs) and (TS in [stSuccessFullyRun,stFailedToRun]) then
+                lPUnitLog:=FPUnitLogs.Find(line);
               If Not (TestOK[TS] or TestSkipped[TS]) then
                 begin
                   lResult.Log:=GetExecuteLog(Fullline,Line);
                   if pos(failed_to_compile,lResult.Log)=1 then
                     lResult.Log:=GetLog(Fullline,Line);
+                  if Assigned(lPUnitLog) then
+                    lResult.Log:=Copy(lPUnitLog.GetFailures,1,MaxLogSize);
                 end
               else
                 lResult.Log:='';
@@ -416,6 +467,8 @@ begin
               Inc(aData.StatusCount[TS]);
               lPrev.TestResult:=TS;
               lPrev.TestID:=lResult.TestID;
+              if Assigned(lPUnitLog) then
+                SavePUnitResults(line,lPUnitLog,lResult,aData);
               end;
             end
           end

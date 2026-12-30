@@ -3,7 +3,7 @@ program testdbdigest;
 {$mode objfpc}{$H+}
 
 uses
-  Classes, consoletestrunner, tctestsql, digestanalyst, tsdb, tstypes, tsstring, tsutils, tcsetup, tcanalyst, tctsutils;
+  Classes, consoletestrunner, tctestsql, digestanalyst, tsdb, tstypes, tsstring, tsutils, tcsetup, tcanalyst, tctsutils, tcpunit;
 
 type
 

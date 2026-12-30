@@ -117,7 +117,8 @@ Type
     // Add a platform.
     Function AddPlatform(const aData : TTestRunData) : Integer;
     // Add a test and return the ID. If the test already exists, return it's ID
-    Function AddTest(Name : String; AddSource : Boolean) : Integer;
+    // The test configuration is read from aFileName if it is given, otherwise from the file with the name of the test.
+    Function AddTest(Name : String; AddSource : Boolean; const aFileName : String = '') : Integer;
     // Add a test run. Return the test run ID.
     function AddRun(const aData: TTestRunData): Int64;
     // Ad test result and return ID. If a result exists already for the given run/test, update and return ID.
@@ -174,6 +175,8 @@ Type
 
     // Create test if it does not exist yet.
     Function RequireTestID(const aName : String): Integer;
+    // Same, for a test that is part of the program aFileName. The source is not stored.
+    Function RequireTestID(const aName,aFileName : String): Integer;
     // Delete all results from a test run.
     Function CleanTestRun(ID : Integer) : Boolean;
     // Escape SQL (quotes etc.
@@ -505,7 +508,7 @@ Const
   SFromName = 'SELECT T_ID FROM TESTS WHERE (T_NAME=''%s'')';
 
 begin
-  Result:=IDQuery(Format(SFromName,[aName]));
+  Result:=IDQuery(Format(SFromName,[EscapeSQL(aName)]));
 end;
 
 function TTestSQL.GetTestName(aID: Integer): string;
@@ -849,7 +852,7 @@ end;
 
 
 
-function TTestSQL.AddTest(Name: String; AddSource: Boolean): Integer;
+function TTestSQL.AddTest(Name: String; AddSource: Boolean; const aFileName: String): Integer;
 
 Const
   SInsertTest = 'INSERT INTO TESTS (T_NAME,T_ADDDATE)'+
@@ -863,9 +866,12 @@ begin
   Info:=Default(TConfig);
   Result:=-1;
   lSrcDir:=IncludeTrailingPathDelimiter(TestSrcDir+RelSrcDir);
-  lFileName:=ExpandFileName(lSrcDir+Name);
+  if aFileName<>'' then
+    lFileName:=ExpandFileName(lSrcDir+aFileName)
+  else
+    lFileName:=ExpandFileName(lSrcDir+Name);
   Verbose(V_Debug,'Checking test filename: '+lFileName);
-  Result:=IDQuery(Format(SInsertTest,[Name]));
+  Result:=IDQuery(Format(SInsertTest,[EscapeSQL(Name)]));
   If Result=-1 then
     begin
     Verbose(V_WARNING,'Could not add test!');
@@ -874,8 +880,8 @@ begin
   If (FileExists(lFileName) and GetConfig(logprefix,lFileName,Info))
      or GetUnitTestConfig(logprefix,Name,lSrcDir,Info) then
     begin
-    If AddSource then
-      UpdateTest(Result,Info,tsutils.GetFileContents(Name))
+    If AddSource and FileExists(lFileName) then
+      UpdateTest(Result,Info,tsutils.GetFileContents(lFileName))
     else
       UpdateTest(Result,Info,'');
     end
@@ -1199,6 +1205,17 @@ begin
   If Result=-1 then
     Verbose(V_WARNING,'Could not find or create entry for test '+aName);
 end;
+
+function TTestSQL.RequireTestID(const aName, aFileName: String): Integer;
+
+begin
+  Result:=GetTestID(aName);
+  If Result=-1 then
+    Result:=AddTest(aName,False,aFileName);
+  If Result=-1 then
+    Verbose(V_WARNING,'Could not find or create entry for test '+aName);
+end;
+
 
 function TTestSQL.CleanTestRun(ID: Integer): Boolean;
 

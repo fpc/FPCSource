@@ -5,7 +5,7 @@ unit tcanalyst;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testregistry, sqldb, digestanalyst, pqconnection, tcsetup, tctestsql, tsutils, tsdb, tstypes;
+  Classes, SysUtils, fpcunit, testregistry, sqldb, digestanalyst, pqconnection, tcsetup, tctestsql, tsutils, tsdb, tstypes, tsstring;
 
 type
 
@@ -17,6 +17,10 @@ type
     FSQL: TTestSQL;
   protected
     function GetSQL: TTestSQL; override;
+    // Analyse a run of one punit program with 3 tests, of which 1 fails if aFailed is True
+    procedure AnalyseRun(aFailed, aPUnit: Boolean; aDate: TDateTime);
+    // Number of test results with the given status for a test
+    function CountResults(const aTest: String; aStatus: TTestStatus): Int64;
   public
     Procedure SetUp; override;
     Procedure TearDown; override;
@@ -28,6 +32,8 @@ type
     procedure TestSaveResultsDifferSameDate;
     procedure TestSaveResultsDifferOlderDate;
     procedure TestSaveResultsDifferNewerDate;
+    procedure TestPUnitResults;
+    procedure TestPUnitDisabled;
   end;
 
 implementation
@@ -169,6 +175,105 @@ begin
   AssertEquals('count TESTLASTRESULTS before',1,TDBHelper.CountRecords('TESTLASTRESULTS'));
   AssertEquals('count TESTPREVIOUSRESULTS before',0,TDBHelper.CountRecords('TESTPREVIOUSRESULTS'));
 end;
+
+procedure TTestAnalyst.AnalyseRun(aFailed, aPUnit: Boolean; aDate: TDateTime);
+
+const
+  RunStatus : Array[Boolean] of String = (successfully_run,failed_to_run);
+
+var
+  lConfig : TDigestConfig;
+  lData : TTestRunData;
+  lLog,lLongLog : TStringList;
+  lAnalyst : TDBDigestAnalyzer;
+
+begin
+  lConfig:=Default(TDigestConfig);
+  lConfig.punit:=aPUnit;
+  lData:=Default(TTestRunData);
+  lData.OS:='linux';
+  lData.CPU:='x86_64';
+  lData.Version:='3.3.1';
+  lData.Date:=aDate;
+  lData.logfile:=GetTempFileName;
+  lData.longlogfile:=GetTempFileName;
+  lAnalyst:=Nil;
+  lLongLog:=Nil;
+  lLog:=TStringList.Create;
+  try
+    lLongLog:=TStringList.Create;
+    lLog.Add(successfully_compiled+'p.pp');
+    lLog.Add(RunStatus[aFailed]+'p.pp');
+    lLongLog.Add(line_separation);
+    lLongLog.Add(RunStatus[aFailed]+'p.pp');
+    lLongLog.Add('#punit'#9'run'#9'2');
+    lLongLog.Add('#punit'#9'inactive'#9'S/Off');
+    lLongLog.Add('#punit'#9'start'#9'S/It''s');
+    lLongLog.Add('#punit'#9'ok'#9'S/It''s'#9'0');
+    lLongLog.Add('#punit'#9'start'#9'S/B');
+    if aFailed then
+      lLongLog.Add('#punit'#9'fail'#9'S/B'#9'0'#9'Not ''equal''')
+    else
+      lLongLog.Add('#punit'#9'ok'#9'S/B'#9'0');
+    lLog.SaveToFile(lData.logfile);
+    lLongLog.SaveToFile(lData.longlogfile);
+    lAnalyst:=TDBDigestAnalyzer.Create(SQL,'');
+    lAnalyst.Analyse(lConfig,lData);
+  finally
+    lAnalyst.Free;
+    lLongLog.Free;
+    lLog.Free;
+    DeleteFile(lData.logfile);
+    DeleteFile(lData.longlogfile);
+  end;
+end;
+
+
+function TTestAnalyst.CountResults(const aTest: String; aStatus: TTestStatus): Int64;
+
+begin
+  Result:=TDBHelper.CountRecords('TESTRESULTS inner join TESTS on (TR_TEST_FK=T_ID)',
+                                 Format('(T_NAME=''%s'') and (TR_RESULT=%d)',[TTestSQL.EscapeSQL(aTest),Ord(aStatus)]));
+end;
+
+
+procedure TTestAnalyst.TestPUnitResults;
+
+begin
+  SQL.AddOS('linux');
+  SQL.AddCPU('x86_64');
+  SQL.AddVersion('3.3.1',Date);
+  SQL.AddCategory('Compiler/RTL');
+  AnalyseRun(False,True,Date-1);
+  AssertEquals('Tests',4,TDBHelper.CountRecords('TESTS'));
+  AssertEquals('Results of first run',4,TDBHelper.CountRecords('TESTRESULTS'));
+  AssertEquals('Program',1,CountResults('p.pp',stSuccessFullyRun));
+  AssertEquals('Successful test',1,CountResults('p.pp/S/B',stSuccessFullyRun));
+  AssertEquals('Test with a quote',1,CountResults('p.pp/S/It''s',stSuccessFullyRun));
+  AssertEquals('Inactive test',1,CountResults('p.pp/S/Off',stskippingRunTest));
+  AssertEquals('Totals of first run',1,TDBHelper.CountRecords('TESTRUN','(TU_SUCCESSFULLYRUN=3) and (TU_SKIPPINGRUNTEST=1) and (TU_FAILEDTORUN=0)'));
+  AnalyseRun(True,True,Date);
+  AssertEquals('Only changed results are added',6,TDBHelper.CountRecords('TESTRESULTS'));
+  AssertEquals('Failed program',1,CountResults('p.pp',stFailedToRun));
+  AssertEquals('Failed test',1,CountResults('p.pp/S/B',stFailedToRun));
+  AssertEquals('Log of the test',1,TDBHelper.CountRecords('TESTRESULTS','TR_LOG=''Not ''''equal'''''''));
+  AssertEquals('Log of the program',1,TDBHelper.CountRecords('TESTRESULTS','TR_LOG like ''S/B: Not ''''equal''''%'''));
+  AssertEquals('Totals of second run',1,TDBHelper.CountRecords('TESTRUN','(TU_SUCCESSFULLYRUN=1) and (TU_SKIPPINGRUNTEST=1) and (TU_FAILEDTORUN=2)'));
+end;
+
+
+procedure TTestAnalyst.TestPUnitDisabled;
+
+begin
+  SQL.AddOS('linux');
+  SQL.AddCPU('x86_64');
+  SQL.AddVersion('3.3.1',Date);
+  SQL.AddCategory('Compiler/RTL');
+  AnalyseRun(True,False,Date);
+  AssertEquals('Tests',1,TDBHelper.CountRecords('TESTS'));
+  AssertEquals('Failed program',1,CountResults('p.pp',stFailedToRun));
+end;
+
 
 begin
   Registertest(TTestAnalyst);

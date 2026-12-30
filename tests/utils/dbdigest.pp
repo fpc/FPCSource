@@ -94,7 +94,8 @@ Type
       'svncompilerrevision',
       'svntestsrevision',
       'svnrtlrevision',
-      'svnpackagesrevision'
+      'svnpackagesrevision',
+      'punit'
     );
 
   private
@@ -249,6 +250,7 @@ begin
     'r','relsrcdir': aConfig.relsrcdir:=aValue;
     'V','verbose': DoVerbose:=True;
     'sql': dosql:=true;
+    'punit': aConfig.punit:=StrToBoolDef(aValue,aValue='');
     'T','tasklist' : ; // treated elsewhere
     'j','threadcount' : ; // treated elsewhere
     'compilerdate': aData.CompilerDate:=aValue;
@@ -318,6 +320,8 @@ begin
   Writeln('-h --host=HOST                    database hostname');
   Writeln('-p --password=PWD                 database user password');
   Writeln('-P --port=NNN                     database connection port');
+  Writeln('   --punit                        save each test in a punit test program as a separate result');
+  Writeln('                                  (needs a long log file, use punit=1 in a config file)');
   Writeln('-Q --sql                          be verbose about sql queries');
   Writeln('-r --relsrcdir                    relative source dir');
   Writeln('-S --testsrcdir                   test source dir');
@@ -384,7 +388,7 @@ function TDBDigestApplication.ProcessCommandLine(var aConfig: TDigestConfig; var
     For I:=0 to Length(S)-1 do
       begin
       Result[1+I]:=S[I];
-      if (S[I]<>'verbose') and (S[I]<>'sql') then
+      if (S[I]<>'verbose') and (S[I]<>'sql') and (S[I]<>'punit') then
         Result[1+I]:=Result[1+I]+':';
       end;
   end;

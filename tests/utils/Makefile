@@ -2825,7 +2825,7 @@ endif
 utils: all
 dbconfig$(SRCEXEEXT): dbconfig.pp tsstring$(PPUEXT) tsutils$(PPUEXT) tstypes$(PPUEXT) tsdb$(PPUEXT)
 	$(COMPILER) $<
-dbdigest$(SRCEXEEXT): dbdigest.pp digestanalyst$(PPUEXT) tsstring$(PPUEXT) tsutils$(PPUEXT) tstypes$(PPUEXT) tsdb$(PPUEXT)
+dbdigest$(SRCEXEEXT): dbdigest.pp digestanalyst$(PPUEXT) tspunit$(PPUEXT) tsstring$(PPUEXT) tsutils$(PPUEXT) tstypes$(PPUEXT) tsdb$(PPUEXT)
 	$(COMPILER) $<
 digest$(SRCEXEEXT): digest.pp tsstring$(PPUEXT)
 	$(COMPILER) $<
@@ -2833,7 +2833,7 @@ dosbox/dosbox_wrapper$(SRCEXEEXT): dosbox/dosbox_wrapper.pas
 	$(COMPILER) -FE./dosbox $<
 dosbox/exitcode$(EXEEXT): dosbox/exitcode.pas
 	$(TEST_FPC) $(TEST_OPT) -FE./dosbox $<
-dotest$(SRCEXEEXT): dotest.pp bench$(PPUEXT) tsstring$(PPUEXT) redir$(PPUEXT) tsutils$(PPUEXT)
+dotest$(SRCEXEEXT): dotest.pp bench$(PPUEXT) tsstring$(PPUEXT) redir$(PPUEXT) tsutils$(PPUEXT) tspunit$(PPUEXT)
 	$(COMPILER) $<
 fptime$(SRCEXEEXT): fptime.pp bench$(PPUEXT)
 	$(COMPILER) $<

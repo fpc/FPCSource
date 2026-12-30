@@ -70,6 +70,7 @@ implementation
 
 uses
   wformat,
+  tspunit,
   dateutils;
 
 Procedure HandleTestSuiteRequest(aRequest : TRequest; aResponse : TResponse);
@@ -1004,7 +1005,7 @@ var
 
 begin
   Source:='';
-  lFn:=FVars.TestFileName;
+  lFn:=PUnitProgramName(FVars.TestFileName);
   if (fvars.testfileid <> -1) then
     Source:=FSQL.GetTestSource(fvars.testfileid);
   With FHTMLWriter do

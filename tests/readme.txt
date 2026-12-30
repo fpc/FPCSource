@@ -114,6 +114,9 @@ RECOMPILE..........After compiling a test, recompile the test for a second
 NORUN..............Do not execute test, only compile it
 INTERACTIVE........Do not execute test, as it requires user intervention
 ARGS...............Command line arguments for the execution of the test
+PUNIT..............The test uses punit. It is run with the punit option
+                   --format=lines, and the results of its tests are written to
+                   the long log, also when the test succeeds
 NOTE...............Output note when compiling/executing test
 NEEDLIBRARY........Adds -rpath to the linker for unix. This is needed to
                    test runtime library tests. The library needs the -FE.
