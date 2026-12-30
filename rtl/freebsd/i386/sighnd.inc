@@ -25,6 +25,7 @@ begin
           begin
             Case Info^.si_code Of
                 FPE_INTDIV : Res:=200;  {integer divide fault. Div0?}
+                FPE_FLTDIV : Res:=208;  {floating point divide by zero}
                 FPE_FLTOVF : Res:=205;  {Overflow trap}
                 FPE_FLTUND : Res:=206;  {Stack over/underflow}
                 FPE_FLTRES : Res:=216;  {Device not available}
