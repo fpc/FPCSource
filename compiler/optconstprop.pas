@@ -351,7 +351,9 @@ unit optconstprop;
                            (tloadnode(l).symtable.symtabletype=staticsymtable)
                           )
                          )) or
-                        (l.nodetype = temprefn)) and
+                        ((l.nodetype = temprefn) and
+                         { the same for the temp of a variable of an inlined routine }
+                         not(ti_addr_taken in ttemprefnode(l).tempflags))) and
                        (is_constintnode(a.right) or
                         is_constrealnode(a.right) or
                         is_constboolnode(a.right) or
