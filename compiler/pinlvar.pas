@@ -859,6 +859,10 @@ implementation
               Message(parser_e_inline_var_multi_init);
             initexpr:=comp_expr([ef_accept_equal,ef_infer_type]);
             inline_call_procvar_value(initexpr,false);
+            { only in Delphi an inline constant is always a variable, with a type }
+            if isconst and
+               not(m_delphi in current_settings.modeswitches) then
+              strip_infer_default(initexpr);
             if isconst and
                not(tnf_error in initexpr.transientflags) and
                inline_is_true_const(initexpr) then

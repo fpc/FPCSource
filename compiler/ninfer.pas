@@ -59,6 +59,13 @@ interface
     { n is a call of an intrinsic that gives a size or a length: a constant one is as a literal }
     procedure infer_size(var n:tnode);
 
+    { n is Default(T) of a type parameter T that stands for def: gives n that type, as a value that is
+      no constant, since the type of a constant follows from its value }
+    procedure infer_default(var n:tnode;def:tdef);
+
+    { makes n, if infer_default changed it, a constant again }
+    procedure strip_infer_default(var n:tnode);
+
     { n is a new node, not type checked yet: if it is an integer operation, or one on real
       constants, type checks it }
     procedure infer_operation(var n:tnode);
@@ -329,6 +336,46 @@ implementation
         typecheckpass(n);
         if is_constintnode(n) then
           make_untyped_const(n);
+      end;
+
+
+    procedure infer_default(var n:tnode;def:tdef);
+      var
+        hp : tnode;
+      begin
+        typecheckpass(n);
+        if not(def.typ in [orddef,floatdef,stringdef]) or
+           not is_constnode(n) then
+          exit;
+        { the empty string has no type of its own }
+        if n.resultdef<>def then
+          begin
+            n:=ctypeconvnode.create_internal(n,def);
+            typecheckpass(n);
+          end;
+        { has a type already, so that the type check does not fold it }
+        hp:=ctypeconvnode.create_internal(n,def);
+        hp.fileinfo:=n.fileinfo;
+        ttypeconvnode(hp).convtype:=tc_equal;
+        hp.resultdef:=def;
+        n:=hp;
+      end;
+
+
+    procedure strip_infer_default(var n:tnode);
+      var
+        hp : tnode;
+      begin
+        if (n.nodetype<>typeconvn) or
+           not(nf_internal in n.flags) or
+           (ttypeconvnode(n).convtype<>tc_equal) or
+           not is_constnode(ttypeconvnode(n).left) or
+           (ttypeconvnode(n).left.resultdef<>n.resultdef) then
+          exit;
+        hp:=ttypeconvnode(n).left;
+        ttypeconvnode(n).left:=nil;
+        n.free;
+        n:=hp;
       end;
 
 

@@ -328,7 +328,7 @@ implementation
        end;
 
 
-     function statement_syssym(l : tinlinenumber) : tnode;
+     function statement_syssym(l : tinlinenumber;flags:texprflags) : tnode;
       var
         p1,p2,paras  : tnode;
         err,
@@ -339,6 +339,8 @@ implementation
         nameof_ok : boolean;
         old_nameof_sym : tsym;
         old_nameof_nextpos : tfileposinfo;
+        srsym : tsym;
+        srsymtable : tsymtable;
       begin
         prev_in_args:=in_args;
         case l of
@@ -990,6 +992,11 @@ implementation
               consume(_LKLAMMER);
               in_args:=true;
               def:=nil;
+              srsym:=nil;
+              if (ef_infer_type in flags) and
+                 not parse_generic and
+                 (current_scanner.token=_ID) then
+                searchsym(current_scanner.pattern,srsym,srsymtable);
               single_type(def,[stoAllowSpecialization]);
               statement_syssym:=cerrornode.create;
               if def<>generrordef then
@@ -1000,6 +1007,12 @@ implementation
                   begin
                     statement_syssym.free;
                     statement_syssym:=geninlinenode(in_default_x,false,ctypenode.create(def));
+                    { "var x := Default(T)" gives x the type T, whatever T stands for }
+                    if assigned(srsym) and
+                       (srsym.typ=typesym) and
+                       (sp_generic_para in srsym.symoptions) and
+                       (ttypesym(srsym).typedef=def) then
+                      infer_default(statement_syssym,def);
                   end;
               { consume the right bracket here for a nicer error position }
               consume(_RKLAMMER);
@@ -3328,7 +3341,7 @@ implementation
 
           syssym :
             begin
-              result:=statement_syssym(tsyssym(srsym).number);
+              result:=statement_syssym(tsyssym(srsym).number,flags);
               if (ef_infer_type in flags) and
                  ((tsyssym(srsym).number=in_sizeof_x) or
                   (tsyssym(srsym).number=in_bitsizeof_x) or
