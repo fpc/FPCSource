@@ -420,6 +420,26 @@ implementation
       end;
 
 
+    { whether def is what a type parameter of the routine being compiled, of a routine it is
+      nested in, or of a structure one of them belongs to stands for in this specialization }
+    function is_specialized_param_def(def:tdef):boolean;forward;
+
+
+    { the type a value of type def, which is no constant without a type, gives a variable: in
+      Delphi an Extended for every real value but one of a type parameter. Currency and Comp stay
+      what they are, as in Delphi for Win64 }
+    function inline_value_def(def:tdef):tdef;
+      begin
+        result:=def;
+        if (m_delphi in current_settings.modeswitches) and
+           (def.typ=floatdef) and
+           not is_currency(def) and
+           not is_fpucomp(def) and
+           not is_specialized_param_def(def) then
+          result:=pbestrealtype^;
+      end;
+
+
     { the type of the elements of the array constructor n, nil or void if it has none }
     function constructor_element_def(n:tnode):tdef;
       begin
@@ -428,19 +448,17 @@ implementation
           begin
             result:=inferred_element_def(n);
             if assigned(result) then
-              exit;
+              exit(inline_value_def(result));
             result:=inline_text_element_def(n);
             if assigned(result) then
               exit;
             result:=tarraydef(n.resultdef).elementdef;
           end;
         if assigned(result) and not is_void(result) then
-          result:=inline_element_def(result,inline_all_const_elements(n));
+          result:=inline_value_def(inline_element_def(result,inline_all_const_elements(n)));
       end;
 
 
-    { whether def is what a type parameter of the routine being compiled, of a routine it is
-      nested in, or of a structure one of them belongs to stands for in this specialization }
     function is_specialized_param_def(def:tdef):boolean;
       var
         pi : tprocinfo;
@@ -584,13 +602,11 @@ implementation
                   result:=inline_char_def(0);
               end;
           floatdef:
-            { in Delphi also a constant typecast to a real type is an Extended }
             if (n.nodetype=realconstn) and
-               (not(nf_explicit in n.flags) or
-                ((m_delphi in current_settings.modeswitches) and
-                 not is_currency(result) and
-                 not is_fpucomp(result))) then
-              result:=pbestrealtype^;
+               not(nf_explicit in n.flags) then
+              result:=pbestrealtype^
+            else
+              result:=inline_value_def(result);
           arraydef:
             if is_array_constructor(result) then
               begin
@@ -722,6 +738,7 @@ implementation
             Message(parser_e_inline_var_no_type);
             result:=generrordef;
           end;
+        result:=inline_value_def(result);
       end;
 
 

@@ -1,6 +1,6 @@
-{ the types a real expression and an array constructor give an inline variable: a real value keeps its
-  type, a real constant gets the best real type, in Delphi modes also a typecast one; the elements of
-  an array have the type that holds them all, in whatever order they come }
+{ the types a real expression and an array constructor give an inline variable: in Delphi modes a real
+  value gives an Extended, a Currency stays one; the elements of an array have the type that holds them
+  all, in whatever order they come }
 program tinlvar28;
 
 {$mode delphi}
@@ -41,11 +41,11 @@ begin
   D := 0.1;
   C := 1.25;
   var a1 := S;
-  Check('a Single', SizeOf(a1) = SizeOf(Single));
+  Check('a Single', SizeOf(a1) = SizeOf(Extended));
   var a2 := D;
-  Check('a Double', (SizeOf(a2) = SizeOf(Double)) and (a2 = D));
+  Check('a Double', (SizeOf(a2) = SizeOf(Extended)) and (a2 = D));
   var a3 := SingleFunc;
-  Check('a Single function', SizeOf(a3) = SizeOf(Single));
+  Check('a Single function', SizeOf(a3) = SizeOf(Extended));
   var a4 := Single(1.5);
   Check('a constant typecast to Single', SizeOf(a4) = SizeOf(Extended));
   var a5 := -Single(1.5);
@@ -59,11 +59,11 @@ begin
   var a9 := C;
   Check('a Currency', (SizeOf(a9) = SizeOf(Currency)) and (a9 * 4 = 5));
   var b1 := [S, S];
-  Check('[S, S]', SizeOf(b1[0]) = SizeOf(Single));
+  Check('[S, S]', SizeOf(b1[0]) = SizeOf(Extended));
   var b2 := [S, D];
-  Check('[S, D]', (SizeOf(b2[0]) = SizeOf(Double)) and (b2[1] = D));
+  Check('[S, D]', (SizeOf(b2[0]) = SizeOf(Extended)) and (b2[1] = D));
   var b3 := [D, S];
-  Check('[D, S]', (SizeOf(b3[0]) = SizeOf(Double)) and (b3[0] = D));
+  Check('[D, S]', (SizeOf(b3[0]) = SizeOf(Extended)) and (b3[0] = D));
   var b4 := [1.5, 2.5];
   Check('[1.5, 2.5]', SizeOf(b4[0]) = SizeOf(Extended));
   var b5 := [1, 2.5];
