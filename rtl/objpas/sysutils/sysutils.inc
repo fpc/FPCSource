@@ -823,7 +823,7 @@ begin
       begin
       Inc(i);
       { skip index, width and precision }
-      while (i<lFmtLen) and (lFmt[i] in ['0'..'9',':','-','.','*']) do
+      while (i<lFmtLen) and CharInSet(lFmt[i],['0'..'9',':','-','.','*']) do
         Inc(i);
       if i<lFmtLen then
         begin

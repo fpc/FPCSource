@@ -381,7 +381,7 @@ end;
 
 {$IF DEFINED(UNIX) and not DEFINED(ANDROID)}
 const
-  SEte = {$IF SizeOf(Char)=1}#$C3#$A9't'#$C3#$A9{$ELSE}#$E9't'#$E9{$ENDIF};
+  SEte = {$IF SizeOf(Char)=1}#$C3#$A9't'#$C3#$A9{$ELSE}#$00E9't'#$00E9{$ENDIF};
 
 // Checks the names of the files that match aMask. Order the expected names, end each one with a comma.
 procedure CheckMask(const aMask,aExpected : String);
@@ -394,6 +394,7 @@ var
 begin
   lNames:='';
   lList:=TStringList.Create;
+  lList.UseLocale:=False;
   try
     if FindFirst(SSearchDir+'/'+aMask,faAnyFile and not faDirectory,lInfo)=0 then
       repeat
@@ -430,6 +431,9 @@ const
   Names : Array[0..3] of String = ('Alpha.TXT','beta.txt','GAMMA.dat',SEte+'.TXT');
 
 begin
+  DefaultSystemCodePage:=CP_UTF8;
+  DefaultFileSystemCodePage:=CP_UTF8;
+  DefaultRTLFileSystemCodePage:=CP_UTF8;
   CreateFiles(Names);
   try
     if IsFileNameCaseSensitive(SSearchDir) then

@@ -315,6 +315,7 @@ Var
 
 begin
   Result:='';
+  DefaultSystemCodePage:=CP_UTF8;
   A:='ëäü';
   FN:='test.txt';
   WriteBytes(FN,TEncoding.UTF8.GetAnsiBytes(A));
@@ -348,6 +349,7 @@ Var
 
 begin
   Result:='';
+  DefaultSystemCodePage:=CP_UTF8;
   A:='ëäü';
   FN:='test.txt';
   WriteBytes(FN,TEncoding.UTF8.GetAnsiBytes(A));

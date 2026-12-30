@@ -117,6 +117,18 @@ function FExpand (const Path, BasePath: PathStr): PathStr;
    the same implementation for SysUtils.ExpandFileName.
 *)
 
+type
+    TFExpandString = {$IF defined(FPC_FEXPAND_SYSUTILS) and not defined(SYSUTILSUNICODE)}RawByteString{$else}PathStr{$endif};
+
+const
+    { references to the current and the parent directory }
+    CurDirRef: TFExpandString = DirectorySeparator + '.' + DirectorySeparator;
+    UpDirRef: TFExpandString = DirectorySeparator + '..' + DirectorySeparator;
+    UpDirEnd: TFExpandString = DirectorySeparator + '..';
+{$IFDEF FPC_FEXPAND_MULTIPLE_UPDIR}
+    MultiUpDirRef: TFExpandString = DirectorySeparator + '...';
+{$ENDIF FPC_FEXPAND_MULTIPLE_UPDIR}
+
 {$IFDEF FPC_FEXPAND_DRIVES}
 var
     PathStart: longint;
@@ -135,7 +147,7 @@ const
     RootNotNeeded = false;
 {$ENDIF FPC_FEXPAND_UNC}
 
-var S, Pa, Dirs, TmpS: {$IF defined(FPC_FEXPAND_SYSUTILS) and not defined(SYSUTILSUNICODE)}RawByteString{$else}PathStr{$endif};
+var S, Pa, Dirs, TmpS: TFExpandString;
     I, J: longint;
 
 begin
@@ -513,11 +525,11 @@ begin
 {$IFNDEF FPC_FEXPAND_NO_CURDIR}
  {$IFNDEF FPC_FEXPAND_DIRSEP_IS_CURDIR}
     {First remove all references to '\.\'}
-    I := Pos (DirectorySeparator + '.' + DirectorySeparator, Dirs);
+    I := Pos (CurDirRef, Dirs);
     while I <> 0 do
         begin
             Delete (Dirs, I, 2);
-            I := Pos (DirectorySeparator + '.' + DirectorySeparator, Dirs);
+            I := Pos (CurDirRef, Dirs);
         end;
  {$ENDIF FPC_FEXPAND_DIRSEP_IS_CURDIR}
 {$ENDIF FPC_FEXPAND_NO_CURDIR}
@@ -525,23 +537,23 @@ begin
 {$IFNDEF FPC_FEXPAND_NO_DOTS_UPDIR}
  {$IFDEF FPC_FEXPAND_MULTIPLE_UPDIR}
     {Now replace all references to '\...' with '\..\..'}
-    I := Pos (DirectorySeparator + '...', Dirs);
+    I := Pos (MultiUpDirRef, Dirs);
     while I <> 0 do
         begin
             Insert (DirectorySeparator + '.', Dirs, I + 3);
-            I := Pos (DirectorySeparator + '...', Dirs);
+            I := Pos (MultiUpDirRef, Dirs);
         end;
  {$ENDIF FPC_FEXPAND_MULTIPLE_UPDIR}
 
     {Now remove also all references to '\..\' + of course previous dirs..}
-    I := Pos (DirectorySeparator + '..' + DirectorySeparator, Dirs);
+    I := Pos (UpDirRef, Dirs);
     while I <> 0 do
         begin
             J := Pred (I);
             while (J > 0) and (Dirs [J] <> DirectorySeparator) do
                 Dec (J);
             Delete (Dirs, Succ (J), I - J + 3);
-            I := Pos (DirectorySeparator + '..' + DirectorySeparator, Dirs);
+            I := Pos (UpDirRef, Dirs);
         end;
 {$ENDIF FPC_FEXPAND_NO_DOTS_UPDIR}
 
@@ -561,7 +573,7 @@ begin
 {$IFNDEF FPC_FEXPAND_NO_DOTS_UPDIR}
     {Then remove also a reference to '\..' at the end of line
     + the previous directory, of course,...}
-    I := Pos (DirectorySeparator + '..', Dirs);
+    I := Pos (UpDirEnd, Dirs);
     if (I <> 0) and (I = Length (Dirs) - 2) then
         begin
             J := Pred (I);

@@ -249,6 +249,40 @@ begin
 end;
 
 
+// Expands aName, with every E replaced by a non-ASCII letter, as RawByteString and as UnicodeString
+procedure CheckExpandNonAscii(const aName,aExpected : String);
+
+const
+  SLetter : UnicodeString = #$00E9;
+
+var
+  lName,lExpected : UnicodeString;
+  lResult : RawByteString;
+
+begin
+  lName:=UnicodeStringReplace(UnicodeString(SetDirSeparators(aName)),'E',SLetter,[rfReplaceAll]);
+  lExpected:=UnicodeStringReplace(UnicodeString(SetDirSeparators(aExpected)),'E',SLetter,[rfReplaceAll]);
+  lExpected:=ExpandFileName(UnicodeString(DirectorySeparator))+lExpected;
+  lResult:=ExpandFileName(RawByteString(UTF8Encode(DirectorySeparator+lName)));
+  AssertTrue('RawByteString '+aName,UTF8Encode(lExpected)=lResult);
+  AssertTrue('UnicodeString '+aName,lExpected=ExpandFileName(DirectorySeparator+lName));
+end;
+
+
+procedure TestExpandNonAscii;
+
+begin
+  DefaultFileSystemCodePage:=CP_UTF8;
+  DefaultRTLFileSystemCodePage:=CP_UTF8;
+  CheckExpandNonAscii('E//b','E/b');
+  CheckExpandNonAscii('E/./b','E/b');
+  CheckExpandNonAscii('E/b/.','E/b');
+  CheckExpandNonAscii('E/a/../b','E/b');
+  CheckExpandNonAscii('EEE/a/../b/../c','EEE/c');
+  CheckExpandNonAscii('EE/a/..','EE');
+end;
+
+
 {$IFDEF MSWINDOWS}
 // Checks the RawByteString and UnicodeString versions of ExpandFileName
 procedure CheckExpand(const aFileName,aBasePath,aExpected : String);
@@ -292,6 +326,7 @@ begin
   SysutilsTest('FileNameConcatPaths',@TestConcatPaths);
   SysutilsTest('FileNameFileSearch',@TestFileSearch);
   SysutilsTest('FileNameExpandCodePage',@TestExpandFileNameCodePage);
+  SysutilsTest('FileNameExpandNonAscii',@TestExpandNonAscii);
 {$IFDEF MSWINDOWS}
   SysutilsTest('FileNameExpandWindows',@TestExpandWindowsFileName);
 {$ENDIF}

@@ -60,7 +60,13 @@ Function TORDINALHELPER.ToHexString(const AMinDigits: Integer): string;
 overload; inline;
 
 begin
+{$if defined(TORDINALTYPESIZE1)}
+  Result:=IntToHex(Byte(Self),AMinDigits);
+{$elseif defined(TORDINALTYPESIZE2)}
+  Result:=IntToHex(Word(Self),AMinDigits);
+{$else}
   Result:=IntToHex(Self,AMinDigits);
+{$endif}
 end;
 
 Function TORDINALHELPER.ToHexString: string; overload; inline;

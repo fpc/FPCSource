@@ -159,7 +159,7 @@ begin
  Translate := S;
 end;
 
-procedure Check (Src, Rslt: rawbytestring);
+procedure Check (Src, Rslt: UTF8String);
 var
  Rslt2: rawbytestring;
 begin
@@ -167,7 +167,7 @@ begin
  WriteLn (Src, '=>', Rslt);
 {$ENDIF DEBUG}
  Rslt := Translate (Rslt);
- Rslt2 := ExpandFileName (Src);
+ Rslt2 := ExpandFileName (RawByteString(Src));
 {$IFDEF DIRECT}
  {$IFNDEF FPC_FEXPAND_DRIVES}
  I := Pos (System.DriveSeparator, Rslt2);
