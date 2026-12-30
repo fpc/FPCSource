@@ -578,6 +578,12 @@ begin
         begin
           AddUnit('system');
         end;
+    T:=P.Targets.AddUnit('punit.pp', AllOSes - [MSXDos]);
+      with T.Dependencies do
+        begin
+          AddUnit('system');
+          AddUnit('objpas');
+        end;
     T:=P.Targets.AddUnit('dynlibs.pas', AllOSes - AllWebAssemblyOSes);
       With T.Dependencies do
         begin

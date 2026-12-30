@@ -9,7 +9,7 @@ unit buildrtl;
       ctypes, strings,
       rtlconsts, sysconst, math, types,
       typinfo, sortbase, fgl, classes,
-      charset, character, getopts,
+      charset, character, getopts, punit,
       fpwidestring
 {$IFNDEF FPUNONE}
       ,softfpu, sfpux80, ufloatx80, sfpu128, ufloat128

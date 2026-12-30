@@ -10,7 +10,7 @@ uses
   {$ifdef unix}
   UnixApi.CWString,
   {$endif}
-  System.Classes, System.SysUtils, punit;
+  System.Classes, System.SysUtils, System.PUnit;
 {$ELSE FPC_DOTTEDUNITS}
 uses
   {$ifdef unix}

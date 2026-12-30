@@ -98,6 +98,7 @@ macpas.pp       Macpas (Classic MacOS) mode runtime parts
 nothreads.pp    Empty thread manager
 objc.pp         Objective C related 
 objcbase.pp     Objective C related - NSObject root class
+punit.pp        Unit test framework
 sfpu128.pp      128-bit floating point emulation   
 sfpux80.pp      80-bit floating point emulation
 softfpu.pp      Generic softfpu

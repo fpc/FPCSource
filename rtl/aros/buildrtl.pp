@@ -19,7 +19,7 @@ unit buildrtl;
 {$endif}
 
       System.TypInfo, System.SortBase, System.FGL, System.Classes,
-      System.CharSet, System.Character, System.GetOpts,
+      System.CharSet, System.Character, System.GetOpts, System.PUnit,
       System.FPWideString, fpintres, System.CodePages.All,
       System.SoftFPU, System.SoftFpuX80, System.SoftFpu128, System.UFloatX80, System.UFloat128;
 {$ELSE FPC_DOTTEDUNITS}
@@ -39,7 +39,7 @@ unit buildrtl;
 {$endif}
 
       typinfo, sortbase, fgl, classes,
-      charset, character, getopts,
+      charset, character, getopts, punit,
       fpwidestring, fpintres,
       softfpu, sfpux80, ufloatx80, sfpu128, ufloat128;
 {$ENDIF FPC_DOTTEDUNITS}

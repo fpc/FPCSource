@@ -13,7 +13,7 @@ uses
   TP.DOS, WinApi.Messages,
   System.RtlConsts, System.SysConst, System.SysUtils, System.Math, System.Types,
   System.TypInfo, System.FGL, System.Classes,
-  System.CharSet, System.Character, System.GetOpts,
+  System.CharSet, System.Character, System.GetOpts, System.PUnit,
   System.FPWideString,
   WinApi.ShareMem, System.ExeInfo, WinApi.WinDirs,
   {$ifndef CPUAARCH64}System.CPU, WinApi.Signals,{$endif}
@@ -29,7 +29,7 @@ uses
   dos, messages,
   rtlconsts, sysconst, sysutils, math, types,
   typinfo, fgl, classes,
-  charset, character, getopts,
+  charset, character, getopts, punit,
   fpwidestring,
   sharemem, exeinfo,  windirs,
   {$ifndef CPUAARCH64}cpu, signals,{$endif}

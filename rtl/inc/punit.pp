@@ -13,12 +13,14 @@
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
  **********************************************************************}
+{$IFNDEF FPC_DOTTEDUNITS}
+unit punit;
+{$ENDIF FPC_DOTTEDUNITS}
+
 {$mode objfpc} // needed for exceptions
 {$IFDEF UNICODERTL}
 {$DEFINE USEUNICODE} // define this if you want to use unicode.
 {$ENDIF}
-
-unit punit;
 
 interface
 Type
@@ -1761,10 +1763,10 @@ Var
 begin
   SE:=CN(AExpected);
   if AExpected<>Nil then
-    SE:=SE+'('+HexStr(AExpected)+')';
+    SE:=SE+'('+HexStr(Pointer(AExpected))+')';
   SA:=CN(AActual);
   if AActual<>Nil then
-    SA:=SA+'('+HexStr(AActual)+')';
+    SA:=SA+'('+HexStr(Pointer(AActual))+')';
   Result:=AssertTrue(AMessage+'. '+ExpectMessage(SE,SA),AExpected=AActual);
 end;
 
@@ -1786,10 +1788,10 @@ Var
 begin
   SE:=CN(AExpected);
   if AExpected<>Nil then
-    SE:=SE+'('+HexStr(AExpected)+')';
+    SE:=SE+'('+HexStr(Pointer(AExpected))+')';
   SA:=CN(AActual);
   if AActual<>Nil then
-    SA:=SA+'('+HexStr(AActual)+')';
+    SA:=SA+'('+HexStr(Pointer(AActual))+')';
   Result:=AssertTrue(AMessage+'. '+ExpectMessage(SE,SA),AExpected<>AActual);
 end;
 

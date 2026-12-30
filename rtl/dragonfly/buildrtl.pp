@@ -9,7 +9,7 @@ unit buildrtl;
       termio, unix, initc, cmem, mmx,
       printer,
       sysutils, typinfo, math, matrix, varutils,
-      charset, ucomplex, getopts,
+      charset, ucomplex, getopts, punit,
       errors, sockets, gpm, ipc, serial, terminfo, dl, dynlibs,
       variants, types, dateutils, sysconst, fmtbcd,
       cthreads, classes, fgl, convutils, stdconvs, strutils, rtlconsts, dos, objects, cwstring, fpcylix, clocale,

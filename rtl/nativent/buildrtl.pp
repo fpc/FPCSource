@@ -14,7 +14,7 @@ unit buildrtl;
 {$ifdef cpux86_64}
       cpu, intrinsics,
 {$endif}
-      charset, cpall, getopts,
+      charset, cpall, getopts, punit,
       character, fpwidestring, unicodedata,
       softfpu, sfpux80, ufloatx80, sfpu128, ufloat128;
 
