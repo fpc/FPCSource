@@ -31,7 +31,7 @@ uses Dynlibs,ctypes;
 {$IFDEF Unix}
   {$DEFINE extdecl:=cdecl}
   const
-    gdslib = 'libgds.'+sharedsuffix; // Needs completion ?
+    gdslib = 'libgds.'+sharedsuffix;
     libfc  = 'libfbclient.'+sharedsuffix;
     libem  = 'libfbembed.'+sharedsuffix;
     v2  = {$ifndef darwin}'.2'{$else}''{$endif};
@@ -47,7 +47,7 @@ uses Dynlibs,ctypes;
     fbclib251    = libfc+v251;
     fbembedlib251 = libem+v25;
     // Set default here
-    fbclib       = fbclib251;
+    fbclib       = fbclib2;
     fbembedlib   = fbembedlib251;
 {$ENDIF}
 {$IFDEF Windows}
@@ -2538,7 +2538,7 @@ implementation
 
 ResourceString
   SErrEmbeddedFailed = 'Can not load embedded Firebird client "%s". Check your installation.';
-  SErrDefaultsFailed = 'Can not load default Firebird clients ("%s", "%s", "%s", "%s" or "%s"). Check your installation.';
+  SErrDefaultsFailed = 'Can not load default Firebird clients ("%s", "%s", "%s" or "%s"). Check your installation.';
   SErrLoadFailed     = 'Can not load Firebird client library "%s". Check your installation.';
   SErrAlreadyLoaded  = 'Firebird interface already initialized from library %s.';
 
@@ -2767,12 +2767,9 @@ begin
       If (TryInitialiseIBase60(fbembedlib)=0) and
          (TryInitialiseIBase60(libem)=0) and
          (TryInitialiseIBase60(fbclib)=0) and
-         {$IFDEF UNIX}
-         (TryInitialiseIBase60(fbclib2)=0) and
-         {$ENDIF}
          (TryInitialiseIBase60(libfc)=0) and
          (TryInitialiseIBase60(gdslib)=0) then
-          Raise EInOutError.CreateFmt(SErrDefaultsFailed,[fbclib,fbclib2,libfc,gdslib,fbembedlib]);
+          Raise EInOutError.CreateFmt(SErrDefaultsFailed,[fbclib,libfc,gdslib,fbembedlib]);
       end;
     Result := RefCount;
   finally
