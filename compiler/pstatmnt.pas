@@ -2083,7 +2083,10 @@ implementation
                code:=inline_declaration(listscope,true)
              else
                begin
-                 { a declaration that is a statement on its own: its scope ends with it }
+                 { a declaration that is a statement on its own: its scope ends with it.
+                   Only Delphi allows this }
+                 if not (m_delphi in current_settings.modeswitches) then
+                   Message(parser_e_inline_decl_needs_block);
                  init_inline_scope(ownscope);
                  code:=inline_declaration(@ownscope,false);
                end;

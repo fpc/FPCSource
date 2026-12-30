@@ -268,7 +268,7 @@ begin
     end;
 end;
 
-{ a declaration that is not reached, and one that is a statement of its own }
+{ a declaration that is not reached, and one in a block of its own }
 procedure NotReached(aEarly: Boolean);
 begin
   try
@@ -280,7 +280,9 @@ begin
         raise;
       var A: IInterface := TLog.Create('a');
       if Assigned(A) then
-        var B: IInterface := TLog.Create('b');
+        begin
+          var B: IInterface := TLog.Create('b');
+        end;
       raise;
     end;
   except

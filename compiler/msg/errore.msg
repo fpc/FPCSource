@@ -511,7 +511,7 @@ scan_e_inconsistent_multiline_string_indent=02125_E_Inconsistent indentation cha
 #
 # Parser
 #
-# 03382 is the last used one
+# 03383 is the last used one
 #
 % \section{Parser messages}
 % This section lists all parser messages. The parser takes care of the
@@ -1757,6 +1757,9 @@ parser_e_inline_var_no_type=03382_E_The type of an inline variable or constant c
 % \var{var x := expr} and \var{const x = expr} give \var{x} the type of \var{expr}. A type name
 % (other than a class type), a call of a procedure or an empty set or array constructor has no
 % type that a variable can take; declare the type explicitly.
+parser_e_inline_decl_needs_block=03383_E_An inline variable or constant declaration is only allowed in a statement block
+% Outside the Delphi modes a declaration cannot be the only statement of a branch or a loop body, as in
+% \var{if c then var x := 1}. Its name would not be visible anywhere else; put it into a \var{begin..end} block.
 %
 % \end{description}
 %

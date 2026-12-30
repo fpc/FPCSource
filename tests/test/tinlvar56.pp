@@ -88,8 +88,6 @@ begin
     const K = 1000;
     sum := sum + K;
   until sum >= 1000;
-  if sum > 0 then
-    const Alone = 1;
   Check(sum = 1136, 20);
 end;
 

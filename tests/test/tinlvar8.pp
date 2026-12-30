@@ -85,10 +85,12 @@ begin
     Halt(6);
 end;
 
-procedure SingleStatement(aCond: Boolean);
+procedure BranchBlock(aCond: Boolean);
 begin
   if aCond then
-    var I: IInterface := TObj.Create;
+    begin
+      var I: IInterface := TObj.Create;
+    end;
   if Live <> 0 then
     Halt(7);
 end;
@@ -117,7 +119,7 @@ begin
   if Live <> 0 then
     Halt(4);
   Repeated;
-  SingleStatement(True);
+  BranchBlock(True);
   ForVarIn;
   { after an exception an ordinary managed local is still live under this switch }
   Live := 0;
