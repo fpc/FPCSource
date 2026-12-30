@@ -4115,15 +4115,15 @@ implementation
                 end;
 {$endif SUPPORT_MMX}
               in_aligned_x,
-              in_unaligned_x:
-                begin
-                  resultdef:=left.resultdef;
-                end;
+              in_unaligned_x,
               in_volatile_x:
                 begin
                   resultdef:=left.resultdef;
+                  if nf_is_currency in tcallparanode(left).left.flags then
+                    include(flags,nf_is_currency);
                   { volatile only makes sense if the value is in memory }
-                  make_not_regable(tcallparanode(left).left,[ra_addr_regable]);
+                  if inlinenumber=in_volatile_x then
+                    make_not_regable(tcallparanode(left).left,[ra_addr_regable]);
                 end;
               in_assert_x_y :
                 begin
