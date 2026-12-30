@@ -1041,13 +1041,13 @@ var
   p     : PAnsiChar;
   mblen : size_t;
 begin
-  { we know that s is unique -> avoid uniquestring calls}
-  p:=@s[index];
   if (nc<=127) then
     ConcatCharToAnsiStr(AnsiChar(nc),s,index)
   else
     begin
       EnsureAnsiLen(s,index+MB_CUR_MAX);
+      { we know that s is unique -> avoid uniquestring calls}
+      p:=@s[index];
 {$if not(defined(beos) and not defined(haiku))}
       mblen:=wcrtomb(p,wchar_t(nc),@mbstate);
 {$else not beos}
