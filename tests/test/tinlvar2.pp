@@ -449,6 +449,110 @@ begin
   Check((TI(W) = TypeInfo(WideChar)) and (Ord(W) = $263A), 169);
 end;
 
+type
+  TFoo<T> = class
+    V: T;
+    constructor Create; overload;
+    constructor Create(const aValue: T); overload;
+  end;
+
+constructor TFoo<T>.Create;
+begin
+  V := Default(T);
+end;
+
+constructor TFoo<T>.Create(const aValue: T);
+begin
+  V := aValue;
+end;
+
+function MakeFoo<T>(const aValue: T): T;
+begin
+  var O := TFoo<T>.Create(aValue);
+  Check(TI(O) = TypeInfo(TFoo<T>), 174);
+  Result := O.V;
+  O.Free;
+end;
+
+{ a constructor call of a specialized class infers the specialization }
+procedure GenericClasses;
+begin
+  var O := TFoo<Integer>.Create;
+  Check(TI(O) = TypeInfo(TFoo<Integer>), 170);
+  Check((O.ClassType = TFoo<Integer>) and (O.V = 0), 171);
+  O.V := 3;
+  Check(O.V = 3, 172);
+  O.Free;
+  var S := TFoo<string>.Create('ab');
+  Check((TI(S) = TypeInfo(TFoo<string>)) and (S.V = 'ab'), 173);
+  S.Free;
+  Check(MakeFoo<Integer>(4) = 4, 175);
+end;
+
+type
+  TBase = class
+    constructor Create; virtual;
+    class function Id: Integer; virtual;
+  end;
+  TDerived = class(TBase)
+    N: Integer;
+    constructor Create; override;
+    class function Id: Integer; override;
+  end;
+  TDerivedFoo = class(TFoo<Integer>)
+  end;
+
+constructor TBase.Create;
+begin
+end;
+
+class function TBase.Id: Integer;
+begin
+  Result := 1;
+end;
+
+constructor TDerived.Create;
+begin
+  N := 6;
+end;
+
+class function TDerived.Id: Integer;
+begin
+  Result := 2;
+end;
+
+function IsClassRefOf(aInfo: PTypeInfo; aClass: TClass): Boolean;
+begin
+  Result := (aInfo^.Kind = tkClassRef) and (GetTypeData(aInfo)^.InstanceType = aClass.ClassInfo);
+end;
+
+{ a class type as the initial value infers "class of" that class, which also takes a
+  descendant and calls its virtual class methods and constructors }
+procedure ClassReferences;
+begin
+  var K := TObject;
+  Check(IsClassRefOf(TI(K), TObject), 180);
+  K := TBase;
+  Check(K = TBase, 181);
+  var C := TBase;
+  Check(IsClassRefOf(TI(C), TBase), 182);
+  Check((C = TBase) and (C.Id = 1), 183);
+  C := TDerived;
+  Check((C = TDerived) and (C.Id = 2), 184);
+  var O := C.Create;
+  Check(TI(O) = TypeInfo(TBase), 185);
+  Check((O is TDerived) and (TDerived(O).N = 6), 186);
+  O.Free;
+  var F := TFoo<Integer>;
+  Check(IsClassRefOf(TI(F), TFoo<Integer>), 187);
+  Check(F = TFoo<Integer>, 188);
+  F := TDerivedFoo;
+  var G := F.Create(8);
+  Check(TI(G) = TypeInfo(TFoo<Integer>), 189);
+  Check((G is TDerivedFoo) and (G.V = 8), 190);
+  G.Free;
+end;
+
 begin
   Constants;
   TypedConstants;
@@ -460,6 +564,8 @@ begin
   var IA: TIntArr := [5, 6];
   ForInGeneric<TIntArr>(IA, 22, TypeInfo(Integer));
   TypeForms;
+  GenericClasses;
+  ClassReferences;
   var MP: ^Integer := @Global;
   MP^ := 9;
   Check(Global = 9, 139);
