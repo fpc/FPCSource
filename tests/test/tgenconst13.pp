@@ -11,13 +11,24 @@ type
 type
 	generic TBoolean<const U: boolean> = record const value = U; end;
 	generic TString<const U: string> = record const value = U; end;
-	generic TFloat<const U: single> = record const value = U; end;
+	generic TFloat<const U: single> = record const value = U; class function other: single; static; end;
 	generic TInteger<const U: integer> = record const value = U; end;
 	generic TByte<const U: byte> = record const value = U; end;
 	generic TChar<const U: char> = record const value = U; end;
 	generic TQWord<const U: QWord> = record const value = U; end;
-	generic TNames<const U: kNames> = record const value = U; end;
+	generic TNames<const U: kNames> = record const value = U; class function other: kNames; static; end;
 	generic TChars<const U: kChars> = record const value = U; end;
+
+{ another specialization of the generic that is being specialized }
+class function TFloat.other: single;
+begin
+	result := specialize TFloat<2.5>.value;
+end;
+
+class function TNames.other: kNames;
+begin
+	result := specialize TNames<[Pascal]>.value;
+end;
 
 procedure Test(failed: boolean); inline;
 begin
@@ -48,4 +59,6 @@ begin
 	Test(g6.value <> 1000000000);
 	Test(g7.value <> [Blaise,Pascal]);
 	Test(g8.value <> ['a','b']);
+	Test(g2.other <> 2.5);
+	Test(g7.other <> [Pascal]);
 end.

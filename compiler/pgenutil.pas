@@ -82,7 +82,7 @@ uses
   { global }
   globals,tokens,verbose,finput,constexp,
   { symtable }
-  symconst,symsym,symtable,defcmp,defutil,procinfo,
+  symconst,symsym,symtable,symutil,defcmp,defutil,procinfo,
   { modules }
   fmodule,
   { node }
@@ -1734,10 +1734,7 @@ uses
                                 break;
                               end;
                             if (tsym(generictypelist[i]).typ=constsym) and
-                                (
-                                  (tconstsym(generictypelist[i]).consttyp<>tconstsym(tstoreddef(def).genericparas[i]).consttyp) or
-                                  not same_constvalue(tconstsym(generictypelist[i]).consttyp,tconstsym(generictypelist[i]).value,tconstsym(tstoreddef(def).genericparas[i]).value)
-                                ) then
+                                not equal_constsym(tconstsym(generictypelist[i]),tconstsym(tstoreddef(def).genericparas[i]),true) then
                                 begin
                                   allequal:=false;
                                   break;

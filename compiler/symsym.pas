@@ -570,8 +570,6 @@ interface
     procedure check_hints(const srsym: tsym; const symoptions: tsymoptions; const deprecatedmsg : pshortstring);inline;
     procedure check_hints(const srsym: tsym; const symoptions: tsymoptions; const deprecatedmsg : pshortstring;filepos:tfileposinfo);
 
-    function same_constvalue(consttyp:tconsttyp;const value1,value2:tconstvalue):boolean;
-
 implementation
 
     uses
@@ -606,32 +604,6 @@ implementation
     function get_high_value_sym(vs: tparavarsym):tabstractvarsym;
       begin
         result := tabstractvarsym(vs.owner.Find('high'+vs.name));
-      end;
-
-
-    function same_constvalue(consttyp:tconsttyp;const value1,value2:tconstvalue):boolean;
-      begin
-        result:=false;
-        case consttyp of
-          constnone,
-          constnil:
-            result:=true;
-          constord:
-            result:=value1.valueord=value2.valueord;
-          constpointer:
-            result:=value1.valueordptr=value2.valueordptr;
-          conststring,
-          constreal,
-          constset,
-          constresourcestring,
-          constwresourcestring,
-          constwstring,
-          constguid: begin
-            if value1.len<>value2.len then
-              exit(false);
-            result:=CompareByte(value1.valueptr^,value2.valueptr^,value1.len)=0;
-          end;
-        end;
       end;
 
 
