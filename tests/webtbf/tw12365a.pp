@@ -1,4 +1,4 @@
 { %fail }
-{ %OPT=@tw12365a.cfg}
+{ %OPT=@webtbf/tw12365a.cfg}
 begin
 end.
