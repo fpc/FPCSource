@@ -1482,7 +1482,8 @@ type
     coShareRefs, // create reference objects of local variables once per function
     coCombineVars, // combine consecutive var statements of a function
     coSkipArrayClone, // do not clone or share arrays that have no other reference
-    coOmitConstants // omit the declaration of constants, that are only used as literals
+    coOmitConstants, // omit the declaration of constants, that are only used as literals
+    coInitVars // declare a local variable at its first assignment
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -1505,6 +1506,16 @@ type
     Shared: boolean; // used more than once or in a loop
   end;
   TPas2JSRefUses = array of TPas2JSRefUse;
+
+  { TPas2JSInitVar - local variable, whose first use is a simple assignment }
+
+  TPas2JSInitVar = record
+    Decl: TPasElement; // TPasVariable or TPasResultElement
+    Assign: TPasImplAssign; // a direct child of the procedure body
+    VarSt: TJSElement; // the "var Decl = initvalue", owned by the statement list
+    Moved: boolean; // true if Assign was converted to a "var" statement
+  end;
+  TPas2JSInitVars = array of TPas2JSInitVar;
 
   { TPas2jsPasScanner }
 
@@ -1600,6 +1611,16 @@ type
       end;
       PRefUseData = ^TRefUseData;
     procedure OnCollectRefUse(El: TPasElement; arg: pointer);
+  protected
+    type
+      TInitUseData = record
+        Body: TProcedureBody;
+        ResultEl: TPasResultElement; // can be nil
+        Used: TFPList; // list of variables of Body and ResultEl
+        HasAsm: boolean;
+      end;
+      PInitUseData = ^TInitUseData;
+    procedure OnCollectInitUse(El: TPasElement; arg: pointer);
     function GetRefBlock(El: TPasElement; Root: TPasImplBlock; out InLoop: boolean): TPasImplBlock;
   protected
     type
@@ -1816,6 +1837,7 @@ type
     function IsInlineConst(El: TPasElement): boolean; virtual;
     function IsLocalVariable(El: TPasElement): boolean; virtual;
     function GetRefUses(Root: TPasImplBlock): TPas2JSRefUses; virtual;
+    function GetInitVars(ImplProc: TPasProcedure): TPas2JSInitVars; virtual;
   end;
 
 //------------------------------------------------------------------------------
@@ -1946,6 +1968,7 @@ type
     SharedRefs: TFCSharedRefs;
     ReleaseRegion: TFCReleaseRegion; // current innermost region, nil = function body
     ReservedNames: TStringList; // JS names inline variables must not use, see GetInlineVarName
+    InitVars: TPas2JSInitVars;
     constructor Create(PasEl: TPasElement; JSEl: TJSElement;
       aParent: TConvertContext); override;
     destructor Destroy; override;
@@ -2221,6 +2244,8 @@ type
     Procedure PrependToStatementList(var St: TJSElement; Add: TJSElement; PosEl: TPasElement);
     // js var
     Procedure CombineVarStatements(St: TJSElement; PosEl: TPasElement); virtual;
+    Function ConvertInitVar(El: TPasImplElement; St: TJSElement; AContext: TConvertContext): TJSElement; virtual;
+    Procedure RemoveStatement(var First, Last: TJSStatementList; St: TJSElement); virtual;
     Procedure AddToVarStatement(VarStat: TJSVariableStatement; Add: TJSElement;
       Src: TPasElement);
     Function IsCurrencyFractional(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
@@ -3266,6 +3291,8 @@ begin
     HandleBoolean(coSkipArrayClone,true);
   'jsomitconstants':
     HandleBoolean(coOmitConstants,true);
+  'jsinitvars':
+    HandleBoolean(coInitVars,true);
   else
     DoLog(mtWarning,nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,['optimization '+OptName]);
   end;
@@ -3724,6 +3751,52 @@ begin
   if Block=nil then
     Block:=Data^.Root;
   Data^.RefUses[i].Block:=Block;
+end;
+
+procedure TPas2JSResolver.OnCollectInitUse(El: TPasElement; arg: pointer);
+var
+  Data: PInitUseData absolute arg;
+  Decl: TPasElement;
+  Decls: TFPList;
+  i: Integer;
+begin
+  if El is TPasImplAsmStatement then
+    Data^.HasAsm:=true
+  else if El is TPasInlineVarDeclStatement then
+    begin
+    // Note: ForEachCall does not visit the declarations
+    Decls:=TPasInlineVarDeclStatement(El).Declarations;
+    for i:=0 to Decls.Count-1 do
+      TPasElement(Decls[i]).ForEachCall(@OnCollectInitUse,arg);
+    end
+  else if El is TPasExpr then
+    begin
+    // Note: ForEachCall does not visit the format expressions
+    if TPasExpr(El).Format1<>nil then
+      TPasExpr(El).Format1.ForEachCall(@OnCollectInitUse,arg);
+    if TPasExpr(El).Format2<>nil then
+      TPasExpr(El).Format2.ForEachCall(@OnCollectInitUse,arg);
+    end;
+
+  if not (El.CustomData is TResolvedReference) then exit;
+  Decl:=TResolvedReference(El.CustomData).Declaration;
+  if Decl=nil then exit;
+  if (Decl is TPasUnresolvedSymbolRef)
+      and (Decl.CustomData is TResElDataBuiltInProc)
+      and (TResElDataBuiltInProc(Decl.CustomData).BuiltIn=bfExit) then
+    begin
+    // exit without value returns Result
+    if (El.Parent is TParamsExpr)
+        and (TParamsExpr(El.Parent).Value=El)
+        and IsExitWithValue(TParamsExpr(El.Parent)) then
+      exit;
+    Decl:=Data^.ResultEl;
+    if Decl=nil then exit;
+    end
+  else if (Decl<>Data^.ResultEl) and (Decl.Parent<>Data^.Body) then
+    exit;
+  if Data^.Used.IndexOf(Decl)<0 then
+    Data^.Used.Add(Decl);
 end;
 
 function TPas2JSResolver.GetRefBlock(El: TPasElement; Root: TPasImplBlock; out
@@ -8509,6 +8582,87 @@ begin
   Data.Root:=Root;
   Root.ForEachCall(@OnCollectRefUse,@Data);
   Result:=Data.RefUses;
+end;
+
+function TPas2JSResolver.GetInitVars(ImplProc: TPasProcedure): TPas2JSInitVars;
+// returns the local variables, whose first use is "v:=value" in the statement
+// list of the procedure body.
+// Variables used by named nested procedures or by "absolute" are left out.
+var
+  DeclProc: TPasProcedure;
+  Data: TInitUseData;
+  Block: TPasImplBlock;
+  Statement, Decl: TPasElement;
+  Assign: TPasImplAssign;
+  i, Cnt: Integer;
+
+  function IsMovable(Expr: TPasExpr): boolean;
+  // sets Decl
+  var
+    aType: TPasType;
+  begin
+    Result:=false;
+    if not (Expr is TPrimitiveExpr) or not (Expr.CustomData is TResolvedReference) then
+      exit;
+    Decl:=TResolvedReference(Expr.CustomData).Declaration;
+    if Decl=nil then exit;
+    if Decl=Data.ResultEl then
+      aType:=Data.ResultEl.ResultType
+    else if (Decl.ClassType=TPasVariable) and (Decl.Parent=Data.Body) then
+      begin
+      if (TPasVariable(Decl).AbsoluteExpr<>nil)
+          or (TPasVariable(Decl).VarModifiers<>[]) then exit;
+      aType:=TPasVariable(Decl).VarType;
+      end
+    else
+      exit;
+    Result:=not IsManagedJSType(ResolveAliasType(aType));
+  end;
+
+begin
+  Result:=nil;
+  Data:=Default(TInitUseData);
+  Data.Body:=ImplProc.Body;
+  Block:=Data.Body.Body;
+  if (Block=nil) or (Block is TPasImplAsmStatement) then exit;
+  if ImplProc.ProcType is TPasFunctionType then
+    begin
+    DeclProc:=(ImplProc.CustomData as TPas2JSProcedureScope).DeclarationProc;
+    if DeclProc=nil then
+      DeclProc:=ImplProc; // Note: references refer to ResultEl of DeclProc
+    Data.ResultEl:=TPasFunctionType(DeclProc.ProcType).ResultEl;
+    end;
+
+  Cnt:=0;
+  Data.Used:=TFPList.Create;
+  try
+    for i:=0 to Data.Body.Declarations.Count-1 do
+      TPasElement(Data.Body.Declarations[i]).ForEachCall(@OnCollectInitUse,@Data);
+    for i:=0 to Block.Elements.Count-1 do
+      begin
+      if Data.HasAsm then break;
+      Statement:=TPasElement(Block.Elements[i]);
+      if Statement.ClassType=TPasImplAssign then
+        begin
+        Assign:=TPasImplAssign(Statement);
+        if (Assign.Kind=akDefault) and IsMovable(Assign.Left) then
+          begin
+          Assign.Right.ForEachCall(@OnCollectInitUse,@Data);
+          if Data.Used.IndexOf(Decl)>=0 then continue;
+          SetLength(Result,Cnt+1);
+          Result[Cnt]:=Default(TPas2JSInitVar);
+          Result[Cnt].Decl:=Decl;
+          Result[Cnt].Assign:=Assign;
+          inc(Cnt);
+          end;
+        end;
+      Statement.ForEachCall(@OnCollectInitUse,@Data);
+      end;
+    if Data.HasAsm then
+      Result:=nil;
+  finally
+    Data.Used.Free;
+  end;
 end;
 
 { TParamContext }
@@ -17575,6 +17729,16 @@ Var
   ResultVarSt: TJSVariableStatement; // not yet added "var Result"
   ResStrVarEl: TJSVarDeclaration;
   ResStrVarElAdd: boolean;
+  InitVars: TPas2JSInitVars;
+
+  procedure SetInitVarSt(Decl: TPasElement; VarSt: TJSElement);
+  var
+    j: Integer;
+  begin
+    for j:=0 to length(InitVars)-1 do
+      if InitVars[j].Decl=Decl then
+        InitVars[j].VarSt:=VarSt;
+  end;
 
   Procedure Add(NewEl: TJSElement; PosEl: TPasElement);
   begin
@@ -17631,6 +17795,7 @@ Var
       ResultVarSt:=VarSt;
       exit;
       end;
+    SetInitVarSt(ResultEl,VarSt);
     Add(VarSt,ResultEl);
     Result:=SLFirst;
   end;
@@ -17887,7 +18052,12 @@ begin
   ResultVarSt:=nil;
   ResStrVarEl:=nil;
   ResStrVarElAdd:=false;
+  InitVars:=nil;
   try
+
+    if IsProcBody and not IsAssembler and (coInitVars in Options)
+        and (AContext.Resolver<>nil) and (AContext is TFunctionContext) then
+      InitVars:=AContext.Resolver.GetInitVars(TPasProcedure(El.Parent));
 
     if HasResult then
       AddFunctionResultInit;
@@ -17905,7 +18075,10 @@ begin
       if C=TPasConst then
         E:=ConvertConst(TPasConst(P),aContext) // can be nil
       else if C=TPasVariable then
-        E:=CreateVarDecl(TPasVariable(P),aContext) // can be nil
+        begin
+        E:=CreateVarDecl(TPasVariable(P),aContext); // can be nil
+        SetInitVarSt(P,E);
+        end
       else if C.InheritsFrom(TPasType) then
         E:=CreateTypeDecl(TPasType(P),aContext) // can be nil
       else if C.InheritsFrom(TPasProcedure) then
@@ -17942,7 +18115,18 @@ begin
       if (ProcBody.Elements.Count>0) or IsAssembler then
         begin
         // convert body  (creates a TJSStatementList)
+        if InitVars<>nil then
+          TFunctionContext(AContext).InitVars:=InitVars;
         BodySt:=ConvertElement(ProcBody,aContext);
+        if InitVars<>nil then
+          begin
+          InitVars:=TFunctionContext(AContext).InitVars;
+          TFunctionContext(AContext).InitVars:=nil;
+          for I:=0 to length(InitVars)-1 do
+            if InitVars[I].Moved then
+              RemoveStatement(SLFirst,SLLast,InitVars[I].VarSt);
+          ConvertDeclarations:=SLFirst;
+          end;
 
         if AContext is TFunctionContext then
           begin
@@ -19787,6 +19971,8 @@ begin
         begin
         PasImpl:=TPasImplElement(El.Elements[i]);
         JSImpl:=ConvertElement(PasImpl,AContext);
+        if PasImpl is TPasImplAssign then
+          JSImpl:=ConvertInitVar(PasImpl,JSImpl,AContext);
         AddSharedRefs(PasImpl);
         if JSImpl=nil then
           continue; // e.g. "inherited;" when there is no ancestor proc
@@ -27948,6 +28134,93 @@ begin
       until false;
       end;
     St:=List.B;
+    end;
+end;
+
+function TPasToJSConverter.ConvertInitVar(El: TPasImplElement; St: TJSElement;
+  AContext: TConvertContext): TJSElement;
+// If El is the first use of a local variable, convert "v = value;" to "var v = value;"
+var
+  FuncContext: TFunctionContext;
+  VarDecl: TJSElement;
+  AssignSt: TJSSimpleAssignStatement;
+  i: Integer;
+begin
+  Result:=St;
+  FuncContext:=AContext.GetFunctionContext;
+  if FuncContext=nil then exit;
+  i:=length(FuncContext.InitVars)-1;
+  while (i>=0) and (FuncContext.InitVars[i].Assign<>El) do
+    dec(i);
+  if i<0 then exit;
+  if not (St is TJSSimpleAssignStatement)
+      or not (FuncContext.InitVars[i].VarSt is TJSVariableStatement) then
+    exit;
+  VarDecl:=TJSVariableStatement(FuncContext.InitVars[i].VarSt).VarDecl;
+  AssignSt:=TJSSimpleAssignStatement(St);
+  if not (VarDecl is TJSVarDeclaration)
+      or not (AssignSt.LHS is TJSPrimaryExpressionIdent)
+      or (TJSPrimaryExpressionIdent(AssignSt.LHS).Name<>TJSVarDeclaration(VarDecl).Name) then
+    exit;
+  Result:=CreateVarStatement(String(TJSVarDeclaration(VarDecl).Name),AssignSt.Expr,El);
+  AssignSt.Expr:=nil;
+  AssignSt.Free;
+  FuncContext.InitVars[i].Moved:=true;
+end;
+
+procedure TPasToJSConverter.RemoveStatement(var First, Last: TJSStatementList;
+  St: TJSElement);
+// free St and its node in the list First
+var
+  List, Prev: TJSStatementList;
+begin
+  Prev:=nil;
+  List:=First;
+  while List<>nil do
+    begin
+    if List.A=St then
+      begin
+      List.A:=nil;
+      if List.B is TJSStatementList then
+        begin
+        if Prev<>nil then
+          Prev.B:=List.B
+        else
+          First:=TJSStatementList(List.B);
+        List.B:=nil;
+        end
+      else if List.B<>nil then
+        begin
+        // the last node has two statements
+        List.A:=List.B;
+        List.B:=nil;
+        List:=nil;
+        end
+      else if Prev<>nil then
+        begin
+        Prev.B:=nil;
+        Last:=Prev;
+        end
+      else
+        begin
+        First:=nil;
+        Last:=nil;
+        end;
+      List.Free;
+      St.Free;
+      exit;
+      end
+    else if List.B=St then
+      begin
+      List.B:=nil;
+      St.Free;
+      exit;
+      end;
+    Prev:=List;
+    if List.B is TJSStatementList then
+      List:=TJSStatementList(List.B)
+    else
+      List:=nil;
     end;
 end;
 

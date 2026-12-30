@@ -198,6 +198,7 @@ type
     procedure TestPC_CombineVars;
     procedure TestPC_SkipArrayClone;
     procedure TestPC_OmitConstants;
+    procedure TestPC_InitVars;
     procedure TestPC_SetOfAnonymousEnumType;
     procedure TestPC_ArrayOfAnonymousEnumIndex;
     procedure TestPC_Record;
@@ -2724,6 +2725,26 @@ begin
   '  asm',
   '  DoLog($impl.InInit);',
   '  end;',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_InitVars;
+begin
+  Converter.Options:=Converter.Options+[coInitVars];
+  StartUnit(false);
+  Add([
+  'interface',
+  'function DoIt(a: longint): longint;',
+  'implementation',
+  'function DoIt(a: longint): longint;',
+  'var i, j: longint;',
+  'begin',
+  '  i:=a;',
+  '  if i>1 then',
+  '    j:=i;',
+  '  Result:=j;',
+  'end;',
   '']);
   WriteReadUnit;
 end;

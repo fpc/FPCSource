@@ -149,6 +149,15 @@ type
     procedure TestOptCombineVars_InlineVar;
     procedure TestOptOmitConstants_InlineConst;
     procedure TestOptOmitConstants_Off;
+    procedure TestOptInitVars;
+    procedure TestOptInitVars_Keep;
+    procedure TestOptInitVars_Exit;
+    procedure TestOptInitVars_NestedProc;
+    procedure TestOptInitVars_Asm;
+    procedure TestOptInitVars_COMInterface;
+    procedure TestOptInitVars_CombineVars;
+    procedure TestOptInitVars_RangeCheck;
+    procedure TestOptInitVars_Off;
 
     // Whole Program Optimization - omit not used elements
     procedure TestWPO_OmitLocalVar;
@@ -4976,6 +4985,589 @@ begin
     '']),
     LinesToStr([
     '$mod.i = 2;',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  'type',
+  '  TInts = array of longint;',
+  '  TStat = array[0..1] of longint;',
+  '  TSet = set of byte;',
+  '  TObject = class end;',
+  'procedure DoIt(a: longint; const s: TStat; const m: TSet);',
+  'var',
+  '  i, j: longint;',
+  '  k: longint = 3;',
+  '  Str: string;',
+  '  Arr: TInts;',
+  '  Stat: TStat;',
+  '  o: TObject;',
+  '  n: TSet;',
+  'begin',
+  '  i:=a;',
+  '  j:=i*2;',
+  '  i:=j;',
+  '  k:=k+i;',
+  '  Str:=''a'';',
+  '  Arr:=[i,j];',
+  '  Stat:=s;',
+  '  if a>1 then',
+  '    o:=nil;',
+  '  n:=m;',
+  'end;',
+  'function Get(a: longint): longint;',
+  'var',
+  '  i: longint;',
+  'begin',
+  '  Result:=a;',
+  '  i:=Result+1;',
+  '  Result:=Result+i;',
+  'end;',
+  'generic function Gen<T>(a: T): T;',
+  'var',
+  '  v: T;',
+  'begin',
+  '  v:=a;',
+  '  Result:=v;',
+  'end;',
+  'var',
+  '  st: TStat;',
+  'begin',
+  '  DoIt(1,st,[]);',
+  '  Get(2);',
+  '  specialize Gen<word>(3);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars',
+    LinesToStr([
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'this.DoIt = function (a, s, m) {',
+    '  var k = 3;',
+    '  var o = null;',
+    '  var i = a;',
+    '  var j = i * 2;',
+    '  i = j;',
+    '  k = k + i;',
+    '  var Str = "a";',
+    '  var Arr = [i, j];',
+    '  var Stat = s.slice(0);',
+    '  if (a > 1) o = null;',
+    '  var n = rtl.refSet(m);',
+    '};',
+    'this.Get = function (a) {',
+    '  var Result = a;',
+    '  var i = Result + 1;',
+    '  Result = Result + i;',
+    '  return Result;',
+    '};',
+    'this.st = rtl.arraySetLength(null, 0, 2);',
+    'this.Gen$G1 = function (a) {',
+    '  var v = a;',
+    '  var Result = v;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1, $mod.st, {});',
+    '$mod.Get(2);',
+    '$mod.Gen$G1(3);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  'type',
+  '  TRec = record x: longint; end;',
+  'procedure Swap2(var a: longint);',
+  'begin',
+  'end;',
+  'procedure DoIt(b: boolean);',
+  'var',
+  '  ReadFirst, Own, InIf, InTry, ByRef, InLoop, InWith, i: longint;',
+  '  Rec, Rec2: TRec;',
+  '  Base: longint;',
+  '  Alias: longint absolute Base;',
+  'begin',
+  '  if ReadFirst=1 then ;',
+  '  ReadFirst:=1;',
+  '  Own:=Own+1;',
+  '  if b then',
+  '    InIf:=2;',
+  '  InIf:=3;',
+  '  try',
+  '    InTry:=4;',
+  '  finally',
+  '    InTry:=5;',
+  '  end;',
+  '  Swap2(ByRef);',
+  '  ByRef:=6;',
+  '  for i:=1 to 2 do',
+  '    InLoop:=i;',
+  '  i:=7;',
+  '  InLoop:=8;',
+  '  with Rec do',
+  '    InWith:=x;',
+  '  InWith:=9;',
+  '  Rec2:=Rec;',
+  '  Base:=10;',
+  '  Alias:=11;',
+  'end;',
+  'begin',
+  '  DoIt(true);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_Keep',
+    LinesToStr([
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.Swap2 = function (a) {',
+    '};',
+    'this.DoIt = function (b) {',
+    '  var ReadFirst = 0;',
+    '  var Own = 0;',
+    '  var InIf = 0;',
+    '  var InTry = 0;',
+    '  var ByRef = 0;',
+    '  var InLoop = 0;',
+    '  var InWith = 0;',
+    '  var i = 0;',
+    '  var Rec = $mod.TRec.$new();',
+    '  var Rec2 = $mod.TRec.$new();',
+    '  var Base = 0;',
+    '  if (ReadFirst === 1) ;',
+    '  ReadFirst = 1;',
+    '  Own = Own + 1;',
+    '  if (b) InIf = 2;',
+    '  InIf = 3;',
+    '  try {',
+    '    InTry = 4;',
+    '  } finally {',
+    '    InTry = 5;',
+    '  };',
+    '  $mod.Swap2({',
+    '    get: function () {',
+    '        return ByRef;',
+    '      },',
+    '    set: function (v) {',
+    '        ByRef = v;',
+    '      }',
+    '  });',
+    '  ByRef = 6;',
+    '  for (i = 1; i <= 2; i++) InLoop = i;',
+    '  i = 7;',
+    '  InLoop = 8;',
+    '  InWith = Rec.x;',
+    '  InWith = 9;',
+    '  Rec2.$assign(Rec);',
+    '  Base = 10;',
+    '  Base = 11;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(true);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_Exit;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  'function Plain(a: longint): longint;',
+  'begin',
+  '  if a>1 then exit;',
+  '  Result:=a;',
+  '  Result:=Result+1;',
+  'end;',
+  'function WithValue(a: longint): longint;',
+  'begin',
+  '  if a>1 then exit(3);',
+  '  Result:=a;',
+  '  Result:=Result+1;',
+  'end;',
+  'function InFinally(a: longint): longint;',
+  'var',
+  '  i: longint;',
+  'begin',
+  '  i:=a;',
+  '  Result:=i;',
+  '  try',
+  '    if a>1 then exit;',
+  '  finally',
+  '    Result:=Result+i;',
+  '  end;',
+  'end;',
+  'begin',
+  '  Plain(1);',
+  '  WithValue(1);',
+  '  InFinally(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_Exit',
+    LinesToStr([
+    'this.Plain = function (a) {',
+    '  var Result = 0;',
+    '  if (a > 1) return Result;',
+    '  Result = a;',
+    '  Result = Result + 1;',
+    '  return Result;',
+    '};',
+    'this.WithValue = function (a) {',
+    '  if (a > 1) return 3;',
+    '  var Result = a;',
+    '  Result = Result + 1;',
+    '  return Result;',
+    '};',
+    'this.InFinally = function (a) {',
+    '  $exit: {',
+    '    var i = a;',
+    '    var Result = i;',
+    '    try {',
+    '      if (a > 1) break $exit;',
+    '    } finally {',
+    '      Result = Result + i;',
+    '    };',
+    '  };',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Plain(1);',
+    '$mod.WithValue(1);',
+    '$mod.InFinally(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_NestedProc;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  'type',
+  '  TFunc = reference to function: longint;',
+  'function DoIt(a: longint): longint;',
+  'var',
+  '  Used, Own: longint;',
+  '  function Sub: longint;',
+  '  var',
+  '    i: longint;',
+  '  begin',
+  '    i:=Used;',
+  '    Used:=i+1;',
+  '    Result:=i;',
+  '  end;',
+  'begin',
+  '  Used:=a;',
+  '  Own:=Sub;',
+  '  Result:=Own+Used;',
+  'end;',
+  'function Anonymous(a: longint): longint;',
+  'var',
+  '  Early, Late: longint;',
+  '  f, g: TFunc;',
+  'begin',
+  '  f:=function: longint',
+  '    begin',
+  '      Early:=Early+1;',
+  '      Result:=Early;',
+  '    end;',
+  '  Early:=a;',
+  '  Late:=a;',
+  '  g:=function: longint',
+  '    var',
+  '      i: longint;',
+  '    begin',
+  '      i:=Late;',
+  '      Result:=i;',
+  '    end;',
+  '  Result:=f()+g();',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '  Anonymous(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_NestedProc',
+    LinesToStr([
+    'this.DoIt = function (a) {',
+    '  var Used = 0;',
+    '  function Sub() {',
+    '    var i = Used;',
+    '    Used = i + 1;',
+    '    var Result = i;',
+    '    return Result;',
+    '  };',
+    '  Used = a;',
+    '  var Own = Sub();',
+    '  var Result = Own + Used;',
+    '  return Result;',
+    '};',
+    'this.Anonymous = function (a) {',
+    '  var Early = 0;',
+    '  var f = function () {',
+    '    Early = Early + 1;',
+    '    var Result = Early;',
+    '    return Result;',
+    '  };',
+    '  Early = a;',
+    '  var Late = a;',
+    '  var g = function () {',
+    '    var i = Late;',
+    '    var Result = i;',
+    '    return Result;',
+    '  };',
+    '  var Result = f() + g();',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
+    '$mod.Anonymous(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_Asm;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  'procedure DoIt(a: longint);',
+  'var',
+  '  i: longint;',
+  'begin',
+  '  i:=a;',
+  '  asm',
+  '  i = 2;',
+  '  end;',
+  'end;',
+  'procedure DoNested(a: longint);',
+  'var',
+  '  i: longint;',
+  '  procedure Sub;',
+  '  begin',
+  '    asm',
+  '    i = 2;',
+  '    end;',
+  '  end;',
+  'begin',
+  '  i:=a;',
+  '  Sub;',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '  DoNested(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_Asm',
+    LinesToStr([
+    'this.DoIt = function (a) {',
+    '  var i = 0;',
+    '  i = a;',
+    '  i = 2;',
+    '};',
+    'this.DoNested = function (a) {',
+    '  var i = 0;',
+    '  function Sub() {',
+    '    i = 2;',
+    '  };',
+    '  i = a;',
+    '  Sub();',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
+    '$mod.DoNested(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_COMInterface;
+begin
+  StartProgram(true,[supTInterfacedObject]);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  '{$interfaces com}',
+  'type',
+  '  IBird = interface',
+  '    procedure Fly;',
+  '  end;',
+  'procedure DoIt(a: IBird; n: longint);',
+  'var',
+  '  i: longint;',
+  '  b: IBird;',
+  'begin',
+  '  i:=n;',
+  '  b:=a;',
+  '  if i>1 then b.Fly;',
+  'end;',
+  'begin',
+  '  DoIt(nil,1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_COMInterface',
+    LinesToStr([
+    'rtl.createInterface(this, "IBird", "{43FBDEF6-BCEE-3E1B-AA85-F16786D85B07}", ["Fly"], pas.system.IUnknown);',
+    'this.DoIt = function (a, n) {',
+    '  var b = null;',
+    '  rtl._AddRef(a);',
+    '  try {',
+    '    var i = n;',
+    '    b = rtl.setIntfL(b, a);',
+    '    if (i > 1) b.Fly();',
+    '  } finally {',
+    '    rtl._Release(a);',
+    '    rtl._Release(b);',
+    '  };',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(null, 1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_CombineVars;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  '{$optimization JSCombineVars}',
+  '{$optimization JSDirectReturn}',
+  '{$optimization JSShareRefs}',
+  'procedure Fill(var a: longint);',
+  'begin',
+  'end;',
+  'function DoIt(a: longint): longint;',
+  'var',
+  '  c, i, j, k, l: longint;',
+  'begin',
+  '  i:=a;',
+  '  j:=i;',
+  '  Fill(i);',
+  '  Fill(i);',
+  '  k:=j;',
+  '  l:=k;',
+  '  if l>1 then',
+  '    c:=l;',
+  '  Result:=c+i;',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_CombineVars',
+    LinesToStr([
+    'this.Fill = function (a) {',
+    '};',
+    'this.DoIt = function (a) {',
+    '  var c = 0, i = a, j = i, $ref = {',
+    '    get: function () {',
+    '        return i;',
+    '      },',
+    '    set: function (v) {',
+    '        i = v;',
+    '      }',
+    '  };',
+    '  $mod.Fill($ref);',
+    '  $mod.Fill($ref);',
+    '  var k = j, l = k;',
+    '  if (l > 1) c = l;',
+    '  return c + i;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_RangeCheck;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  '{$R+}',
+  'function DoIt(a: longint): byte;',
+  'var',
+  '  b: byte;',
+  'begin',
+  '  b:=a;',
+  '  Result:=b;',
+  '  if a>1 then exit;',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_RangeCheck',
+    LinesToStr([
+    'this.DoIt = function (a) {',
+    '  rtl.rc(a, -2147483648, 2147483647);',
+    '  var b = rtl.rc(a, 0, 255);',
+    '  var Result = rtl.rc(b, 0, 255);',
+    '  if (a > 1) return Result;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_Off;
+begin
+  Converter.Options:=Converter.Options+[coInitVars];
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars-}',
+  'function DoIt(a: longint): longint;',
+  'var',
+  '  i: longint;',
+  'begin',
+  '  i:=a;',
+  '  Result:=i;',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_Off',
+    LinesToStr([
+    'this.DoIt = function (a) {',
+    '  var Result = 0;',
+    '  var i = 0;',
+    '  i = a;',
+    '  Result = i;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
     '']));
 end;
 

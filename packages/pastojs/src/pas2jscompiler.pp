@@ -171,6 +171,7 @@ type
     coCombineVars, // -O1
     coSkipArrayClone, // -O1
     coOmitConstants, // -O1
+    coInitVars, // -O1
     // source map
     coSourceMapCreate,
     coSourceMapInclude,
@@ -195,11 +196,11 @@ const
   DefaultResourceMode = rmHTML;
 
   coShowAll = [coShowErrors..coShowDebug];
-  coAllOptimizations = [coEnumValuesAsNumbers..coOmitConstants];
+  coAllOptimizations = [coEnumValuesAsNumbers..coInitVars];
   coO0 = [coKeepNotUsedPrivates,coKeepNotUsedDeclarationsWPO];
   coO1 = [coEnumValuesAsNumbers,coSetShortcuts,coInlineRefIndex,coFoldConstants,
     coDirectReturn,coShareSets,coShareRefs,coCombineVars,coSkipArrayClone,
-    coOmitConstants];
+    coOmitConstants,coInitVars];
   coO2 = coO1+[coShortRefGlobals
     {$IFDEF EnableObfuscateIdentifiers},coObfuscateLocalIdentifiers{$ENDIF}];
 
@@ -246,6 +247,7 @@ const
     'Combine consecutive var statements of a function',
     'Do not clone arrays that have no other reference',
     'Omit constants that are only used as literals',
+    'Declare local variables at their first assignment',
     'Create source map',
     'Include Pascal sources in source map',
     'Do not shorten filenames in source map',
@@ -1142,6 +1144,8 @@ begin
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coSkipArrayClone);
   if coOmitConstants in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coOmitConstants);
+  if coInitVars in Compiler.Options then
+    Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coInitVars);
 
   if coLowerCase in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coLowerCase)
@@ -3897,6 +3901,7 @@ begin
         Log.LogPlain('CombineVars');
         Log.LogPlain('SkipArrayClone');
         Log.LogPlain('OmitConstants');
+        Log.LogPlain('InitVars');
       end;
     't':
       // write list of supported targets
@@ -3961,6 +3966,7 @@ begin
      'combinevars': SetOption(coCombineVars,Enable);
      'skiparrayclone': SetOption(coSkipArrayClone,Enable);
      'omitconstants': SetOption(coOmitConstants,Enable);
+     'initvars': SetOption(coInitVars,Enable);
     else
       Log.LogMsgIgnoreFilter(nUnknownOptimizationOption,[QuoteStr(aValue)]);
     end;
@@ -5003,6 +5009,7 @@ begin
   w('      -OoCombineVars[-]: Combine consecutive var statements of a function, e.g. var a = 0, b = 0. Default in -O1.');
   w('      -OoSkipArrayClone[-]: Do not clone arrays that have no other reference, e.g. a returned local array. Default in -O1.');
   w('      -OoOmitConstants[-]: Omit constants that are only used as literals. Constants visible to other units are only omitted with -Jc. Default in -O1.');
+  w('      -OoInitVars[-]: Declare a local variable at its first assignment, if it has no earlier use. Default in -O1.');
   {$IFDEF EnableObfuscateIdentifiers}
   w('      -OoObfuscateLocalIdentifiers[-]: Use auto generated names for private and local Pascal identifiers. Default enabled in -O2');
   {$ENDIF}
@@ -5246,6 +5253,7 @@ begin
   Log.LogPlain('  CombineVars');
   Log.LogPlain('  SkipArrayClone');
   Log.LogPlain('  OmitConstants');
+  Log.LogPlain('  InitVars');
   Log.LogLn;
   Log.LogPlain('Supported Whole Program Optimizations:');
   Log.LogPlain('  RemoveNotUsedDeclarations');
