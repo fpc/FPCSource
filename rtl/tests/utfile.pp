@@ -17,10 +17,10 @@ Implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.PUnit, utrtl;
+  {$IFDEF UNIX}UnixApi.Base, UnixApi.Unix, {$ENDIF}System.Classes, System.PUnit, utrtl;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  punit, utrtl;
+  {$IFDEF UNIX}BaseUnix, Unix, {$ENDIF}Classes, punit, utrtl;
 {$ENDIF FPC_DOTTEDUNITS}
 
 Function File1 : TTestString;
@@ -359,7 +359,375 @@ end;
 
 
 
+const
+  SLockFile = 'utfile.lock';
+
+procedure CreateLockedFile;
+
 begin
+  TFileStream.Create(SLockFile,fmCreate).Free;
+end;
+
+
+procedure OpenLockedFile;
+
+begin
+  TFileStream.Create(SLockFile,fmOpenRead or fmShareDenyNone).Free;
+end;
+
+
+procedure TestFileLock;
+
+var
+  lFile : TFileStream;
+  lValue : Longint;
+
+begin
+  lValue:=0;
+  lFile:=TFileStream.Create(SLockFile,fmCreate);
+  try
+    lFile.Write(lValue,SizeOf(lValue));
+    AssertException('tw27998: Create of a file opened with fmCreate',EFCreateError,@CreateLockedFile);
+    AssertException('tw27998: Open of a file opened with fmCreate',EFOpenError,@OpenLockedFile);
+  finally
+    lFile.Free;
+  end;
+  lFile:=TFileStream.Create(SLockFile,fmOpenRead or fmShareDenyNone);
+  try
+    AssertTrue('tw27998: File is not truncated by a failed create',lFile.Size=SizeOf(lValue));
+  finally
+    lFile.Free;
+    DeleteFile(SLockFile);
+  end;
+end;
+
+
+procedure TestFileAge;
+
+var
+  lName : String;
+
+begin
+  lName:=ExpandFileName('utfile.tmp');
+  FileClose(FileCreate(lName));
+  try
+    AssertTrue('Absolute file name',Abs(Now-FileDateToDateTime(FileAge(lName)))<1/12);
+    AssertTrue('Relative file name',Abs(Now-FileDateToDateTime(FileAge(ExtractRelativePath(GetCurrentDir+DirectorySeparator,lName))))<1/12);
+  finally
+    DeleteFile(lName);
+  end;
+end;
+
+
+procedure TestFileDate2096;
+
+const
+  SFile = 'utfile.tmp';
+
+var
+  lDate : Int64;
+  lHandle : THandle;
+
+begin
+  lDate:=DateTimeToFileDate(EncodeDate(2096,2,29));
+  lHandle:=FileCreate(SFile);
+  try
+    AssertTrue('Set date',FileSetDate(lHandle,lDate)=0);
+    FileClose(lHandle);
+    lHandle:=FileOpen(SFile,fmOpenRead);
+    AssertTrue('Get date',FileGetDate(lHandle)=lDate);
+  finally
+    FileClose(lHandle);
+    DeleteFile(SFile);
+  end;
+end;
+
+
+procedure TestDiskSize;
+
+var
+  lDisk : Byte;
+
+begin
+  lDisk:=3;
+{$IFDEF UNIX}
+  lDisk:=AddDisk('/');
+{$ENDIF}
+  AssertTrue('tw9985: Size of added disk',DiskSize(3)=DiskSize(lDisk));
+end;
+
+
+procedure CloseUnopenedFile;
+
+var
+  lFile : Text;
+
+begin
+  Assign(lFile,'utfile.txt');
+  Close(lFile);
+end;
+
+
+procedure TestCloseUnopened;
+
+var
+  lCode : Longint;
+
+begin
+  lCode:=0;
+  try
+    CloseUnopenedFile;
+  except
+    on E : EInOutError do
+      lCode:=E.ErrorCode;
+  end;
+  AssertEquals('tw12575: Error code for close of unopened file',103,lCode);
+end;
+
+
+{$IF DEFINED(LINUX) or DEFINED(SOLARIS)}
+const
+  SBigFile = 'utbigfile.dat';
+  BigOffset = Int64(5) shl 30;
+  BigMarker : Array[0..3] of AnsiChar = 'ABCD';
+{$IFDEF SOLARIS}
+  LockWrite = 2;
+  LockNone = 3;
+{$ELSE}
+  LockWrite = 1;
+  LockNone = 2;
+{$ENDIF}
+
+// Writes 4 characters past 4 GB
+procedure CreateBigFile;
+
+var
+  lHandle: THandle;
+begin
+  lHandle:=FileCreate(SBigFile);
+  AssertTrue('FileCreate',lHandle<>THandle(-1));
+  AssertTrue('FileSeek past 4 GB on a new file',FileSeek(lHandle,BigOffset,fsFromBeginning)=BigOffset);
+  AssertTrue('FileWrite past 4 GB',FileWrite(lHandle,BigMarker,SizeOf(BigMarker))=SizeOf(BigMarker));
+  FileClose(lHandle);
+end;
+
+
+// Reads the characters back
+procedure CheckBigSeek;
+
+var
+  lHandle: THandle;
+  lBuf: array[0..3] of AnsiChar;
+begin
+  lHandle:=FileOpen(SBigFile,fmOpenRead);
+  AssertTrue('FileOpen of a file larger than 4 GB',lHandle<>THandle(-1));
+  AssertTrue('FileSeek to the end returns the 64-bit size',FileSeek(lHandle,Int64(0),fsFromEnd)=BigOffset+SizeOf(BigMarker));
+  AssertTrue('FileSeek to an offset past 4 GB',FileSeek(lHandle,BigOffset,fsFromBeginning)=BigOffset);
+  FillChar(lBuf,SizeOf(lBuf),0);
+  AssertTrue('FileRead past 4 GB',FileRead(lHandle,lBuf,SizeOf(lBuf))=SizeOf(lBuf));
+  AssertTrue('data read past 4 GB',lBuf=BigMarker);
+  FileClose(lHandle);
+end;
+
+
+// Checks the size in the file information
+procedure CheckBigSize;
+
+var
+  lStat: TStat;
+  lInfo: TSearchRec;
+begin
+  AssertTrue('FpStat of a file larger than 4 GB',FpStat(SBigFile,lStat)=0);
+  AssertTrue('st_size is the 64-bit size',lStat.st_size=BigOffset+SizeOf(BigMarker));
+  AssertTrue('FindFirst of a file larger than 4 GB',FindFirst(SBigFile,faAnyFile,lInfo)=0);
+  AssertTrue('TSearchRec.Size is the 64-bit size',lInfo.Size=BigOffset+SizeOf(BigMarker));
+  FindClose(lInfo);
+end;
+
+
+// Locks the characters
+procedure CheckBigLock;
+
+var
+  lHandle: cint;
+  lLock: FLock;
+begin
+  lHandle:=FpOpen(SBigFile,O_RDWR);
+  AssertTrue('FpOpen read/write of a file larger than 4 GB',lHandle>=0);
+  FillChar(lLock,SizeOf(lLock),0);
+  lLock.l_type:=LockWrite;
+  lLock.l_whence:=SEEK_SET;
+  lLock.l_start:=BigOffset;
+  lLock.l_len:=SizeOf(BigMarker);
+  AssertTrue('record lock past 4 GB',FpFcntl(lHandle,F_SetLk,lLock)=0);
+  FillChar(lLock,SizeOf(lLock),0);
+  lLock.l_type:=LockWrite;
+  lLock.l_whence:=SEEK_SET;
+  lLock.l_start:=BigOffset;
+  lLock.l_len:=SizeOf(BigMarker);
+  AssertTrue('F_GetLk past 4 GB',FpFcntl(lHandle,F_GetLk,lLock)=0);
+  AssertTrue('own lock is not reported as a conflict',lLock.l_type=LockNone);
+  AssertTrue('FpFlock of a file larger than 4 GB',FpFlock(lHandle,LOCK_EX)=0);
+  FpClose(lHandle);
+end;
+
+
+// Truncates the file past 4 GB
+procedure CheckBigTruncate;
+
+var
+  lHandle: THandle;
+begin
+  lHandle:=FileOpen(SBigFile,fmOpenReadWrite);
+  AssertTrue('FileOpen read/write of a file larger than 4 GB',lHandle<>THandle(-1));
+  AssertTrue('FileTruncate to a size past 4 GB',FileTruncate(lHandle,BigOffset+1));
+  AssertTrue('size after FileTruncate',FileSeek(lHandle,Int64(0),fsFromEnd)=BigOffset+1);
+  FileClose(lHandle);
+end;
+
+
+procedure TestBigFile;
+
+begin
+  try
+    CreateBigFile;
+    CheckBigSeek;
+    CheckBigSize;
+    CheckBigLock;
+    CheckBigTruncate;
+  finally
+    DeleteFile(SBigFile);
+  end;
+end;
+{$ENDIF}
+
+
+// Creates aFileName with fmExclusive and aShare, and writes aData. Returns False if the file is not created.
+function CreateExclusive(const aFileName : String; aShare : Integer; const aData : AnsiString) : Boolean;
+
+var
+  lHandle : THandle;
+
+begin
+  lHandle:=FileCreate(aFileName,fmExclusive or aShare,&600);
+  Result:=lHandle<>feInvalidHandle;
+  if not Result then
+    Exit;
+  if aData<>'' then
+    FileWrite(lHandle,aData[1],Length(aData));
+  FileClose(lHandle);
+end;
+
+
+// Returns the size of aFileName, -1 if there is no such file
+function SizeOfFile(const aFileName : String) : Int64;
+
+var
+  lInfo : TSearchRec;
+
+begin
+  Result:=-1;
+  if FindFirst(aFileName,faAnyFile,lInfo)=0 then
+    Result:=lInfo.Size;
+  FindClose(lInfo);
+end;
+
+
+procedure TestCreateExclusive;
+
+const
+  SFile = 'utexcl.tmp';
+
+var
+  lHandle : THandle;
+
+begin
+  DeleteFile(SFile);
+  try
+    AssertTrue('New file',CreateExclusive(SFile,0,'abc'));
+    AssertFalse('Existing file',CreateExclusive(SFile,0,''));
+    AssertFalse('Existing file with fmShareDenyNone',CreateExclusive(SFile,fmShareDenyNone,''));
+    AssertTrue('Existing file is not changed',SizeOfFile(SFile)=3);
+    DeleteFile(SFile);
+    AssertTrue('New file with fmShareDenyNone',CreateExclusive(SFile,fmShareDenyNone,'xy'));
+    lHandle:=FileCreate(SFile,fmShareExclusive,&600);
+    AssertTrue('Existing file without fmExclusive',lHandle<>feInvalidHandle);
+    FileClose(lHandle);
+    AssertTrue('Existing file is truncated without fmExclusive',SizeOfFile(SFile)=0);
+  finally
+    DeleteFile(SFile);
+  end;
+end;
+
+
+procedure TestStreamExclusive;
+
+const
+  SFile = 'utexcl.tmp';
+
+var
+  lError : String;
+{$IFDEF UNIX}
+  lStat : TStat;
+{$ENDIF}
+
+begin
+  DeleteFile(SFile);
+  try
+    TFileStream.Create(SFile,fmCreate or fmExclusive,&600).Free;
+    AssertTrue('New file',FileExists(SFile));
+{$IFDEF UNIX}
+    AssertTrue('Rights of new file',(fpStat(SFile,lStat)=0) and ((lStat.st_mode and &777)=&600));
+{$ENDIF}
+    lError:='';
+    try
+      TFileStream.Create(SFile,fmCreate or fmExclusive).Free;
+    except
+      on E : Exception do
+        lError:=E.ClassName;
+    end;
+    AssertEquals('Exception for existing file','EFCreateError',lError);
+  finally
+    DeleteFile(SFile);
+  end;
+end;
+
+
+{$IFDEF UNIX}
+procedure TestExclusiveSymlink;
+
+const
+  SLink = 'utexcl.lnk';
+  STarget = 'utexcl.tgt';
+
+begin
+  DeleteFile(SLink);
+  AssertTrue('Create symbolic link',fpSymlink(PAnsiChar(AnsiString(STarget)),PAnsiChar(AnsiString(SLink)))=0);
+  try
+    AssertFalse('Dangling symbolic link',CreateExclusive(SLink,0,'z'));
+    AssertFalse('Target is not created',FileExists(STarget));
+  finally
+    DeleteFile(SLink);
+    DeleteFile(STarget);
+  end;
+end;
+{$ENDIF}
+
+
+begin
+{$IF DEFINED(LINUX) or DEFINED(SOLARIS)}
+  SysutilsTest('FileBig',@TestBigFile);
+{$ENDIF}
+  SysutilsTest('FileCreateExclusive',@TestCreateExclusive);
+  SysutilsTest('FileStreamExclusive',@TestStreamExclusive);
+{$IFDEF UNIX}
+  SysutilsTest('FileExclusiveSymlink',@TestExclusiveSymlink);
+{$ENDIF}
+  SysutilsTest('FileLock',@TestFileLock);
+  SysutilsTest('FileAge',@TestFileAge);
+  SysutilsTest('FileDate2096',@TestFileDate2096);
+  SysutilsTest('FileDiskSize',@TestDiskSize);
+  SysutilsTest('FileCloseUnopened',@TestCloseUnopened);
   SysutilsTest('tfile1',@file1);
   SysutilsTest('tfile2',@file2);
   SysutilsTest('GetFileContents1',@GetFileContents1);

@@ -134,6 +134,7 @@ var
 begin
   Result:='';
   TempDir := ExpandFilename (GetTempDir);
+  FileNameCaseSensitive := IsFileNameCaseSensitive (TempDir);
   if (Length (TempDir) > MinPathLength) and
                   (TempDir [Length (TempDir)] in AllowDirectorySeparators) then
   TempDir := LeftStr (TempDir, Length (TempDir) - 1);

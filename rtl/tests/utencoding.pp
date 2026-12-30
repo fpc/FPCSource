@@ -17,10 +17,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.PUnit, utrtl;
+  {$IFDEF WINDOWS}WinApi.Windows, {$ENDIF}System.SysConst, System.PUnit, utrtl;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  punit, utrtl;
+  {$IFDEF WINDOWS}Windows, {$ENDIF}SysConst, punit, utrtl;
 {$ENDIF FPC_DOTTEDUNITS}
 
 function CheckCodePage(const B: TBytes; AEncoding: TEncoding): Boolean;
@@ -161,8 +161,130 @@ begin
 end;
 
 
+// Returns the code units of aText in hex
+function TextToHex(const aText : UnicodeString) : String;
+
+var
+  I : Integer;
+
+begin
+  Result:='';
+  for I:=1 to Length(aText) do
+    Result:=Result+IntToHex(Ord(aText[I]),4)+' ';
+end;
+
+
+// Checks that aEncoding decodes aBytes to aExpected
+procedure CheckDecodes(const aName : String; aEncoding : TEncoding; const aBytes : TBytes; const aExpected : UnicodeString);
+
+begin
+  AssertEquals('tw41804: '+aName,TextToHex(aExpected),TextToHex(aEncoding.GetString(aBytes)));
+  AssertEquals('tw41804: '+aName+', GetCharCount',Length(aExpected),aEncoding.GetCharCount(aBytes));
+end;
+
+
+// Checks that aEncoding does not decode aBytes
+procedure CheckRejects(const aName : String; aEncoding : TEncoding; const aBytes : TBytes);
+
+var
+  lError : String;
+  lRaised : Integer;
+
+begin
+  AssertEquals('tw41804: '+aName+', GetCharCount',0,aEncoding.GetCharCount(aBytes));
+  lError:='';
+  try
+    aEncoding.GetString(aBytes);
+  except
+    on E : EEncodingError do
+      lError:=E.Message;
+  end;
+  AssertEquals('tw41804: '+aName+', error of GetString',SNoMappingForUnicodeCharacter,lError);
+  lRaised:=0;
+  try
+    aEncoding.GetChars(aBytes,0,Length(aBytes));
+  except
+    on E : EEncodingError do
+      Inc(lRaised);
+  end;
+  AssertEquals('tw41804: '+aName+', GetChars raises an exception',1,lRaised);
+  try
+    TEncoding.Convert(aEncoding,TEncoding.Unicode,aBytes);
+  except
+    on E : EEncodingError do
+      Inc(lRaised);
+  end;
+  AssertEquals('tw41804: '+aName+', Convert raises an exception',2,lRaised);
+end;
+
+
+// Checks that aEncoding raises an exception for malformed input. Frees aEncoding.
+procedure CheckStrict(const aName : String; aEncoding : TEncoding);
+
+begin
+  try
+    CheckDecodes(aName+' valid 2-byte',aEncoding,TBytes.Create($41,$C3,$A9,$42),'A'#$00E9'B');
+    CheckDecodes(aName+' valid 4-byte',aEncoding,TBytes.Create($F0,$9D,$84,$9E),#$D834#$DD1E);
+    CheckDecodes(aName+' empty',aEncoding,Nil,'');
+    CheckRejects(aName+' stray continuation',aEncoding,TBytes.Create($41,$80,$42));
+    CheckRejects(aName+' truncated',aEncoding,TBytes.Create($41,$C3));
+    CheckRejects(aName+' overlong 2-byte',aEncoding,TBytes.Create($C0,$AF));
+    CheckRejects(aName+' overlong 3-byte',aEncoding,TBytes.Create($E0,$80,$AF));
+    CheckRejects(aName+' surrogate',aEncoding,TBytes.Create($ED,$A0,$80));
+    CheckRejects(aName+' above U+10FFFF',aEncoding,TBytes.Create($F4,$90,$80,$80));
+    CheckRejects(aName+' invalid lead byte',aEncoding,TBytes.Create($41,$FF));
+  finally
+    aEncoding.Free;
+  end;
+end;
+
+
+// Checks that aEncoding replaces malformed input by aReplacement
+procedure CheckLenient(const aName : String; aEncoding : TEncoding; aReplacement : UnicodeString);
+
+begin
+  CheckDecodes(aName+' valid 2-byte',aEncoding,TBytes.Create($41,$C3,$A9,$42),'A'#$00E9'B');
+  CheckDecodes(aName+' stray continuation',aEncoding,TBytes.Create($41,$80,$42),'A'+aReplacement+'B');
+  CheckDecodes(aName+' truncated',aEncoding,TBytes.Create($41,$C3),'A'+aReplacement);
+end;
+
+
+procedure TestMalformedUTF8;
+
+const
+  MBCSReplacement = {$IFDEF WINDOWS}#$FFFD{$ELSE}'?'{$ENDIF};
+
+var
+  lEncoding,lClone : TEncoding;
+
+begin
+  CheckLenient('TEncoding.UTF8',TEncoding.UTF8,'?');
+  lClone:=Nil;
+  lEncoding:=TUTF8Encoding.Create;
+  try
+    CheckLenient('TUTF8Encoding',lEncoding,'?');
+    lClone:=lEncoding.Clone;
+    CheckLenient('TUTF8Encoding clone',lClone,'?');
+  finally
+    lClone.Free;
+    lEncoding.Free;
+  end;
+  lEncoding:=TMBCSEncoding.Create(CP_UTF8);
+  try
+    CheckLenient('TMBCSEncoding',lEncoding,MBCSReplacement);
+  finally
+    lEncoding.Free;
+  end;
+  lEncoding:=TUTF8Encoding.Create(CP_UTF8,MB_ERR_INVALID_CHARS,0);
+  lClone:=lEncoding.Clone;
+  CheckStrict('Strict TUTF8Encoding',lEncoding);
+  CheckStrict('Strict TUTF8Encoding clone',lClone);
+  CheckStrict('Strict TMBCSEncoding',TMBCSEncoding.Create(CP_UTF8,MB_ERR_INVALID_CHARS,0));
+end;
+
 
 begin
   SysUtilsTest('EncodingTest',@DoEncodingTest);
   SysUtilsTest('EncodingTest2',@DoEncodingTest2);
-end.Encodin
+  SysUtilsTest('EncodingMalformedUTF8',@TestMalformedUTF8);
+end.

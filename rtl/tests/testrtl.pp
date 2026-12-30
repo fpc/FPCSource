@@ -16,8 +16,9 @@ uses
   {$ENDIF}
   SysUtils, punit,
 {$ENDIF FPC_DOTTEDUNITS}
+  {$IF DEFINED(WIN32) or DEFINED(WIN64)}utsyswin, {$ENDIF}
   utsysutils, utstrtotime, utstrcmp, utastrcmp, utwstrcmp, utuplow, utunifile,
-  utstrtobool, utstrtofloat, utscanf, utrwsync, utformat, utfloattostr, utfilename,
+  utsysstr, utsystext, utdatetime, utstrtoint, utexcept, utmarshal, utstrtobool, utstrtofloat, utscanf, utrwsync, utformat, utfloattostr, utfilename,
   utffirst, utfile, utfexpand, utexpfncase, utextractquote, utexec,
   utbytesof, utdirex, utencoding, utencodingerr, utsyshelpers,
   utstringhelp, utfattr, utenv, utdfexp, utfsearch, utverify, utmath,

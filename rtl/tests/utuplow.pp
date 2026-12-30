@@ -23,52 +23,6 @@ uses
   punit, utrtl;
 {$ENDIF FPC_DOTTEDUNITS}
 
-procedure writestring(const s: ansistring);
-  var
-    i: longint;
-  begin
-    for i:=1 to length(s) do
-      if (s[i]<=#32) or (s[i]>=#127) then
-        write('#',ord(s[i]),' ')
-      else
-        write(s[i],' ');
-    writeln;
-  end;
-
-procedure writestring(const s: unicodestring);
-  var
-    i: longint;
-  begin
-    for i:=1 to length(s) do
-      if (s[i]<=#0032) or (s[i]>=#0127) then
-        write('#',ord(s[i]),' ')
-      else
-        write(s[i],' ');
-    writeln;
-  end;
-
-procedure error(const s1,s2: ansistring; nr: longint);
-begin
-  writeln('error ',nr);
-  write('  Got: ');
-  writestring(s1);
-  write('  Expected: ');
-  writestring(s2);
-  halt(nr);
-end;
-
-procedure error(const s1,s2: unicodestring; nr: longint);
-begin
-  writeln('error ',nr);
-  write('  Got: ');
-  writestring(s1);
-  write('  Expected: ');
-  writestring(s2);
-  halt(nr);
-end;
-
-
-
 Function testuplowansi : TTestString;
 
   const

@@ -345,6 +345,86 @@ begin
 end;
 
 
+// Checks the exponent and digits of aValue and -aValue for all numbers of decimals
+procedure CheckDecimal(aValue : Double; aPrecision,aExponent : Integer; const aDigits : String);
+
+const
+  Decimals : Array[1..6] of Integer = (0,5,15,25,50,60);
+
+var
+  lRec : TFloatRec;
+  lExtended : Extended;
+  lName : String;
+  I,lSign : Integer;
+
+begin
+  for I:=1 to 6 do
+    for lSign:=0 to 1 do
+      begin
+      lExtended:=aValue*(1-2*lSign);
+      FloatToDecimal(lRec,lExtended,aPrecision,Decimals[I]);
+      lName:='tw7756: '+FloatToStr(lExtended)+', precision '+IntToStr(aPrecision)+', decimals '+IntToStr(Decimals[I]);
+      AssertEquals(lName+': exponent',aExponent,lRec.Exponent);
+      AssertEquals(lName+': digits',aDigits,GetDigits(lRec));
+      AssertEquals(lName+': negative',(lSign=1) and (aValue<>0),lRec.Negative);
+      end;
+end;
+
+
+procedure TestFloatToDecimalPrecision;
+
+const
+{$IFDEF FPC_HAS_TYPE_EXTENDED}
+  Digits11 = '1099999999999999966';
+  Digits55 = '5499999999999999832';
+  DigitsPi = '3141592653589793116';
+{$ELSE}
+  Digits11 = '11';
+  Digits55 = '54999999999999998';
+  DigitsPi = '31415926535897931';
+{$ENDIF}
+  PiDecimals : Array[1..4] of Integer = (0,5,15,25);
+  PiDigits : Array[0..1,1..4] of String = (
+    ('3','314159','314159265358979','314159265358979'),
+    ('3','314159','3141592653589793',DigitsPi));
+
+var
+  lRec : TFloatRec;
+  lPi : Double;
+  lExtended : Extended;
+  I,J : Integer;
+
+begin
+  CheckDecimal(1.1E256,0,257,'');
+  CheckDecimal(5.5E256,0,258,'1');
+  CheckDecimal(Pi,0,1,'');
+  CheckDecimal(9057,0,5,'1');
+  CheckDecimal(9194,0,5,'1');
+  CheckDecimal(1.1E256,15,257,'11');
+  CheckDecimal(5.5E256,15,257,'55');
+  CheckDecimal(9057,15,4,'9057');
+  CheckDecimal(9194,15,4,'9194');
+  CheckDecimal(1.1E256,50,257,Digits11);
+  CheckDecimal(5.5E256,50,257,Digits55);
+  CheckDecimal(9057,50,4,'9057');
+  CheckDecimal(9194,50,4,'9194');
+  for I:=0 to 2 do
+    begin
+    CheckDecimal(1.1E-256,I*25,-255,'');
+    CheckDecimal(5.5E-256,I*25,-255,'');
+    CheckDecimal(0,I*25,0,'');
+    end;
+  lPi:=Pi;
+  lExtended:=lPi;
+  for I:=0 to 1 do
+    for J:=1 to 4 do
+      begin
+      FloatToDecimal(lRec,lExtended,15+35*I,PiDecimals[J]);
+      AssertEquals('tw7756: Digits of Pi, precision '+IntToStr(15+35*I)+', decimals '+IntToStr(PiDecimals[J]),PiDigits[I,J],GetDigits(lRec));
+      end;
+end;
+
+
 // Checks aValue and -aValue with format ffGeneral
 procedure CheckGeneral(aValue : Extended; aPrecision,aDigits : Integer; const aExpected : String);
 
@@ -491,16 +571,57 @@ begin
 end;
 
 
+procedure TestFormatFloatSections;
+
+type
+  TFormatResults = record
+    Format : String;
+    Results : Array[0..8] of String;
+  end;
+
+const
+  Values : Array[0..8] of Double = (0,0.00001234,0.123456,1.23456,1123.4567,-0.00001234,-0.123456,-1.23456,-1123.4567);
+  Formats : Array[0..13] of TFormatResults = (
+    (Format: '0.00'; Results: ('0.00','0.00','0.12','1.23','1123.46','-0.00','-0.12','-1.23','-1123.46')),
+    (Format: '.00'; Results: ('.00','.00','.12','1.23','1123.46','-.00','-.12','-1.23','-1123.46')),
+    (Format: '0.00000###'; Results: ('0.00000','0.00001234','0.123456','1.23456','1123.45670','-0.00001234','-0.123456','-1.23456','-1123.45670')),
+    (Format: '000'; Results: ('000','000','000','001','1123','-000','-000','-001','-1123')),
+    (Format: '0.00E+00'; Results: ('0.00E+00','1.23E-05','1.23E-01','1.23E+00','1.12E+03','-1.23E-05','-1.23E-01','-1.23E+00','-1.12E+03')),
+    (Format: '0.00E-00'; Results: ('0.00E00','1.23E-05','1.23E-01','1.23E00','1.12E03','-1.23E-05','-1.23E-01','-1.23E00','-1.12E03')),
+    (Format: '0.00 EUR'; Results: ('0.00 EUR','0.00 EUR','0.12 EUR','1.23 EUR','1123.46 EUR','-0.00 EUR','-0.12 EUR','-1.23 EUR','-1123.46 EUR')),
+    (Format: '0.00 "EUR"'; Results: ('0.00 EUR','0.00 EUR','0.12 EUR','1.23 EUR','1123.46 EUR','-0.00 EUR','-0.12 EUR','-1.23 EUR','-1123.46 EUR')),
+    (Format: '0.00"E+00"'; Results: ('0.00E+00','0.00E+00','0.12E+00','1.23E+00','1123.46E+00','-0.00E+00','-0.12E+00','-1.23E+00','-1123.46E+00')),
+    (Format: '#,##0.0'; Results: ('0.0','0.0','0.1','1.2','1,123.5','-0.0','-0.1','-1.2','-1,123.5')),
+    (Format: ',0.0'; Results: ('0.0','0.0','0.1','1.2','1,123.5','-0.0','-0.1','-1.2','-1,123.5')),
+    (Format: '#,##0.00;(#,##0.00);zero'; Results: ('zero','0.00','0.12','1.23','1,123.46','(0.00)','(0.12)','(1.23)','(1,123.46)')),
+    (Format: '#,##0.00 EUR;(#,##0.00 EUR);zero'; Results: ('zero','0.00 EUR','0.12 EUR','1.23 EUR','1,123.46 EUR','(0.00 EUR)','(0.12 EUR)','(1.23 EUR)','(1,123.46 EUR)')),
+    (Format: 'EUR #,##0.00;(EUR #,##0.00);-'; Results: ('-','EUR 0.00','EUR 0.12','EUR 1.23','EUR 1,123.46','(EUR 0.00)','(EUR 0.12)','(EUR 1.23)','(EUR 1,123.46)'))
+  );
+
+var
+  I,J : Integer;
+
 begin
+  DefaultFormatSettings.DecimalSeparator:='.';
+  DefaultFormatSettings.ThousandSeparator:=',';
+  for I:=0 to High(Formats) do
+    for J:=0 to High(Values) do
+      AssertEquals('Issue 37374: Format '+Formats[I].Format+', value '+IntToStr(J),Formats[I].Results[J],FormatFloat(Formats[I].Format,Values[J]));
+end;
+
+
+begin
+  SysutilsTest('FormatFloatSections',@TestFormatFloatSections);
   SysutilsTest('testfloattostr',@TestFloatToStr);
   SysutilsTest('TestFormatFloat',@TestFormatFloat);
   SysutilsTest('FormatCurr',@TestFormatCurr);
   SysutilsTest('FloatToDecimal',@TestFloatToDecimal);
-  SysutilsTest('FloatToStrF.General',@TestFloatToStrFGeneral);
-  SysutilsTest('FloatToStrF.Fixed',@TestFloatToStrFFixed);
-  SysutilsTest('FloatToStrF.NaN',@TestNaNToStr);
-  SysutilsTest('FloatToStrF.Double',@TestDoublePrecision);
+  SysutilsTest('FloatToDecimalPrecision',@TestFloatToDecimalPrecision);
+  SysutilsTest('FloatToStrFGeneral',@TestFloatToStrFGeneral);
+  SysutilsTest('FloatToStrFFixed',@TestFloatToStrFFixed);
+  SysutilsTest('FloatToStrFNaN',@TestNaNToStr);
+  SysutilsTest('FloatToStrFDouble',@TestDoublePrecision);
 {$IFDEF FPC_HAS_TYPE_EXTENDED}
-  SysutilsTest('FloatToStrF.Extended',@TestExtendedPrecision);
+  SysutilsTest('FloatToStrFExtended',@TestExtendedPrecision);
 {$ENDIF}
 end.

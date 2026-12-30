@@ -95,6 +95,15 @@ begin
   if StrToBoolDef('asdf',false) then
     exit('Test 25');
 
+  if not TryStrToBool('1'#0'x',b) then
+    exit('Number 1 ended by #0');
+  if not b then
+    exit('Value of number 1 ended by #0');
+  if not TryStrToBool('0'#0'x',b) then
+    exit('Number 0 ended by #0');
+  if b then
+    exit('Value of number 0 ended by #0');
+
   FS:=DefaultFormatSettings;
   FS.DecimalSeparator:=',';
   If Not TryStrToBool('1,2',B,FS) then

@@ -17,10 +17,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.PUnit, utrtl;
+  System.Classes, System.PUnit, utrtl;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  punit, utrtl;
+  Classes, punit, utrtl;
 {$ENDIF FPC_DOTTEDUNITS}
 
 Function dotffirstutf8 : TTestString;
@@ -271,6 +271,183 @@ begin
   RemoveDir('tffdir');
 end;
 
+const
+  SSearchDir = 'utffirst';
+
+// Creates the files aNames in a new directory
+procedure CreateFiles(const aNames : Array of String);
+
+var
+  I : Integer;
+
+begin
+  AssertTrue('Create directory',DirectoryExists(SSearchDir) or CreateDir(SSearchDir));
+  for I:=0 to High(aNames) do
+    FileClose(FileCreate(SSearchDir+DirectorySeparator+aNames[I]));
+end;
+
+
+// Deletes the files aNames and the directory
+procedure DeleteFiles(const aNames : Array of String);
+
+var
+  I : Integer;
+
+begin
+  for I:=0 to High(aNames) do
+    DeleteFile(SSearchDir+DirectorySeparator+aNames[I]);
+  RemoveDir(SSearchDir);
+end;
+
+
+// Counts the files that match aMask, and checks the age of each
+function CountFiles(const aMask : String; aAttr : Longint) : Integer;
+
+var
+  lInfo : TSearchRec;
+  lAge : Int64;
+
+begin
+  Result:=0;
+  if FindFirst(aMask,aAttr,lInfo)=0 then
+    repeat
+      if (lInfo.Attr and faDirectory)=0 then
+        begin
+        Inc(Result);
+        lAge:=FileAge(ExtractFilePath(aMask)+lInfo.Name);
+        AssertTrue('tw719: FileAge of '+lInfo.Name,lAge<>-1);
+        AssertTrue('tw719: Date of '+lInfo.Name,Abs(FileDateToDateTime(lAge)-Now)<2);
+        end;
+    until FindNext(lInfo)<>0;
+  FindClose(lInfo);
+end;
+
+
+procedure TestFindFirstMask;
+
+const
+  Names : Array[0..2] of String = ('host1.txt','host2.txt','other.txt');
+
+var
+  lInfo : TSearchRec;
+
+begin
+  CreateFiles(Names);
+  try
+    AssertEquals('tw1255: Directory and wildcard',2,CountFiles(SSearchDir+DirectorySeparator+'host*',faAnyFile));
+    AssertEquals('tw1255: Directory and wildcard as extension',1,CountFiles(SSearchDir+DirectorySeparator+'other.*',faAnyFile));
+    AssertTrue('Change directory',SetCurrentDir(SSearchDir));
+    AssertEquals('tw719: *.*',3,CountFiles('*.*',faAnyFile));
+    AssertEquals('tw14020: Current directory and all files',3,CountFiles('.'+DirectorySeparator+AllFilesMask,0));
+  finally
+    SetCurrentDir('..');
+    DeleteFiles(Names);
+  end;
+  FindFirst('c:\*.*',faVolumeID,lInfo);
+  FindClose(lInfo);
+end;
+
+
+{$IFDEF UNIX}
+procedure TestFindFirstHidden;
+
+const
+  Names : Array[0..0] of String = ('.hidden');
+
+var
+  lInfo : TSearchRec;
+  lFound : Boolean;
+
+begin
+  CreateFiles(Names);
+  try
+    lFound:=False;
+    if FindFirst(SSearchDir+'/'+AllFilesMask,faHidden,lInfo)=0 then
+      repeat
+        if lInfo.Name=Names[0] then
+          begin
+          lFound:=True;
+          AssertTrue('tw14020: Attribute of hidden file',(lInfo.Attr and faHidden)<>0);
+          end;
+      until FindNext(lInfo)<>0;
+    FindClose(lInfo);
+    AssertTrue('tw14020: Hidden file found',lFound);
+  finally
+    DeleteFiles(Names);
+  end;
+end;
+{$ENDIF UNIX}
+
+
+{$IF DEFINED(UNIX) and not DEFINED(ANDROID)}
+const
+  SEte = {$IF SizeOf(Char)=1}#$C3#$A9't'#$C3#$A9{$ELSE}#$E9't'#$E9{$ENDIF};
+
+// Checks the names of the files that match aMask. Order the expected names, end each one with a comma.
+procedure CheckMask(const aMask,aExpected : String);
+
+var
+  lList : TStringList;
+  lInfo : TSearchRec;
+  lName,lNames : String;
+
+begin
+  lNames:='';
+  lList:=TStringList.Create;
+  try
+    if FindFirst(SSearchDir+'/'+aMask,faAnyFile and not faDirectory,lInfo)=0 then
+      repeat
+        lList.Add(lInfo.Name);
+      until FindNext(lInfo)<>0;
+    FindClose(lInfo);
+    lList.Sort;
+    for lName in lList do
+      lNames:=lNames+lName+',';
+  finally
+    lList.Free;
+  end;
+  AssertEquals('Files for '+aMask,aExpected,lNames);
+end;
+
+
+// Checks masks that differ in case from the names
+procedure CheckInsensitive;
+
+begin
+  CheckMask('*.txt','Alpha.TXT,beta.txt,'+SEte+'.TXT,');
+  CheckMask('a*','Alpha.TXT,');
+  CheckMask('?LPHA.*','Alpha.TXT,');
+  CheckMask('G*a.DAT','GAMMA.dat,');
+  CheckMask('*X*','Alpha.TXT,beta.txt,'+SEte+'.TXT,');
+  CheckMask(SEte+'.t?t',SEte+'.TXT,');
+  CheckMask('*.doc','');
+end;
+
+
+procedure TestFindFirstCase;
+
+const
+  Names : Array[0..3] of String = ('Alpha.TXT','beta.txt','GAMMA.dat',SEte+'.TXT');
+
+begin
+  CreateFiles(Names);
+  try
+    if IsFileNameCaseSensitive(SSearchDir) then
+      begin
+      CheckMask('*.txt','beta.txt,');
+      CheckMask('a*','');
+      CheckMask('G*a.DAT','');
+      CheckMask('*A*','Alpha.TXT,GAMMA.dat,');
+      FileNameCaseSensitive:=False;
+      end;
+    CheckInsensitive;
+  finally
+    DeleteFiles(Names);
+  end;
+end;
+{$ENDIF}
+
+
 begin
   Case GetSysTestOS of
     'linux','freebsd','openbsd','netbsd','win32','win64','darwin','haiku','morphos' :
@@ -279,4 +456,11 @@ begin
        SysutilsTest('TestFFirstUtf16',@tffirstutf16);
        end;
   end;
+  SysUtilsTest('FindFirstMask',@TestFindFirstMask);
+{$IF DEFINED(UNIX) and not DEFINED(ANDROID)}
+  SysUtilsTest('FindFirstCase',@TestFindFirstCase);
+{$ENDIF}
+{$IFDEF UNIX}
+  SysUtilsTest('FindFirstHidden',@TestFindFirstHidden);
+{$ENDIF}
 end.

@@ -1803,6 +1803,39 @@ begin
   // writeln('TestNativeIntTestBit: OK');
 end;
 
+
+procedure TestInt64Values;
+
+var
+  lInt64 : Int64;
+  lQWord : UInt64;
+
+begin
+  AssertEquals('tw31521: Int64 MaxValue',High(Int64),lInt64.MaxValue);
+  AssertTrue('tw38390: UInt64 Parse',UInt64.Parse('20000000000')=20000000000);
+  AssertTrue('tw38390: UInt64 TryParse',UInt64.TryParse('20000000000',lQWord) and (lQWord=20000000000));
+  AssertTrue('tw38390: StrToQWord',StrToQWord('20000000000')=20000000000);
+end;
+
+
+procedure TestFloatValues;
+
+var
+  lDouble : Double;
+  lReal : Real;
+  lFrac : QWord;
+
+begin
+  lDouble:=-1;
+  lFrac:=lDouble.Frac;
+  lDouble.Frac:=lFrac;
+  AssertTrue('tw38202: Sign after setting Frac',lDouble=-1);
+  DefaultFormatSettings.DecimalSeparator:='.';
+  lReal:=2.42;
+  AssertEquals('tw40305: Real ToString','2.42',lReal.ToString);
+end;
+
+
 Procedure RegisterHelperTests;
 
 Var
@@ -1811,6 +1844,7 @@ Var
 begin
   P:=AddSuite('OrdinalHelpers',EnsureSuite('SysUtils'));
 //  P:=AddSuite('OrdinalHelpers',Psuite(Nil){EnsureSuite('SysUtils')});
+  AddTest('Int64Values',@TestInt64Values,P);
   AddTest('ByteHelper',@TestByteHelper,P);
   AddTest('ShortIntHelper',@TestShortIntHelper,P);
   AddTest('NegShortIntHelper',@TestNegShortIntHelper,P);
@@ -1880,6 +1914,7 @@ begin
   AddTest('ToString',@TestGUIDHelperToString,P);
   P:=AddSuite('FloatHelper',EnsureSuite('SysUtils'));
   // Float tests
+  AddTest('FloatValues',@TestFloatValues,P);
   AddTest('IsNanSingle',@TestIsNanSingle,P);
   AddTest('IsNanDouble',@TestIsNanDouble,P);
   AddTest('IsNanExtended',@TestIsNanExtended,P);

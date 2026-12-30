@@ -63,7 +63,8 @@ begin
      CmdLine:=CmdLine+' ';
    cmdline:=cmdline+comparestr;
    end;
-  if Not AssertEquals('Failed to execute test command',0,ExecuteProcess(cmd,cmdline)) Then exit;
+  for i:=1 to 4 do
+    if Not AssertEquals('Exit code of execution '+IntToStr(I),0,ExecuteProcess(cmd,cmdline)) Then exit;
   // test illegal command
   try
     ExecuteProcess('afsdfdas',cmdline);

@@ -1221,6 +1221,125 @@ begin
 end;
 *)
 
+// Splits aText at a comma, given as separator and as set of separators
+procedure CheckSplitOptions(const aText : String; aOptions : TStringSplitOptions; const aExpected : Array of String);
+
+var
+  lParts : TStringArray;
+  lName : String;
+  lSeparator : Char;
+  I,J : Integer;
+
+begin
+  lSeparator:=',';
+  for I:=1 to 2 do
+    begin
+    if I=1 then
+      lParts:=aText.Split(lSeparator,aOptions)
+    else
+      lParts:=aText.Split([','],aOptions);
+    WriteStr(lName,'Split ',aText,' ',aOptions,' ',I);
+    AssertEquals(lName+', number of parts',Length(aExpected),Length(lParts));
+    for J:=0 to High(aExpected) do
+      AssertEquals(lName+', part '+IntToStr(J),aExpected[J],lParts[J]);
+    end;
+end;
+
+
+procedure TestSplitOptions;
+
+begin
+  CheckSplitOptions('a,b,c',TStringSplitOptions.ExcludeLastEmpty,['a','b','c']);
+  CheckSplitOptions('a,b,',TStringSplitOptions.ExcludeLastEmpty,['a','b']);
+  CheckSplitOptions('a,,c',TStringSplitOptions.ExcludeLastEmpty,['a','','c']);
+  CheckSplitOptions(',b,c',TStringSplitOptions.ExcludeLastEmpty,['','b','c']);
+  CheckSplitOptions('a,,',TStringSplitOptions.ExcludeLastEmpty,['a','']);
+  CheckSplitOptions(',b,',TStringSplitOptions.ExcludeLastEmpty,['','b']);
+  CheckSplitOptions(',,',TStringSplitOptions.ExcludeLastEmpty,['','']);
+  CheckSplitOptions('a,b,c',TStringSplitOptions.ExcludeEmpty,['a','b','c']);
+  CheckSplitOptions('a,b,,',TStringSplitOptions.ExcludeEmpty,['a','b']);
+  CheckSplitOptions('a,,c',TStringSplitOptions.ExcludeEmpty,['a','c']);
+  CheckSplitOptions(',b,c',TStringSplitOptions.ExcludeEmpty,['b','c']);
+  CheckSplitOptions('a,,',TStringSplitOptions.ExcludeEmpty,['a']);
+  CheckSplitOptions(',b,',TStringSplitOptions.ExcludeEmpty,['b']);
+  CheckSplitOptions(',,',TStringSplitOptions.ExcludeEmpty,[]);
+end;
+
+
+// Joins aValues. aExpected is '<error>' if an ERangeError is expected.
+procedure CheckJoin(const aName,aExpected,aSeparator : String; const aValues : Array of String; aStart,aCount : Integer);
+
+var
+  lResult : String;
+
+begin
+  lResult:='';
+  try
+    lResult:=lResult.Join(aSeparator,aValues,aStart,aCount);
+  except
+    on E : ERangeError do
+      lResult:='<error>';
+  end;
+  AssertEquals('Join, '+aName,aExpected,lResult);
+end;
+
+
+procedure TestJoinRange;
+
+begin
+  CheckJoin('all','a1,a2,a3',',',['a1','a2','a3'],0,3);
+  CheckJoin('other separator','a2AAa3','AA',['a1','a2','a3'],1,2);
+  CheckJoin('start not 0','a2,a3',',',['a1','a2','a3'],1,2);
+  CheckJoin('no values','<error>',',',[],1,2);
+  CheckJoin('no values and count 0','',',',[],1,0);
+  CheckJoin('count 0','',',',['a1','a2','a3'],1,0);
+  CheckJoin('count after the end','a2,a3',',',['a1','a2','a3'],1,5);
+  CheckJoin('start after the end','<error>',',',['a1','a2','a3'],4,3);
+  CheckJoin('start and count after the end','<error>',',',['a1','a2','a3'],4,10);
+end;
+
+
+// Compares 2 positions
+procedure CheckIndex(const aName : String; aExpected,aActual : Integer);
+
+begin
+  AssertEquals('IndexOfAnyUnquoted, '+aName,aExpected,aActual);
+end;
+
+
+procedure TestIndexOfUnquotedLast;
+
+var
+  lText : String;
+
+begin
+  lText:='a';
+  CheckIndex('single character',0,lText.IndexOfAnyUnquoted(['a'],'"','"'));
+  CheckIndex('single character, different quotes',0,lText.IndexOfAnyUnquoted(['a'],'<','>'));
+  CheckIndex('single character, start index',0,lText.IndexOfAnyUnquoted(['a'],'"','"',0));
+  CheckIndex('single character, no match',-1,lText.IndexOfAnyUnquoted(['b'],'"','"'));
+  lText:='"x" a';
+  CheckIndex('last character',4,lText.IndexOfAnyUnquoted(['a'],'"','"'));
+  CheckIndex('last character, start index',4,lText.IndexOfAnyUnquoted(['a'],'"','"',3));
+  CheckIndex('start index inside quotes',-1,lText.IndexOfAnyUnquoted(['a'],'"','"',1));
+  CheckIndex('quoted character',-1,lText.IndexOfAnyUnquoted(['x'],'"','"'));
+  lText:='<x> a';
+  CheckIndex('last character, different quotes',4,lText.IndexOfAnyUnquoted(['a'],'<','>'));
+  lText:='<x <y>>z';
+  CheckIndex('last character, nested quotes',7,lText.IndexOfAnyUnquoted(['z','y'],'<','>'));
+  lText:='"x"abcd';
+  CheckIndex('last character of range',4,lText.IndexOfAnyUnquoted(['b'],'"','"',3,2));
+  CheckIndex('match after range',-1,lText.IndexOfAnyUnquoted(['c'],'"','"',3,2));
+  CheckIndex('count 1',3,lText.IndexOfAnyUnquoted(['a'],'"','"',3,1));
+  CheckIndex('count 0',-1,lText.IndexOfAnyUnquoted(['a'],'"','"',3,0));
+  CheckIndex('last character, count after the end',6,lText.IndexOfAnyUnquoted(['d'],'"','"',3,10));
+  CheckIndex('start index at the end',-1,lText.IndexOfAnyUnquoted(['d'],'"','"',7));
+  lText:='"x" ab';
+  CheckIndex('text at the end',4,lText.IndexOfUnquoted('ab','"','"'));
+  CheckIndex('quoted text',-1,lText.IndexOfUnquoted('x','"','"'));
+end;
+
+
 Procedure RegisterStringHelperTests;
 
 Var
@@ -1228,6 +1347,9 @@ Var
 
 begin
   P:=AddSuite('StringHelper',EnsureSuite('SysUtils'));
+  AddTest('TestSplitOptions',@TestSplitOptions,P);
+  AddTest('TestJoinRange',@TestJoinRange,P);
+  AddTest('TestIndexOfUnquotedLast',@TestIndexOfUnquotedLast,P);
   AddTest('TestCompare',@TestCompare,P);
   AddTest('TestCompareOrdinal',@TestCompareOrdinal,P);
   AddTest('TestCompareText',@TestCompareText,P);

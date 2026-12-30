@@ -189,7 +189,7 @@ end;
 
 var
 {$IFNDEF NODRIVEC}
- CDir,
+ CDir, OrigTstDir,
 {$endif}
  TestDir, TestDir0, OrigDir, CurDir, S: DirStr;
  TestDrive: string [2];
@@ -242,6 +242,12 @@ end;
 
 Function DoTest : TTestString;
 
+{$IF NOT DEFINED(NODRIVEC) or DEFINED(DIRECT)}
+var
+  I : Byte;
+  IOR : Longint;
+{$ENDIF}
+
 begin
   Result:='';
   {$IFDEF DIRECT}
@@ -270,7 +276,7 @@ begin
   if CDir [Length (CDir)] = DirSep then
     begin
     if not Check (6,'c:anything', CDir + 'anything') then
-      exit,
+      exit;
     end
   else
     if not Check (7,'c:anything', CDir + DirSep + 'anything') then exit;
@@ -278,7 +284,7 @@ begin
    {$IFDEF NODOTS}
    if not Check (9,'C:.', 'C:.') then exit;
    if not Check (10,CC + DirSep + '.', CDrive + DirSep + '.') then exit;
-   if not Check (CC + DirSep + '..', CDrive + DirSep + '..') then exit;
+   if not Check (102,CC + DirSep + '..', CDrive + DirSep + '..') then exit;
    {$ELSE NODOTS}
    if not Check (11,'C:.', CDir) then exit;
    if not Check (12,CC + DirSep + '.', CDrive + DirSep) then exit;
@@ -300,7 +306,7 @@ begin
    if not Check (21,CC + DirSep + 'DOS' + DirSep + '..' + DirSep, CDrive + DirSep) then exit;
    if not Check (22,CC + DirSep + 'DOS' + DirSep + 'TEST' + DirSep + '..', CDrive +
                                                                  DirSep + 'DOS') then exit;
-   if not Check (23,ID,'C:' + DirSep + 'DOS' + DirSep + 'TEST' + DirSep + '..' + DirSep,
+   if not Check (23,'C:' + DirSep + 'DOS' + DirSep + 'TEST' + DirSep + '..' + DirSep,
                                                CDrive + DirSep + 'DOS' + DirSep) then exit;
    {$ENDIF NODOTS}
   {$ENDIF NODRIVEC}

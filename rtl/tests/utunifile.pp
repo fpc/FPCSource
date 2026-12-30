@@ -26,13 +26,6 @@ uses
 type
   tcpstr866 = type ansistring(866);
 
-procedure error(const s: string);
-begin
-  writeln('Error: ',s);
-  halt(1);
-end;
-
-
 procedure warn(const s: string);
 begin
   Ignore('Warning: cannot test '+s+' scenario fully because not all characters are supported by DefaultFileSystemCodePage');

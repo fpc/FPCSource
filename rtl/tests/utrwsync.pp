@@ -106,10 +106,7 @@ procedure twritecounter.execute;
           sleep(20);
         { we must be exclusive }
         if gcount<>l then
-          begin
-            writeln('error 1');
-            halt(1);
-          end;
+          errorstring:='error 1';
         gcount:=l+1;
         lock.endwrite;
         r:=random(30);
@@ -225,6 +222,32 @@ begin
     Result:=errorstring;
 end;
 
+
+procedure TestSwitchToMultiThread;
+
+var
+  lLock : TMultiReadExclusiveWriteSynchronizer;
+  lSaved : Boolean;
+
 begin
-    SysutilsTest('trwsync',@trwsync);
+  lSaved:=IsMultiThread;
+  lLock:=TMultiReadExclusiveWriteSynchronizer.Create;
+  try
+    IsMultiThread:=False;
+    lLock.BeginWrite;
+    IsMultiThread:=True;
+    lLock.EndWrite;
+    lLock.BeginWrite;
+    lLock.EndWrite;
+    AssertPassed('tw15619: IsMultiThread set during a write');
+  finally
+    IsMultiThread:=lSaved;
+    lLock.Free;
+  end;
+end;
+
+
+begin
+  SysutilsTest('SwitchToMultiThread',@TestSwitchToMultiThread);
+  SysutilsTest('trwsync',@trwsync);
 end.

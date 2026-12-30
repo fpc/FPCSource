@@ -173,8 +173,8 @@ end;
 
 
 begin
-  SysUtilsTest('StrToFloat.ThousandSeparator',@TestThousandSeparator);
-  SysUtilsTest('StrToFloat.TextToFloat',@TestTextToFloat);
-  SysUtilsTest('StrToFloat.Overflow',@TestOverflow);
-  SysUtilsTest('StrToFloat.SpecialValues',@TestSpecialValues);
+  SysUtilsTest('StrToFloatThousandSeparator',@TestThousandSeparator);
+  SysUtilsTest('StrToFloatTextToFloat',@TestTextToFloat);
+  SysUtilsTest('StrToFloatOverflow',@TestOverflow);
+  SysUtilsTest('StrToFloatSpecialValues',@TestSpecialValues);
 end.

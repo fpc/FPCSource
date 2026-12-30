@@ -125,6 +125,174 @@ begin
   If not TestFuncs(315,ExtractFileDrive('\\server\share\file'),'\\server\share') then exit;
 end;
 
+
+// Checks that 2 file names are equal
+procedure CheckName(const aMessage,aExpected,aActual : String);
+
+begin
+  AssertEquals(aMessage,aExpected,aActual);
+end;
+
+
+procedure TestExtractFileDrive;
+
+begin
+  AllowDirectorySeparators:=['\'];
+  AllowDriveSeparators:=[':'];
+  CheckName('tw6491: Drive only','c:',ExtractFileDrive('c:'));
+  CheckName('tw6491: Directory','c:',ExtractFileDrive('c:\temp'));
+  CheckName('tw6491: File','c:',ExtractFileDrive('c:\temp\hos.txt'));
+  CheckName('tw6491: File with spaces','c:',ExtractFileDrive('c:\Program Files\My Program\run.bat'));
+end;
+
+
+// Checks IncludeTrailingPathDelimiter and ExcludeTrailingPathDelimiter
+procedure CheckDelimiter(const aPath,aInclude,aExclude : String);
+
+begin
+  CheckName('tw10717: IncludeTrailingPathDelimiter of '+aPath,aInclude,IncludeTrailingPathDelimiter(aPath));
+  CheckName('tw10717: ExcludeTrailingPathDelimiter of '+aPath,aExclude,ExcludeTrailingPathDelimiter(aPath));
+end;
+
+
+procedure TestTrailingPathDelimiter;
+
+const
+  D = PathDelim;
+
+begin
+{$IFDEF UNIX}
+  AllowDirectorySeparators:=['/'];
+{$ENDIF}
+  CheckDelimiter('./:','./:'+D,'./:');
+  CheckDelimiter('C:/blah:blah','C:/blah:blah'+D,'C:/blah:blah');
+  CheckDelimiter('./c:','./c:'+D,'./c:');
+  CheckDelimiter('\\server\share\file','\\server\share\file'+D,'\\server\share\file');
+{$IFDEF UNIX}
+  CheckDelimiter('./\','./\/','./\');
+{$ELSE}
+  CheckDelimiter('./\','./\','./');
+{$ENDIF}
+end;
+
+
+// Checks ExtractRelativePath, ignoring which directory separator is used
+procedure CheckRelativePath(const aBase,aDest,aExpected : String);
+
+begin
+  CheckName('tw10224: From '+aBase+' to '+aDest,SetDirSeparators(aExpected),SetDirSeparators(ExtractRelativePath(aBase,aDest)));
+end;
+
+
+procedure TestExtractRelativePath;
+
+begin
+  CheckRelativePath('c:\one\two\three\test.pp','c:\one\two\three\four\five\test2.pp','four\five\test2.pp');
+  CheckRelativePath('c:\one\two\three\four\five\test.pp','c:\one\two\three\test2.pp','..\..\test2.pp');
+  CheckRelativePath('c:\one\two\three\','c:\one\two\three\four\five\test.pp','four\five\test.pp');
+  CheckRelativePath('c:\one\two\three\four\five\','c:\one\two\three\test.pp','..\..\test.pp');
+  CheckRelativePath('c:\one\two\three\','c:\one\two\three\four\five\','four\five\');
+  CheckRelativePath('c:\one\two\three\four\five\','c:\one\two\three\','..\..\');
+end;
+
+
+procedure TestConcatPaths;
+
+const
+  D = PathDelim;
+
+begin
+  CheckName('tw40682: Delimiter before and after','/1/2'+D+'3/',ConcatPaths(['/1/','2','3/']));
+  CheckName('tw40682: Delimiter after','1/2'+D+'3/',ConcatPaths(['1/','2','3/']));
+  CheckName('tw40682: Delimiter before second','1'+D+'2'+D+'3',ConcatPaths(['1','/2','3']));
+  CheckName('tw40682: Empty in the middle','1/2/3',ConcatPaths(['1/','','/2/3']));
+  CheckName('tw40682: Empty first, delimiter before and after','/1/2'+D+'3/',ConcatPaths(['','/1/','2','3/']));
+  CheckName('tw40682: Empty first, delimiter after','1/2'+D+'3/',ConcatPaths(['','1/','2','3/']));
+  CheckName('tw40682: Empty first, delimiter before second','1'+D+'2'+D+'3',ConcatPaths(['','1','/2','3']));
+  CheckName('tw40682: Empty first and in the middle','1/2/3',ConcatPaths(['','1/','','/2/3']));
+  CheckName('tw40682: Empty first and second','1'+D+'2',ConcatPaths(['','','1','2']));
+  CheckName('tw40682: Empty last','1'+D+'2',ConcatPaths(['1','2','']));
+  CheckName('tw40682: 2 times empty','',ConcatPaths(['','']));
+  CheckName('tw40682: Empty only','',ConcatPaths(['']));
+  CheckName('tw40682: 1 element','1',ConcatPaths(['1']));
+end;
+
+
+procedure TestFileSearch;
+
+const
+  SFile = 'utfilename.tmp';
+  SThisDir = '.'+DirectorySeparator;
+
+begin
+  FileClose(FileCreate(SFile));
+  try
+    CheckName('tw1479: File name',SFile,FileSearch(SFile,PathSeparator));
+    CheckName('tw1479: File name with directory',SThisDir+SFile,FileSearch(SThisDir+SFile,PathSeparator));
+  finally
+    DeleteFile(SFile);
+  end;
+end;
+
+
+procedure TestExpandFileNameCodePage;
+
+var
+  lName : AnsiString;
+
+begin
+  DefaultFileSystemCodePage:=CP_UTF8;
+  DefaultRTLFileSystemCodePage:=CP_ASCII;
+  lName:=DirectorySeparator+'.';
+  lName:=ExpandFileName(lName);
+  AssertEquals('tw26627: Code page of the result',DefaultRTLFileSystemCodePage,StringCodePage(lName));
+end;
+
+
+{$IFDEF MSWINDOWS}
+// Checks the RawByteString and UnicodeString versions of ExpandFileName
+procedure CheckExpand(const aFileName,aBasePath,aExpected : String);
+
+begin
+  CheckName('tw40834: RawByteString '+aFileName+' in '+aBasePath,aExpected,
+            String(ExpandFileName(RawByteString(aFileName),RawByteString(aBasePath))));
+  CheckName('tw40834: UnicodeString '+aFileName+' in '+aBasePath,aExpected,
+            String(ExpandFileName(UnicodeString(aFileName),UnicodeString(aBasePath))));
+end;
+
+
+procedure TestExpandWindowsFileName;
+
+begin
+  CheckName('tw6980: Drive letter in uppercase','C:\test',ExpandFileName('c:\test'));
+  CheckExpand('..\test.xyz','\\pc\share','\\pc\share\test.xyz');
+  CheckExpand('\test.xyz','\\pc\share','\\pc\share\test.xyz');
+  CheckExpand('\test.xyz','\\pc\share\def','\\pc\share\test.xyz');
+  CheckExpand('\test.xyz','\\pc\share\def\','\\pc\share\test.xyz');
+  CheckExpand('test.xyz','\\pc\share\def','\\pc\share\def\test.xyz');
+  CheckExpand('..\test.xyz','\\pc\share\def','\\pc\share\test.xyz');
+  CheckExpand('..\..\test.xyz','\\pc\share\a\b','\\pc\share\test.xyz');
+  CheckExpand('..\..\..\test.xyz','\\pc\share\a\b','\\pc\share\test.xyz');
+  CheckExpand('a\.\b\..\test.xyz','\\pc\share','\\pc\share\a\test.xyz');
+  CheckExpand('\a\..\test.xyz','\\pc\share\def','\\pc\share\test.xyz');
+  CheckExpand('\\other\data\test.xyz','\\pc\share','\\other\data\test.xyz');
+  CheckExpand('\\other\data\x\..\..\test.xyz','\\pc\share','\\other\data\test.xyz');
+  CheckExpand('\test.xyz','C:\a\b','C:\test.xyz');
+  CheckExpand('..\test.xyz','C:\a\b','C:\a\test.xyz');
+  CheckExpand('..\..\..\test.xyz','C:\a\b','C:\test.xyz');
+end;
+{$ENDIF MSWINDOWS}
+
+
 begin
   SysutilsTest('TestFileName',@TestFileName);
+  SysutilsTest('FileNameDrive',@TestExtractFileDrive);
+  SysutilsTest('FileNameTrailingDelimiter',@TestTrailingPathDelimiter);
+  SysutilsTest('FileNameRelativePath',@TestExtractRelativePath);
+  SysutilsTest('FileNameConcatPaths',@TestConcatPaths);
+  SysutilsTest('FileNameFileSearch',@TestFileSearch);
+  SysutilsTest('FileNameExpandCodePage',@TestExpandFileNameCodePage);
+{$IFDEF MSWINDOWS}
+  SysutilsTest('FileNameExpandWindows',@TestExpandWindowsFileName);
+{$ENDIF}
 end.

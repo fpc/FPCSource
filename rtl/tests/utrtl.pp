@@ -40,10 +40,14 @@ uses
 Type
   TRTLState = record
     DirSeparators : TSysCharSet;
+    DriveSeparators : TSysCharSet;
     CaseSensitive : Boolean;
     Settings : TFormatSettings;
     Mask : TFPUExceptionMask;
     CurrentDir : String;
+    SystemCodePage : TSystemCodePage;
+    FileSystemCodePage : TSystemCodePage;
+    RTLFileSystemCodePage : TSystemCodePage;
   end;
 
 Var
@@ -58,10 +62,14 @@ Procedure SaveState(ATest : PTest; ASuite : PSuite);
 
 begin
   State.DirSeparators:=AllowDirectorySeparators;
+  State.DriveSeparators:=AllowDriveSeparators;
   State.CaseSensitive:=FileNameCaseSensitive;
   State.Settings:=DefaultFormatSettings;
   State.Mask:=GetExceptionMask;
   State.CurrentDir:=GetCurrentDir;
+  State.SystemCodePage:=DefaultSystemCodePage;
+  State.FileSystemCodePage:=DefaultFileSystemCodePage;
+  State.RTLFileSystemCodePage:=DefaultRTLFileSystemCodePage;
   if Assigned(OldStartHandler) then
     OldStartHandler(ATest,ASuite);
 end;
@@ -71,7 +79,11 @@ end;
 Procedure RestoreState(ATest : PTest; ASuite : PSuite; Const AResult : PResultRecord);
 
 begin
+  DefaultSystemCodePage:=State.SystemCodePage;
+  DefaultFileSystemCodePage:=State.FileSystemCodePage;
+  DefaultRTLFileSystemCodePage:=State.RTLFileSystemCodePage;
   AllowDirectorySeparators:=State.DirSeparators;
+  AllowDriveSeparators:=State.DriveSeparators;
   FileNameCaseSensitive:=State.CaseSensitive;
   DefaultFormatSettings:=State.Settings;
   ClearExceptions(False);

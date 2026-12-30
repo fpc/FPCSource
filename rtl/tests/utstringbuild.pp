@@ -955,6 +955,225 @@ begin
   If not AssertEquals('Correctly replaced 2 instances, bounded','zzbczzqqqqdqqqqafzz',SB.ToString) then exit;
 end;
 
+// Inserts aText as a string and as an array in a builder with capacity aCapacity.
+// aExpected is empty if an ERangeError is expected.
+procedure CheckInsert(const aName : TTestString; aCapacity : Integer; const aInitial : TTestString; aIndex : Integer; const aText,aExpected : TTestString);
+
+var
+  lChars : TCharArray;
+  lResult : Array[Boolean] of TTestString;
+  lAsArray : Boolean;
+  I : Integer;
+
+begin
+  SetLength(lChars,Length(aText));
+  for I:=1 to Length(aText) do
+    lChars[I-1]:=aText[I];
+  for lAsArray:=False to True do
+    begin
+    InitSB(TStringBuilder.Create(aCapacity));
+    try
+      SB.Append(aInitial);
+      try
+        if lAsArray then
+          SB.Insert(aIndex,lChars)
+        else
+          SB.Insert(aIndex,aText);
+        lResult[lAsArray]:=SB.ToString;
+      except
+        on E : ERangeError do
+          lResult[lAsArray]:='';
+      end;
+    finally
+      DoneSB;
+    end;
+    end;
+  AssertEquals('tw42188: String '+aName,aExpected,lResult[False]);
+  AssertEquals('tw42188: Array '+aName,aExpected,lResult[True]);
+end;
+
+
+procedure TestInsertCapacity;
+
+begin
+  DoneSB;
+  CheckInsert('at end',16,'ab',2,'c','abc');
+  CheckInsert('at end, over capacity',4,'abc',3,'xy','abcxy');
+  CheckInsert('into empty builder',16,'',0,'abc','abc');
+  CheckInsert('in middle, full capacity',4,'abcd',2,'XY','abXYcd');
+  CheckInsert('at start, full capacity',4,'abcd',0,'XYZ','XYZabcd');
+  CheckInsert('at index -1',16,'ab',-1,'c','');
+  CheckInsert('at index after the end',16,'ab',3,'c','');
+  CheckInsert('at end, empty text',2,'ab',2,'','ab');
+  InitSB(TStringBuilder.Create(4));
+  SB.Append('ab');
+  SB.Insert(2,42);
+  AssertEquals('tw42188: Integer at end','ab42',SB.ToString);
+end;
+
+
+// Checks that an enumeration of SB gives aExpected
+procedure CheckEnumerate(const aExpected : TTestString);
+
+var
+  lResult : TTestString;
+  lChar : {$IFDEF SBUNICODE}WideChar{$ELSE}Char{$ENDIF};
+
+begin
+  lResult:='';
+  for lChar in SB do
+    lResult:=lResult+lChar;
+  AssertEquals('Enumerate characters',aExpected,lResult);
+end;
+
+
+procedure TestEnumerate;
+
+begin
+  CheckEnumerate('');
+  SB.Append('Hello World! 16052020');
+  CheckEnumerate('Hello World! 16052020');
+  SB.Clear;
+  CheckEnumerate('');
+  SB.Append('A');
+  CheckEnumerate('A');
+end;
+
+
+// Creates SB with a capacity equal to the length of aText
+procedure InitFull(const aText : TTestString);
+
+begin
+  DoneSB;
+  InitSB(TStringBuilder.Create(Length(aText)));
+  SB.Append(aText);
+end;
+
+
+// Checks the text after replacing aOld in a builder that is full
+procedure CheckReplaceFull(const aText,aOld,aNew,aExpected : TTestString);
+
+begin
+  InitFull(aText);
+  SB.Replace(aOld,aNew);
+  AssertEquals('Replace '+aOld+' with '+aNew+' in '+aText,aExpected,SB.ToString);
+end;
+
+
+procedure TestFullCapacity;
+
+var
+  lChars : Array of {$IFDEF SBUNICODE}WideChar{$ELSE}Char{$ENDIF};
+
+begin
+  CheckReplaceFull('abc','a','','bc');
+  CheckReplaceFull('abc','c','','ab');
+  CheckReplaceFull('abc','c','xy','abxy');
+  CheckReplaceFull('abcd','cd','x','abx');
+  CheckReplaceFull('aXbXc','X','','abc');
+  InitFull('ab');
+  SB.Replace('a','b',0,2);
+  AssertEquals('Replace character in whole text','bb',SB.ToString);
+  InitFull('ab');
+  lChars:=Nil;
+  SB.Append(lChars,0,0);
+  AssertEquals('Append empty array','ab',SB.ToString);
+  SetLength(lChars,2);
+  lChars[0]:=#0;
+  lChars[1]:='x';
+  SB.Append(lChars);
+  AssertEquals('Append array that starts with #0','ab',SB.ToString);
+  InitFull('ab');
+  SB.Remove(0,2);
+  SB.ToString(True);
+  SB.Append('xyz');
+  AssertEquals('Append after shrinking the capacity to 0','xyz',SB.ToString);
+end;
+
+
+procedure TestCapacityZero;
+
+var
+  lOther : TStringBuilder;
+
+begin
+  DoneSB;
+  InitSB(TStringBuilder.Create(0));
+  CheckEnumerate('');
+  lOther:=TStringBuilder.Create(0);
+  try
+    AssertTrue('Equals',SB.Equals(lOther));
+  finally
+    lOther.Free;
+  end;
+  SB.Append('abc');
+  AssertEquals('Append','abc',SB.ToString);
+end;
+
+
+// Runs aProc and returns the class name of the exception
+function ExceptionOf(aProc : TProcedure) : String;
+
+begin
+  Result:='';
+  try
+    aProc();
+  except
+    on E : Exception do
+      Result:=E.ClassName;
+  end;
+end;
+
+
+// Reads the character after the last one
+procedure ReadAfterEnd;
+
+begin
+  if SB[SB.Length]=#0 then
+    ;
+end;
+
+
+// Replaces characters after the last one
+procedure ReplaceAfterEnd;
+
+begin
+  SB.Replace('a','b',1,3);
+end;
+
+
+// Replaces an empty string
+procedure ReplaceEmpty;
+
+begin
+  SB.Replace('','x');
+end;
+
+
+// Appends a negative number of characters
+procedure AppendNegative;
+
+var
+  lChars : Array of {$IFDEF SBUNICODE}WideChar{$ELSE}Char{$ENDIF};
+
+begin
+  SetLength(lChars,1);
+  lChars[0]:='x';
+  SB.Append(lChars,0,-1);
+end;
+
+
+procedure TestRangeErrors;
+
+begin
+  InitFull('aaa');
+  AssertEquals('Character after the end','ERangeError',ExceptionOf(@ReadAfterEnd));
+  AssertEquals('Replace after the end','ERangeError',ExceptionOf(@ReplaceAfterEnd));
+  AssertEquals('Replace empty string','EArgumentException',ExceptionOf(@ReplaceEmpty));
+  AssertEquals('Append negative count','ERangeError',ExceptionOf(@AppendNegative));
+end;
+
+
 Procedure RegisterStringBuilderTests;
 
 Var
@@ -1023,6 +1242,11 @@ begin
   AddTest('TestInsertIndexNegative',@TestInsertIndexNegative,P);
   AddTest('TestInsertIndexTooBig',@TestInsertIndexTooBig,P);
   AddTest('TestInsertAtEnd',@TestInsertAtEnd,P);
+  AddTest('TestInsertCapacity',@TestInsertCapacity,P);
+  AddTest('TestEnumerate',@TestEnumerate,P);
+  AddTest('TestFullCapacity',@TestFullCapacity,P);
+  AddTest('TestCapacityZero',@TestCapacityZero,P);
+  AddTest('TestRangeErrors',@TestRangeErrors,P);
   AddTest('TestInsertArrayOfCharIndexNegative',@TestInsertArrayOfCharIndexNegative,P);
   AddTest('TestInsertArrayOfCharIndexTooBig',@TestInsertArrayOfCharIndexTooBig,P);
   AddTest('TestCopyTo',@TestCopyTo,P);

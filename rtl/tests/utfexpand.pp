@@ -137,7 +137,7 @@ const
 
 var
 {$IFNDEF NODRIVEC}
- CDir,
+ CDir, OrigTstDir,
 {$endif}
  TestDir, TestDir0, OrigDir, CurDir, S: UTF8String;
  TestDrive: UTF8String;
@@ -185,6 +185,12 @@ begin
 end;
 
 Function DoTestFexpand : TTestString;
+
+{$IFNDEF NODRIVEC}
+var
+  I : Byte;
+  IOR : Longint;
+{$ENDIF NODRIVEC}
 
 begin
    Result:='';
