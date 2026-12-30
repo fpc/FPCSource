@@ -1000,7 +1000,8 @@ Implementation
         first : boolean;
       begin
         MakeStaticLibrary:=false;
-	total_size:=0;
+        total_size:=0;
+        scriptfile:='';
       { remove the library, to be sure that it is rewritten }
         DeleteFile(current_module.staticlibfilename);
       { Call AR }
