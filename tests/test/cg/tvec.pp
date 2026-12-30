@@ -415,8 +415,26 @@ var
    { left: array definition       }
    { right : + operator           }
    { right right : index constant }
-   { With -Or switch only         }
+{$push}{$q-}{$r-}{$optimization level1}
+   procedure testarraysum;
 
+    var
+      p : pbigarray;
+      l : longint;
+      c : longword;
+      passed : boolean;
+    begin
+      Write('Testing subscriptn() sum as index...');
+      p := @globalbigarray;
+      l := -1;
+      c := $ffffffff;
+      { the sum is in the range of the index, its left operand is not }
+      passed := (@p^[longint(l+1)] = pointer(p)) and
+        (@p^[longint(l-(-2))] = @p^[1]) and
+        (@p^[longword(c+1)] = pointer(p));
+      checkpassed(passed);
+    end;
+{$pop}
 
    { left: array definition       }
    { right : - operator           }
@@ -432,4 +450,5 @@ begin
   testarrayglobal;
   testarraylocal;
   testansistring;
+  testarraysum;
 end.

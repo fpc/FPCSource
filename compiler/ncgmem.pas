@@ -1105,6 +1105,9 @@ implementation
                  { buggy)                            }
                  not(cs_check_range in current_settings.localswitches) and
                  (left.resultdef.typ=arraydef) and
+                 { a sum of fewer bits than an address has can wrap, and x+1 can be
+                   in the range of the index if x is not }
+                 (right.resultdef.size>=sizeuinttype.size) and
                  not is_packed_array(left.resultdef) then
                 begin
                    extraoffset:=0;
