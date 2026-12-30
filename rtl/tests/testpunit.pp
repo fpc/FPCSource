@@ -25,6 +25,7 @@ const
 var
   Setups, TearDowns : Integer;
   FinallyReached, EndReached : Boolean;
+  WrongResults : String;
 
 { ---------------------------------------------------------------------
   Scenario tests
@@ -181,6 +182,130 @@ begin
 end;
 
 
+function DoErrorResult : TTestString;
+
+begin
+  Result:='Error result';
+end;
+
+
+procedure RaiseConvertError;
+
+begin
+  raise EConvertError.Create('Expected');
+end;
+
+
+// Adds aName to WrongResults when aResult differs from aExpected
+procedure CheckResult(const aName : String; aExpected,aResult : Boolean);
+
+begin
+  if aResult<>aExpected then
+    WrongResults:=WrongResults+' '+aName;
+end;
+
+
+// Calls all assertions with values that match if aMatch is True
+procedure CallAssertions(aMatch : Boolean);
+
+const
+  Second : Array[Boolean] of Byte = (2,1);
+
+var
+  lActual : Byte;
+  lObject,lOther : TObject;
+  lPointer : Pointer;
+  lRun : TProcedure;
+
+begin
+  lActual:=Second[aMatch];
+  CheckResult('True',aMatch,AssertTrue('True',aMatch));
+  CheckResult('False',aMatch,AssertFalse('False',not aMatch));
+  CheckResult('ShortString',aMatch,AssertEquals('ShortString',ShortString('1'),ShortString(IntToStr(lActual))));
+  CheckResult('AnsiString',aMatch,AssertEquals('AnsiString',AnsiString('1'),AnsiString(IntToStr(lActual))));
+  CheckResult('UTF8String',aMatch,AssertEquals('UTF8String',UTF8String('1'),UTF8String(IntToStr(lActual))));
+  CheckResult('UnicodeString',aMatch,AssertEquals('UnicodeString',UnicodeString('1'),UnicodeString(IntToStr(lActual))));
+  CheckResult('Boolean',aMatch,AssertEquals('Boolean',True,aMatch));
+  CheckResult('Shortint',aMatch,AssertEquals('Shortint',Shortint(1),Shortint(lActual)));
+  CheckResult('Byte',aMatch,AssertEquals('Byte',Byte(1),lActual));
+  CheckResult('Smallint',aMatch,AssertEquals('Smallint',Smallint(1),Smallint(lActual)));
+  CheckResult('Word',aMatch,AssertEquals('Word',Word(1),Word(lActual)));
+  CheckResult('Longint',aMatch,AssertEquals('Longint',Longint(1),Longint(lActual)));
+  CheckResult('Cardinal',aMatch,AssertEquals('Cardinal',Cardinal(1),Cardinal(lActual)));
+  CheckResult('Int64',aMatch,AssertEquals('Int64',Int64(1),Int64(lActual)));
+  CheckResult('QWord',aMatch,AssertEquals('QWord',QWord(1),QWord(lActual)));
+  CheckResult('Pointer',aMatch,AssertEquals('Pointer',Pointer(1),Pointer(PtrUInt(lActual))));
+  CheckResult('Differs',aMatch,AssertDiffers('Differs',Pointer(2-Ord(aMatch)),Pointer(2)));
+  lPointer:=nil;
+  if not aMatch then
+    lPointer:=@lActual;
+  CheckResult('Null',aMatch,AssertNull('Null',lPointer));
+  lPointer:=nil;
+  if aMatch then
+    lPointer:=@lActual;
+  CheckResult('NotNull',aMatch,AssertNotNull('NotNull',lPointer));
+{$IFNDEF FPUNONE}
+  CheckResult('Double',aMatch,AssertEquals('Double',Double(1),Double(lActual)));
+  CheckResult('DoubleDelta',aMatch,AssertEquals('DoubleDelta',Double(1.5),Double(lActual)+Ord(not aMatch),Double(0.75)));
+  CheckResult('Single',aMatch,AssertEquals('Single',Single(1),Single(lActual)));
+{$ENDIF}
+  if aMatch then
+    begin
+    CheckResult('Class',True,AssertEquals('Class',EConvertError,EConvertError));
+    CheckResult('Inherits',True,AssertInheritsFrom('Inherits',EConvertError,Exception));
+    end
+  else
+    begin
+    CheckResult('Class',False,AssertEquals('Class',EConvertError,EFail));
+    CheckResult('ClassExpectedNil',False,AssertEquals('ClassExpectedNil',nil,EFail));
+    CheckResult('ClassActualNil',False,AssertEquals('ClassActualNil',EFail,nil));
+    CheckResult('Inherits',False,AssertInheritsFrom('Inherits',Exception,EConvertError));
+    CheckResult('InheritsNilParent',False,AssertInheritsFrom('InheritsNilParent',EConvertError,TClass(nil)));
+    CheckResult('InheritsNilChild',False,AssertInheritsFrom('InheritsNilChild',TClass(nil),EConvertError));
+    end;
+  lObject:=TObject.Create;
+  lOther:=TObject.Create;
+  try
+    CheckResult('Same',aMatch,AssertSame('Same',lObject,lObject) and aMatch);
+    CheckResult('SameOther',False,not aMatch and AssertSame('SameOther',lObject,lOther));
+    CheckResult('SameNil',False,not aMatch and AssertSame('SameNil',lObject,nil));
+    CheckResult('NotSame',True,AssertNotSame('NotSame',lObject,lOther));
+    CheckResult('NotSameEqual',False,not aMatch and AssertNotSame('NotSameEqual',lObject,lObject));
+  finally
+    lObject.Free;
+    lOther.Free;
+  end;
+  if aMatch then
+    lRun:=@RaiseConvertError
+  else
+    lRun:=@DoNothing;
+  CheckResult('Exception',aMatch,AssertException('Exception',EConvertError,lRun));
+  if not aMatch then
+    CheckResult('OtherException',False,AssertException('OtherException',EFail,TProcedure(@RaiseConvertError)));
+end;
+
+
+procedure DoFailingAssertions;
+
+begin
+  CallAssertions(False);
+end;
+
+
+procedure DoPassingAssertions;
+
+begin
+  CallAssertions(True);
+end;
+
+
+procedure DoCheckResults;
+
+begin
+  AssertEquals('Assertions with a wrong result','',WrongResults);
+end;
+
+
 // Registers the tests of scenario aName and runs them
 procedure RunScenario(const aName : String);
 
@@ -235,6 +360,23 @@ begin
       begin
       AddTest('Halt',@DoHalt,AddSuite('S'));
       AddTest('HaltIO',@DoHaltAfterIOError,'S');
+      end;
+    'assertions':
+      begin
+      AddTest('Passing',@DoPassingAssertions,AddSuite('S'));
+      AddTest('Failing',@DoFailingAssertions,'S');
+      AddTest('Check',@DoCheckResults,'S');
+      end;
+    'inactive':
+      begin
+      AddTest('ErrorResult',@DoErrorResult,AddSuite('S'));
+      Include(AddTest('Inactive',@DoPass,'S')^.Options,toInactive);
+      end;
+    'single':
+      begin
+      SetTimeHook(@Now);
+      RunTest(@DoErrorResult);
+      Exit;
       end;
   else
     Halt(99);
@@ -349,6 +491,27 @@ begin
 end;
 
 
+procedure TestAssertions;
+
+begin
+  CheckScenario('assertions','',1,['Test Passing: Passed','Test Failing: Failed','Test Check: Passed']);
+end;
+
+
+procedure TestInactive;
+
+begin
+  CheckScenario('inactive','',1,['Test ErrorResult: Failed (Error message: Error result)','Run: 1 Failed: 1 Inactive: 1']);
+end;
+
+
+procedure TestSingle;
+
+begin
+  CheckScenario('single','',1,['Error result']);
+end;
+
+
 procedure TestTimeString;
 
 begin
@@ -372,6 +535,9 @@ begin
   AddTest('RequirePassed',@TestRequirePassed,'PUnit');
   AddTest('Exceptions',@TestExceptions,'PUnit');
   AddTest('Halt',@TestHalt,'PUnit');
+  AddTest('Assertions',@TestAssertions,'PUnit');
+  AddTest('Inactive',@TestInactive,'PUnit');
+  AddTest('Single',@TestSingle,'PUnit');
   AddTest('TimeString',@TestTimeString,'PUnit');
   RunAllSysTests;
 end.
