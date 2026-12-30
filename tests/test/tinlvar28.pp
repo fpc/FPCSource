@@ -1,6 +1,6 @@
 { the types a real expression and an array constructor give an inline variable: a real value keeps its
-  type, only an untyped real constant gets the best real type; the elements of an array have the type
-  that holds them all, in whatever order they come }
+  type, a real constant gets the best real type, in Delphi modes also a typecast one; the elements of
+  an array have the type that holds them all, in whatever order they come }
 program tinlvar28;
 
 {$mode delphi}
@@ -48,9 +48,9 @@ begin
   var a3 := SingleFunc;
   Check('a Single function', SizeOf(a3) = SizeOf(Single));
   var a4 := Single(1.5);
-  Check('a constant typecast to Single', SizeOf(a4) = SizeOf(Single));
+  Check('a constant typecast to Single', SizeOf(a4) = SizeOf(Extended));
   var a5 := -Single(1.5);
-  Check('its negation', (SizeOf(a5) = SizeOf(Single)) and (a5 = -1.5));
+  Check('its negation', (SizeOf(a5) = SizeOf(Extended)) and (a5 = -1.5));
   var a6 := 1.5;
   Check('a real constant', SizeOf(a6) = SizeOf(Extended));
   var a7 := 1.5 + 2.25;

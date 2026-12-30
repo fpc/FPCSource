@@ -439,8 +439,12 @@ implementation
                   result:=inline_char_def(0);
               end;
           floatdef:
+            { in Delphi also a constant typecast to a real type is an Extended }
             if (n.nodetype=realconstn) and
-               not(nf_explicit in n.flags) then
+               (not(nf_explicit in n.flags) or
+                ((m_delphi in current_settings.modeswitches) and
+                 not is_currency(result) and
+                 not is_fpucomp(result))) then
               result:=pbestrealtype^;
           arraydef:
             if is_array_constructor(result) then
