@@ -40,6 +40,7 @@ type
     FHasRecords : Boolean;
     procedure AddResult(const aName : string; aStatus : TTestStatus; const aLog : string);
     procedure FinishResult(const aName : string; aStatus : TTestStatus; const aLog : string);
+    function GetComplete : Boolean;
     function GetNotRun : Integer;
     function GetResult(aIndex : Integer) : TPUnitResult;
     procedure ProcessRecord(const aRecord : string);
@@ -60,6 +61,8 @@ type
     property Results[aIndex : Integer] : TPUnitResult read GetResult; default;
     // Number of active tests that were not started
     property NotRun : Integer read GetNotRun;
+    // True if all active tests were started
+    property Complete : Boolean read GetComplete;
   end;
 
   { TPUnitLogs }
@@ -170,6 +173,13 @@ begin
   if (aIndex<0) or (aIndex>=FCount) then
     raise ERangeError.CreateFmt('Invalid punit result index: %d',[aIndex]);
   Result:=FResults[aIndex];
+end;
+
+
+function TPUnitLog.GetComplete : Boolean;
+
+begin
+  Result:=(FPlanned>0) and (FStarted>=FPlanned);
 end;
 
 

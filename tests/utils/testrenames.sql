@@ -49,6 +49,11 @@ BEGIN
     -- In a run with results for both names, the result of the new name is kept
     DELETE FROM TESTRESULTS o USING TESTRESULTS n
       WHERE o.TR_TEST_FK=lOld AND n.TR_TEST_FK=lNew AND n.TR_TESTRUN_FK=o.TR_TESTRUN_FK;
+    -- The old name was removed (result 17) on a platform that has the new name
+    DELETE FROM TESTRESULTS o USING TESTRUN r
+      WHERE o.TR_TEST_FK=lOld AND o.TR_RESULT=17 AND r.TU_ID=o.TR_TESTRUN_FK
+        AND EXISTS (SELECT 1 FROM TESTRESULTS n INNER JOIN TESTRUN p ON (n.TR_TESTRUN_FK=p.TU_ID)
+                    WHERE n.TR_TEST_FK=lNew AND p.TU_PLATFORM_FK=r.TU_PLATFORM_FK);
     UPDATE TESTRESULTS SET TR_TEST_FK=lNew WHERE TR_TEST_FK=lOld;
     -- Rebuild the last and previous result per platform
     DELETE FROM TESTLASTRESULTS WHERE TL_TEST_FK IN (lOld,lNew);

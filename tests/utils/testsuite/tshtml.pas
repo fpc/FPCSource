@@ -243,7 +243,7 @@ Var
 begin
   Val(CellData,Res,Error);
   if (Error=0) and (Res>=longint(FirstStatus)) and
-     (Res<=longint(LastStatus)) then
+     (Res<=longint(High(TTestStatus))) then
     begin
       TS:=TTestStatus(Res);
       CellData:=StatusText[TS];

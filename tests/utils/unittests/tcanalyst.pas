@@ -19,8 +19,12 @@ type
     function GetSQL: TTestSQL; override;
     // Analyse a run of one punit program with 3 tests, of which 1 fails if aFailed is True
     procedure AnalyseRun(aFailed, aPUnit: Boolean; aDate: TDateTime);
+    // Analyse a run with the given lines in the log and long log, tests can be marked as removed up to a percentage of aLimit
+    procedure AnalyseLog(const aLines, aLongLines: array of String; aDate: TDateTime; aLimit: Integer);
     // Analyse a run with the given lines in the log
-    procedure AnalyseLog(const aLines: array of String; aDate: TDateTime);
+    procedure AnalyseLog(const aLines: array of String; aDate: TDateTime; aLimit: Integer = 0);
+    // Number of tests shown for the run on the given date
+    function CountRunTests(aDate: TDateTime): Integer;
     // Add the platform of the analysed runs
     procedure AddPlatformData;
     // Number of test results with the given status for a test
@@ -40,6 +44,11 @@ type
     procedure TestPUnitDisabled;
     procedure TestRenamed;
     procedure TestRenamedSameTest;
+    procedure TestRemoved;
+    procedure TestRemovedLimit;
+    procedure TestRemovedOtherPlatform;
+    procedure TestRemovedRenamed;
+    procedure TestRemovedPUnit;
   end;
 
 implementation
@@ -253,7 +262,7 @@ begin
 end;
 
 
-procedure TTestAnalyst.AnalyseLog(const aLines: array of String; aDate: TDateTime);
+procedure TTestAnalyst.AnalyseLog(const aLines, aLongLines: array of String; aDate: TDateTime; aLimit: Integer);
 
 var
   lConfig : TDigestConfig;
@@ -263,6 +272,7 @@ var
 
 begin
   lConfig:=Default(TDigestConfig);
+  lConfig.removedlimit:=aLimit;
   lData:=Default(TTestRunData);
   lData.OS:='linux';
   lData.CPU:='x86_64';
@@ -274,13 +284,143 @@ begin
   try
     lLog.AddStrings(aLines);
     lLog.SaveToFile(lData.logfile);
+    if Length(aLongLines)>0 then
+      begin
+      lConfig.punit:=True;
+      lData.longlogfile:=GetTempFileName;
+      lLog.Clear;
+      lLog.AddStrings(aLongLines);
+      lLog.SaveToFile(lData.longlogfile);
+      end;
     lAnalyst:=TDBDigestAnalyzer.Create(SQL,'');
     lAnalyst.Analyse(lConfig,lData);
   finally
     lAnalyst.Free;
     lLog.Free;
     DeleteFile(lData.logfile);
+    if lData.longlogfile<>'' then
+      DeleteFile(lData.longlogfile);
   end;
+end;
+
+
+procedure TTestAnalyst.AnalyseLog(const aLines: array of String; aDate: TDateTime; aLimit: Integer);
+
+begin
+  AnalyseLog(aLines,[],aDate,aLimit);
+end;
+
+
+function TTestAnalyst.CountRunTests(aDate: TDateTime): Integer;
+
+var
+  lTests : TStringList;
+
+begin
+  lTests:=TStringList.Create;
+  try
+    SQL.GetRunTests(TDBHelper.IDQuery(Format('select TU_ID from TESTRUN where TU_DATE=''%s''',[TTestSQL.SQLDate(aDate)])),lTests);
+    Result:=lTests.Count;
+  finally
+    lTests.Free;
+  end;
+end;
+
+
+procedure TTestAnalyst.TestRemoved;
+
+begin
+  AddPlatformData;
+  AnalyseLog([failed_to_compile+'a.pp',skipping_other_cpu+'b.pp',successfully_compiled+'c.pp'],Date-4,50);
+  AnalyseLog([skipping_other_cpu+'b.pp',successfully_compiled+'c.pp'],Date-3,50);
+  AssertEquals('Removed',1,CountResults('a.pp',stRemoved));
+  AssertEquals('Skipped test and test without run result are not removed',1,TDBHelper.CountRecords('TESTRESULTS',Format('TR_RESULT=%d',[Ord(stRemoved)])));
+  AssertEquals('Tests in the run before the removal',2,CountRunTests(Date-4));
+  AssertEquals('Tests in the run with the removal',1,CountRunTests(Date-3));
+  AnalyseLog([skipping_other_cpu+'b.pp',successfully_compiled+'c.pp'],Date-2,50);
+  AssertEquals('Marked once',1,CountResults('a.pp',stRemoved));
+  AnalyseLog([skipping_other_cpu+'b.pp',successfully_compiled+'c.pp'],Date-3,50);
+  AssertEquals('Not marked if there is a newer run',0,CountResults('a.pp',stRemoved));
+  AnalyseLog([skipping_other_cpu+'b.pp',successfully_compiled+'c.pp'],Date-2,50);
+  AssertEquals('Marked in a run that is imported again',1,CountResults('a.pp',stRemoved));
+  AnalyseLog([failed_to_compile+'a.pp',skipping_other_cpu+'b.pp'],Date-1,50);
+  AssertEquals('Test is back',2,CountResults('a.pp',stFailedToCompile));
+  AssertEquals('Tests with the test that is back',2,CountRunTests(Date-1));
+end;
+
+
+procedure TTestAnalyst.TestRemovedLimit;
+
+begin
+  AddPlatformData;
+  AnalyseLog([successfully_run+'a.pp',successfully_run+'b.pp',successfully_run+'c.pp',successfully_run+'d.pp'],Date-5,25);
+  AnalyseLog([successfully_run+'a.pp',successfully_run+'b.pp'],Date-4,49);
+  AssertEquals('More than the limit',0,CountResults('c.pp',stRemoved));
+  AnalyseLog([],Date-3,100);
+  AssertEquals('Empty log',0,CountResults('c.pp',stRemoved));
+  AnalyseLog([successfully_run+'a.pp',successfully_run+'b.pp'],Date-2,0);
+  AssertEquals('Disabled',0,CountResults('c.pp',stRemoved));
+  AnalyseLog([successfully_run+'a.pp',successfully_run+'b.pp'],Date-1,50);
+  AssertEquals('Equal to the limit',1,CountResults('c.pp',stRemoved));
+  AssertEquals('Equal to the limit, other test',1,CountResults('d.pp',stRemoved));
+end;
+
+
+procedure TTestAnalyst.TestRemovedOtherPlatform;
+
+begin
+  AddPlatformData;
+  AnalyseLog([successfully_run+'a.pp',successfully_run+'b.pp'],Date-2,50);
+  TDBHelper.ExecSQL('update TESTVERSION set TV_VERSION=''3.2.3''');
+  SQL.AddVersion('3.3.1',Date);
+  AnalyseLog([successfully_run+'a.pp',successfully_run+'b.pp'],Date-1,50);
+  AnalyseLog([successfully_run+'a.pp'],Date,50);
+  AssertEquals('Removed for one version',1,CountResults('b.pp',stRemoved));
+  AssertEquals('Test remains for the other version',2,CountRunTests(Date-2));
+end;
+
+
+procedure TTestAnalyst.TestRemovedRenamed;
+
+begin
+  AddPlatformData;
+  AnalyseLog([successfully_run+'old.pp',successfully_run+'b.pp'],Date-3,50);
+  AnalyseLog([successfully_run+'new.pp',successfully_run+'b.pp'],Date-2,50);
+  AssertEquals('Old name removed',1,CountResults('old.pp',stRemoved));
+  SQL.RenameTest('old.pp','new.pp');
+  AssertEquals('No removal after the rename',0,TDBHelper.CountRecords('TESTRESULTS',Format('TR_RESULT=%d',[Ord(stRemoved)])));
+  AnalyseLog([successfully_run+'old.pp',successfully_run+'b.pp'],Date-1,50);
+  AssertEquals('Old name in the log',0,CountResults('new.pp',stRemoved));
+  AssertEquals('Tests',2,CountRunTests(Date-1));
+end;
+
+
+procedure TTestAnalyst.TestRemovedPUnit;
+
+const
+  SRun = '#punit'#9'run'#9'%d';
+  SStart = '#punit'#9'start'#9'S/%s';
+  SOK = '#punit'#9'ok'#9'S/%s'#9'0';
+
+begin
+  AddPlatformData;
+  AnalyseLog([successfully_run+'p.pp',successfully_run+'q.pp'],
+             [successfully_run+'p.pp',Format(SRun,[2]),Format(SStart,['A']),Format(SOK,['A']),Format(SStart,['B']),Format(SOK,['B'])],Date-5,50);
+  AssertEquals('Tests',4,CountRunTests(Date-5));
+  AnalyseLog([successfully_run+'p.pp',successfully_run+'q.pp'],Date-4,50);
+  AssertEquals('Without punit results',4,CountRunTests(Date-4));
+  AnalyseLog([failed_to_compile+'p.pp',successfully_run+'q.pp'],[failed_to_compile+'p.pp'],Date-3,50);
+  AssertEquals('Program does not compile',4,CountRunTests(Date-3));
+  AnalyseLog([failed_to_run+'p.pp',successfully_run+'q.pp'],
+             [failed_to_run+'p.pp',Format(SRun,[2]),Format(SStart,['A'])],Date-2,50);
+  AssertEquals('Program stopped',4,CountRunTests(Date-2));
+  AnalyseLog([successfully_run+'p.pp',successfully_run+'q.pp'],
+             [successfully_run+'p.pp',Format(SRun,[1]),Format(SStart,['A']),Format(SOK,['A'])],Date-1,50);
+  AssertEquals('Test removed from the program',1,CountResults('p.pp/S/B',stRemoved));
+  AssertEquals('Other tests remain',3,CountRunTests(Date-1));
+  AnalyseLog([successfully_run+'q.pp'],Date,70);
+  AssertEquals('Program removed',1,CountResults('p.pp',stRemoved));
+  AssertEquals('Test of removed program',1,CountResults('p.pp/S/A',stRemoved));
 end;
 
 

@@ -28,6 +28,10 @@ uses
   {$endif}
   types, classes, custapp, sysutils, inifiles, tsstring, tsutils, tstypes, tsdb, digestanalyst;
 
+const
+  // Default for the largest percentage of tests that can be marked as removed in one run
+  DefaultRemovedLimit = 5;
+
 Type
 
   { TThreadTask }
@@ -96,7 +100,8 @@ Type
       'svnrtlrevision',
       'svnpackagesrevision',
       'punit',
-      'rename'
+      'rename',
+      'removedlimit'
     );
 
   private
@@ -257,6 +262,7 @@ begin
     'T','tasklist' : ; // treated elsewhere
     'j','threadcount' : ; // treated elsewhere
     'rename' : ; // treated elsewhere
+    'removedlimit': aConfig.removedlimit:=StrToIntDef(aValue,DefaultRemovedLimit);
     'compilerdate': aData.CompilerDate:=aValue;
     'compilerfullversion': aData.CompilerFullVersion:=aValue;
     'svncompilerrevision': aData.CompilerRevision:=aValue;
@@ -327,6 +333,8 @@ begin
   Writeln('   --punit                        save each test in a punit test program as a separate result');
   Writeln('                                  (needs a long log file, use punit=1 in a config file)');
   Writeln('-Q --sql                          be verbose about sql queries');
+  Writeln('   --removedlimit=N               mark tests that do not occur in the log as removed, unless this is');
+  Writeln('                                  more than N percent of the tests (default ',DefaultRemovedLimit,', use 0 to mark no tests)');
   Writeln('   --rename=FILE                  rename the tests in FILE and exit, no results are imported');
   Writeln('                                  Each line has an old and a new test name, separated by whitespace.');
   Writeln('                                  Lines that start with # are ignored.');
@@ -651,6 +659,7 @@ begin
     lConfigFile:='dbdigest.cfg';
   lConfig:=Default(TDigestConfig);
   lConfig.RelSrcDir:='tests/';
+  lConfig.RemovedLimit:=DefaultRemovedLimit;
   ReadSystemDBConfig(lConfig);
   if HasOption('rename') or not HasOption('T','tasklist') then
     begin

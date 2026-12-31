@@ -20,6 +20,8 @@ Type
     verbose: string;
     sql: string;
     punit: boolean;
+    // Largest percentage of tests that can be marked as removed in one run, 0 to mark no tests
+    removedlimit: integer;
   end;
 
 
@@ -29,6 +31,8 @@ Type
     Status : TTestStatus;
   end;
   TRunResults = specialize TDictionary<Integer,TRunResult>;
+  TTestIDSet = specialize THashSet<Integer>;
+  TTestNameSet = specialize THashSet<String>;
 
   { TDBDigestAnalyzer }
 
@@ -43,6 +47,8 @@ Type
     FPrefix : String;
     FPUnitLogs : TPUnitLogs;
     FRunResults : TRunResults;
+    FSeenIDs : TTestIDSet;
+    FSeenNames : TTestNameSet;
     // Call global verbose with prefix to message.
     procedure Verbose(aLevel : TVerboseLevel; const aMsg : string);
     // Get the execute log for a given test
@@ -58,6 +64,10 @@ Type
     function SaveNamedResult(const aName: String; var aResult: TTestResultData): Boolean;
     // Save the results of the tests in a punit test program. aResult has the data common to the whole testrun.
     procedure SavePUnitResults(const aProgram: String; aLog: TPUnitLog; aResult: TTestResultData; var aData: TTestRunData);
+    // Can a missing test be marked as removed ? Not if its punit program is in the log without a complete set of results.
+    function IsRemoved(const aName: String; aID: Integer): Boolean;
+    // Save status stRemoved for the tests of this platform that do not occur in the log
+    procedure SaveRemovedTests(const aData: TTestRunData; aLimit: Integer);
     // Update the test run statistics.
     procedure UpdateTestRun(const aData: TTestRunData);
     // Get contents from longlog
@@ -87,11 +97,15 @@ begin
   FDB:=aDB;
   FPrefix:=aPrefix;
   FRunResults:=TRunResults.Create;
+  FSeenIDs:=TTestIDSet.Create;
+  FSeenNames:=TTestNameSet.Create;
 end;
 
 destructor TDBDigestAnalyzer.Destroy;
 begin
   FRunResults.Free;
+  FSeenIDs.Free;
+  FSeenNames.Free;
   FPUnitLogs.Free;
   LongLogFile.Free;
   inherited Destroy;
@@ -125,6 +139,8 @@ begin
   FDB.TestSrcDir:=aConfig.testsrcdir;
   FDB.LoadRenames;
   FRunResults.Clear;
+  FSeenIDs.Clear;
+  FSeenNames.Clear;
   if (aData.longlogfile<>'') and FileExists(aData.longlogfile) then
     begin
     LongLogFile:=TStringList.Create;
@@ -142,6 +158,8 @@ begin
   if not GetIDS(aData) then
     exit;
   ProcessFile(aData.logfile,aData);
+  if aConfig.removedlimit>0 then
+    SaveRemovedTests(aData,aConfig.removedlimit);
   UpdateTestRun(aData);
 end;
 
@@ -407,6 +425,7 @@ begin
       Verbose(V_Warning,'No test ID: "'+lName+'", skipping');
       Continue;
       end;
+    FSeenIDs.Add(aResult.TestID);
     aResult.TestResult:=aLog[I].Status;
     aResult.Log:=Copy(aLog[I].Log,1,MaxLogSize);
     SaveNamedResult(lName,aResult);
@@ -461,6 +480,8 @@ begin
             Verbose(V_Warning,'No test ID: "'+fullline+'", skipping');
             Continue;
             end;
+          FSeenIDs.Add(lResult.TestID);
+          FSeenNames.Add(line);
           lSameTest:=(lPrev.TestID<>-1) and (line=PrevLine);
           If ExpectRun[TS] then
             begin
@@ -522,6 +543,73 @@ begin
     Logfile.Free;
   end;
 end;
+
+function TDBDigestAnalyzer.IsRemoved(const aName: String; aID: Integer): Boolean;
+
+var
+  lProgram : String;
+  lLog : TPUnitLog;
+
+begin
+  Result:=not FSeenIDs.Contains(aID);
+  if not Result then
+    exit;
+  lProgram:=PUnitProgramName(aName);
+  if (lProgram=aName) or not FSeenNames.Contains(lProgram) then
+    exit;
+  lLog:=Nil;
+  if Assigned(FPUnitLogs) then
+    lLog:=FPUnitLogs.Find(lProgram);
+  Result:=Assigned(lLog) and lLog.Complete;
+end;
+
+
+procedure TDBDigestAnalyzer.SaveRemovedTests(const aData: TTestRunData; aLimit: Integer);
+
+var
+  I,lTotal : Integer;
+  lTests : TStringList;
+  lResult : TTestResultData;
+
+begin
+  if FSeenIDs.Count=0 then
+    exit;
+  if FDB.HaveNewerRun(aData.PlatformID,aData.Date) then
+    begin
+    Verbose(V_Warning,'There is a newer run for this platform, removed tests are not marked');
+    exit;
+    end;
+  lTests:=TStringList.Create;
+  try
+    FDB.GetRunTests(aData.RunID,lTests);
+    lTotal:=lTests.Count;
+    For I:=lTests.Count-1 downto 0 do
+      if not IsRemoved(lTests[I],PtrInt(lTests.Objects[I])) then
+        lTests.Delete(I);
+    if lTests.Count=0 then
+      exit;
+    if lTests.Count*100>lTotal*aLimit then
+      begin
+      Verbose(V_Warning,Format('%d of %d tests are missing, more than %d%%: they are not marked as removed',[lTests.Count,lTotal,aLimit]));
+      exit;
+      end;
+    lResult:=Default(TTestResultData);
+    lResult.RunID:=aData.RunID;
+    lResult.PlatformID:=aData.PlatformID;
+    lResult.Date:=aData.Date;
+    lResult.TestResult:=stRemoved;
+    For I:=0 to lTests.Count-1 do
+      begin
+      Verbose(V_Normal,'Test was removed: '+lTests[I]);
+      lResult.TestID:=PtrInt(lTests.Objects[I]);
+      lResult.ID:=0;
+      SaveTestResult(lResult);
+      end;
+  finally
+    lTests.Free;
+  end;
+end;
+
 
 procedure TDBDigestAnalyzer.UpdateTestRun(const aData : TTestRunData);
 

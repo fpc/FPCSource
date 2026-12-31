@@ -317,7 +317,7 @@ begin
       inc(not_skip_count);
     lRunID:=lMap.Run.AsLongint;
     resi:=lMap.Result.AsInteger;
-    if (Resi>=longint(FirstStatus)) and  (Resi<=longint(LastStatus)) then
+    if (Resi>=longint(FirstStatus)) and  (Resi<=longint(High(TTestStatus))) then
       begin
         TS:=TTestStatus(Resi);
         lDate:=lMap.Date.AsDateTime;

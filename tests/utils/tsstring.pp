@@ -39,6 +39,7 @@ const
   skipping_other_target = 'Skipping test because for other target ';
   skipping_run_unit = 'Skipping test run because it is a unit ';
   skipping_run_test = 'Skipping run test ';
+  test_removed = 'Removed ';
   known_problem = ' known problem: ';
   message_missing = 'Missing compiler message: ';
   message_mismatch = 'Compiler messages do not match the message markers: ';

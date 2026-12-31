@@ -640,7 +640,7 @@ begin
       end;
     HeaderEnd(2);
     FPlatFormID:=FSQL.GetPlatformID(FVars.RunID);
-    S:=Format(SQLSelectTestResults,[FVars.RunID,FPlatformID]);
+    S:=Format(SQLSelectTestResults,[FVars.RunID,Ord(stRemoved)]);
     If FVars.OnlyFailed then
       S:=S+' AND (not TR_OK)';
     If FVars.NoSkipped then
@@ -897,7 +897,7 @@ begin
           DumpLn('Last Date');
           CellEnd;
         end;
-        For TS:=FirstStatus to LastStatus do
+        For TS:=FirstStatus to High(TTestStatus) do
           if lHistory.Result_count[TS]>0 then
             begin
               lHistory.WriteCounts(FHTMLWriter,TS);

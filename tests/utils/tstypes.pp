@@ -44,12 +44,14 @@ Type
   stSkippingOtherCpu,
   stSkippingOtherTarget,
   stskippingRunUnit,
-  stskippingRunTest
+  stskippingRunTest,
+  stRemoved
   );
 
 
 Const
   FirstStatus = stFailedToCompile;
+  // Last status that occurs in a log file. stRemoved: the test does not occur in the log file
   LastStatus = stskippingRunTest;
 
   TestOK : Array[TTestStatus] of Boolean = (
@@ -69,7 +71,8 @@ Const
     False, // stSkippingOtherCpu,
     False, // stSkippingOtherTarget,
     False, // stskippingRunUnit,
-    False  // stskippingRunTest
+    False, // stskippingRunTest
+    False  // stRemoved
   );
 
   TestFailed : Array[TTestStatus] of Boolean = (
@@ -89,7 +92,8 @@ Const
       False, // stSkippingOtherCpu,
       False, // stSkippingOtherTarget,
       False, // stSkippingRunUnit,
-      False  // stskippingRunTest
+      False, // stskippingRunTest
+      False  // stRemoved
    );
 
 
@@ -110,7 +114,8 @@ Const
     True,   // stSkippingOtherCpu,
     True,   // stSkippingOtherTarget,
     True,   // stskippingRunUnit,
-    True    // stskippingRunTest
+    True,   // stskippingRunTest
+    True    // stRemoved
   );
 
   ExpectRun : Array[TTestStatus] of Boolean = (
@@ -130,7 +135,8 @@ Const
     False,  // stSkippingOtherCpu,
     False,  // stSkippingOtherTarget,
     False,  // stskippingRunUnit,
-    False   // stskippingRunTest
+    False,  // stskippingRunTest
+    False   // stRemoved
    );
 
   StatusText : Array[TTestStatus] of String = (
@@ -150,7 +156,8 @@ Const
     skipping_other_cpu ,
     skipping_other_target ,
     skipping_run_unit ,
-    skipping_run_test
+    skipping_run_test,
+    test_removed
   );
 
   SQLField : Array[TTestStatus] of String = (
@@ -170,7 +177,8 @@ Const
     'TU_OTHERCPU',
     'TU_OTHERTARGET',
     'TU_UNIT',
-    'TU_SKIPPINGRUNTEST'
+    'TU_SKIPPINGRUNTEST',
+    ''
   );
 
 

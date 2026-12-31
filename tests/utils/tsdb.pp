@@ -6,7 +6,7 @@ unit tsdb;
 Interface
 
 Uses
-  sqldb, types, contnrs, tstypes, tsstring, tsutils, tspunit, pqconnection;
+  Classes, sqldb, types, contnrs, tstypes, tsstring, tsutils, tspunit, pqconnection;
 
 const
   // Ini file constants
@@ -18,35 +18,30 @@ const
   KeyPassword = 'Password';
   KeyPort     = 'Port';
 
-  // Query to run to get all test run test results.
-  // For test results that did not change, the last test result ID is returned.
-  // Needs formatting with 2 IDS : Run ID, Platform ID
-  SQLTestResultIDS =
-   'with testrunresultids as ( ' +
-   '  select ' +
-   '    tr_id as theid ' +
-   '  from ' +
-   '    testresults ' +
-   '  where ' +
-   '    (tr_testrun_fk=%d) ' +
-   '  union ' +
-   '  select ' +
-   '    tl_testresults_fk as theid ' +
-   '  from ' +
-   '    tests ' +
-   '    inner join testlastresults on (tl_test_fk=t_id) and (tl_platform_fk=%d) ' +
-   ')';
+  // Newest result of each test for the platform of a run, up to the date of the run.
+  // Needs formatting with the run ID
+  SQLCurrentResults =
+   '(select distinct on (tr_test_fk) ' +
+   '  testresults.* ' +
+   'from ' +
+   '  testrun current ' +
+   '  inner join testrun older on (older.tu_platform_fk=current.tu_platform_fk) and (older.tu_date<=current.tu_date) ' +
+   '  inner join testresults on (tr_testrun_fk=older.tu_id) ' +
+   'where ' +
+   '  (current.tu_id=%d) ' +
+   'order by ' +
+   '  tr_test_fk, older.tu_date desc) currentresults ';
 
-  // Get all test results for a testrun (but not compile/run log)
-
+  // Get all test results for a testrun (but not compile/run log), without the removed tests.
+  // Needs formatting with the run ID and the status of a removed test
   SQLSelectTestResults =
-    SQLTestResultIDS +
     'select ' +
     '  T_ID as Id,T_NAME as Filename,TR_SKIP as Skipped, TR_OK as OK,TR_RESULT as Result ' +
     'from ' +
-    '  testrunresultids ' +
-    '  left join testresults on (tr_id=theid) ' +
-    '  inner join tests on (tr_test_fk=t_id)';
+    SQLCurrentResults +
+    '  inner join tests on (tr_test_fk=t_id) ' +
+    'where ' +
+    '  (tr_result<>%d)';
 
 Type
   TMapType = (mtCPU, mtOS, mtVersion);
@@ -175,6 +170,10 @@ Type
     function GetPreviousRunID(RunID: Int64): Int64;
     Function GetRunData(aID : Int64; out aData : TTestRunData) : Boolean;
     Function GetLastRunByPlatformAndDate(aPLatformID : Integer; aDate : TDateTime) : Integer;
+    // Is there a run with a later date for this platform ?
+    function HaveNewerRun(aPlatformID : Integer; aDate : TDateTime) : Boolean;
+    // Get the names of the tests that are part of a run, with the test IDs as objects. Tests without a new result are included.
+    procedure GetRunTests(aRunID : Int64; aTests : TStrings);
     // Get testinfo based on test ID
     function GetTestInfo(aID: Int64; out aInfo: TTestInfo): Boolean;
     // Get last test result ID based on platform/test.
@@ -208,7 +207,7 @@ Type
 Implementation
 
 Uses
-  Classes, SysUtils;
+  SysUtils;
 
 { ---------------------------------------------------------------------
     Low-level DB access.
@@ -728,6 +727,39 @@ const
 begin
   Result:=ID64Query(Format(SQLSelect,[aPlatformID,SQLDate(aDate)]));
 end;
+
+function TTestSQL.HaveNewerRun(aPlatformID: Integer; aDate: TDateTime): Boolean;
+
+const
+  SQLSelect = 'select TU_ID from testrun where (tu_platform_fk=%d) and (tu_date>''%s'') limit 1';
+
+begin
+  Result:=ID64Query(Format(SQLSelect,[aPlatformID,SQLDate(aDate)]))<>-1;
+end;
+
+
+procedure TTestSQL.GetRunTests(aRunID: Int64; aTests: TStrings);
+
+var
+  lQry : TSQLQuery;
+
+begin
+  lQry:=CreateQuery(Format(SQLSelectTestResults,[aRunID,Ord(stRemoved)]));
+  try
+    lQry.PacketRecords:=-1;
+    lQry.Open;
+    While not lQry.EOF do
+      begin
+      aTests.AddObject(lQry.FieldByName('Filename').AsString,TObject(PtrInt(lQry.FieldByName('Id').AsInteger)));
+      lQry.Next;
+      end;
+  finally
+    if lQry.SQLTransaction.Active then
+      lQry.SQLTransaction.Commit;
+    lQry.Free;
+  end;
+end;
+
 
 function TTestSQL.GetTestInfo(aID: Int64; out aInfo: TTestInfo): Boolean;
 
