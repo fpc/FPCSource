@@ -343,6 +343,7 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 # test/units/variants/tvardimbyref.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 # test/units/variants/tvaremptydiv.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 # test/units/variants/tvariants.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarlongrtti.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 # test/units/variants/tvarnarrow.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 # test/units/variants/tvarnilref.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 # test/units/variants/tvarnullcast.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
@@ -381,8 +382,19 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 # webtbs/tw13110.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 # webtbs/tw14536.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 # webtbs/tw26773.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw34496.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw34509.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 # webtbs/tw38429.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw39506.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 # webtbs/tw40624.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw40828.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw40992.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw41001.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw41006.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw41011.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw41030.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw41074.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw41526.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 
 # One old test in several new tests: at most one of the lines can be used.
 
