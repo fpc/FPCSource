@@ -1,20 +1,28 @@
 { %cpu=i8086 }
 { %target=embedded }
 
-{ i8086-embedded ends a line with #13#10 and separates directories with '\',
-  as the compiler's target record (which multi-line string literals follow)
-  and a PC console do: the System unit's constants must say the same. }
+{ i8086-embedded ends a line with #10 and separates directories with '/', as
+  the other embedded targets do: the line breaks of a multi-line string
+  literal (which follow the compiler's target record) and the System unit's
+  constants must say the same. }
 
 unit tlineend1;
+
+{$modeswitch multilinestrings}
 
 interface
 
 implementation
 
+const
+  ML = `a
+b`;
+
 type
   { each range is empty, which is an error, unless its constant is right }
-  TLineEndingIsCRLF = 1..Ord(LineEnding = #13#10);
-  TSLineBreakIsCRLF = 1..Ord(sLineBreak = #13#10);
-  TDirectorySeparatorIsBackslash = 1..Ord(DirectorySeparator = '\');
+  TMultiLineIsLF = 1..Ord(ML = 'a'#10'b');
+  TMultiLineIsLineEnding = 1..Ord(ML = 'a' + LineEnding + 'b');
+  TSLineBreakIsLF = 1..Ord(sLineBreak = #10);
+  TDirectorySeparatorIsSlash = 1..Ord(DirectorySeparator = '/');
 
 end.
