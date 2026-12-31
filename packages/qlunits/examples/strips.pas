@@ -22,16 +22,16 @@ begin
     for thisStrip := QL_BLACK to QL_WHITE do
     begin
         if thisStrip > QL_MAGENTA then
-	    ink(StdOutputHandle, QL_BLACK)
+            ink(StdOutputHandle, QL_BLACK)
         else
-	    ink(StdOutputHandle, QL_WHITE);
+            ink(StdOutputHandle, QL_WHITE);
 
         strip(StdOutputHandle, thisStrip);
-	cls(StdOutputHandle, CLS_ALL);
-	writeln('Screen mode: ', thisMode);
-	writeln('Strip colour: ', thisStrip);
-	writeln(#10,#10,'Press ENTER for next strip colour...');
-	readln(ok);
+        cls(StdOutputHandle, CLS_ALL);
+        writeln('Screen mode: ', thisMode);
+        writeln('Strip colour: ', thisStrip);
+        writeln(#10,#10,'Press ENTER for next strip colour...');
+        readln(ok);
     end;
 end;
 
@@ -47,6 +47,3 @@ begin
     mode(thisMode, thisDevice);
     doStrips;
 end.
-
-	
-            

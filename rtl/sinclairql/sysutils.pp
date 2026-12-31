@@ -102,7 +102,7 @@ begin
   error := fs_headr(Handle, @buf, 64);
   if error < 0 then
     exit(-1);
-  
+
   FileGetDate := buf.file_update; 
 end;
 
@@ -384,19 +384,19 @@ var
     chan: Tchanid;
     buf: array[0..63] of Byte;
     error: longint;
-    
+
 begin
   FileGetAttr:=0;
   chan := FileOpen(Filename, fmOpenReadWrite);
   if chan < 0 then
     exit(-1);
-  
+
   error := fs_headr(chan, @buf, 64);
   FileClose(chan);
 
   if error < 0 then
     exit(-1);
-    
+
   { Use faVolumeId to indicate that the file exists!}
   error := faVolumeId;
 

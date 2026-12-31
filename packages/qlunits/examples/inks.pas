@@ -23,14 +23,14 @@ begin
     for thisInk := QL_BLACK to QL_WHITE do
     begin
         if thisInk >= QL_YELLOW then
-	    strip(StdOutputHandle, QL_BLACK);
+            strip(StdOutputHandle, QL_BLACK);
 
         ink(StdOutputHandle, thisInk);
-	cls(StdOutputHandle, CLS_ALL);
-	writeln('Screen mode: ', thisMode);
-	writeln('Ink colour: ', thisInk);
-	writeln(#10,#10,'Press ENTER for next ink colour...');
-	readln(ok);
+        cls(StdOutputHandle, CLS_ALL);
+        writeln('Screen mode: ', thisMode);
+        writeln('Ink colour: ', thisInk);
+        writeln(#10,#10,'Press ENTER for next ink colour...');
+        readln(ok);
     end;
 end;
 
@@ -46,6 +46,3 @@ begin
     mode(thisMode, thisDevice);
     doInks;
 end.
-
-	
-            

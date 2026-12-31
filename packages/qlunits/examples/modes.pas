@@ -28,6 +28,3 @@ begin
     mode(thisMode, thisDevice);
     writeln('Current mode is: ', thisDevice, '-', thisMode);
 end.
-
-	
-            

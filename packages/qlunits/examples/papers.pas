@@ -20,16 +20,16 @@ begin
     for thisPaper := QL_BLACK to QL_WHITE do
     begin
         if thisPaper > QL_MAGENTA then
-	    ink(StdOutputHandle, QL_BLACK)
+            ink(StdOutputHandle, QL_BLACK)
         else
-	    ink(StdOutputHandle, QL_WHITE);
+            ink(StdOutputHandle, QL_WHITE);
 
         paper(StdOutputHandle, thisPaper);
-	cls(StdOutputHandle, CLS_ALL);
-	writeln('Screen mode: ', thisMode);
-	writeln('Paper colour: ', thisPaper);
-	writeln(#10,#10,'Press ENTER for next paper colour...');
-	readln(ok);
+        cls(StdOutputHandle, CLS_ALL);
+        writeln('Screen mode: ', thisMode);
+        writeln('Paper colour: ', thisPaper);
+        writeln(#10,#10,'Press ENTER for next paper colour...');
+        readln(ok);
     end;
 end;
 
@@ -45,6 +45,3 @@ begin
     mode(thisMode, thisDevice);
     doPapers;
 end.
-
-	
-            

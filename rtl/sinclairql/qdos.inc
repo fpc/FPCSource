@@ -206,7 +206,7 @@ asm
   trap #3
   tst.l d0
   beq @ok
-  cmp.w	#ERR_EF,d0
+  cmp.w #ERR_EF,d0
   beq @eof
   cmp.w #ERR_NC,d0
   bne @quit
@@ -253,7 +253,7 @@ asm
   trap #3
   tst.l d0
   beq @ok
-  cmp.w	#ERR_EF,d0
+  cmp.w #ERR_EF,d0
   beq @eof
   cmp.w #ERR_NC,d0
   bne @quit
