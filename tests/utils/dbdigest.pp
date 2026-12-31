@@ -95,7 +95,8 @@ Type
       'svntestsrevision',
       'svnrtlrevision',
       'svnpackagesrevision',
-      'punit'
+      'punit',
+      'rename'
     );
 
   private
@@ -108,6 +109,8 @@ Type
     function CheckConfigFiles(lCfg: String; var lData: TTestRunData): Boolean;
     // Extract a date.
     class function ExtractDate(aValue: string): TDateTime;
+    // Rename the tests in a file
+    procedure RenameTests(const aConfig: TDigestConfig; const aFileName: String);
     // Analyse a log file (i.e. one dbdigest.cfg file)
     procedure Analyze(const aConfig: TDigestConfig; const aData: TTestRunData);
     // process a config file (dbdigest.cfg file);
@@ -253,6 +256,7 @@ begin
     'punit': aConfig.punit:=StrToBoolDef(aValue,aValue='');
     'T','tasklist' : ; // treated elsewhere
     'j','threadcount' : ; // treated elsewhere
+    'rename' : ; // treated elsewhere
     'compilerdate': aData.CompilerDate:=aValue;
     'compilerfullversion': aData.CompilerFullVersion:=aValue;
     'svncompilerrevision': aData.CompilerRevision:=aValue;
@@ -323,6 +327,9 @@ begin
   Writeln('   --punit                        save each test in a punit test program as a separate result');
   Writeln('                                  (needs a long log file, use punit=1 in a config file)');
   Writeln('-Q --sql                          be verbose about sql queries');
+  Writeln('   --rename=FILE                  rename the tests in FILE and exit, no results are imported');
+  Writeln('                                  Each line has an old and a new test name, separated by whitespace.');
+  Writeln('                                  Lines that start with # are ignored.');
   Writeln('-r --relsrcdir                    relative source dir');
   Writeln('-S --testsrcdir                   test source dir');
   Writeln('-u --username=USER                database user name');
@@ -350,6 +357,7 @@ begin
   Writeln('   --svnpackagesrevision=REV      set revision of packages');
   Writeln('');
   Writeln('If -T is specified, no test run options may be specified');
+  Writeln('Older results are not imported after newer ones: list the files by date, and use -j 1');
   Writeln('');
   Writeln('The config file can contain the same options as the command-line in the form.');
   Writeln('option=value');
@@ -428,6 +436,32 @@ begin
     end;
   Result:=True;
 end;
+
+procedure TDBDigestApplication.RenameTests(const aConfig: TDigestConfig; const aFileName: String);
+
+var
+  lSQL : TTestSQL;
+
+begin
+  ExitCode:=1;
+  if not FileExists(aFileName) then
+    begin
+    Verbose(V_Warning,'No such file: '+aFileName);
+    exit;
+    end;
+  With aConfig do
+    lSQL:=TTestSQL.create(databasename,host,username,password,port);
+  try
+    if not lSQL.ConnectToDatabase then
+      exit;
+    lSQL.RelSrcDir:=aConfig.relsrcdir;
+    lSQL.TestSrcDir:=aConfig.testsrcdir;
+    ExitCode:=Ord(lSQL.RenameTests(aFileName)>0);
+  finally
+    lSQL.Free;
+  end;
+end;
+
 
 procedure TDBDigestApplication.Analyze(const aConfig : TDigestConfig; const aData : TTestRunData);
 
@@ -618,12 +652,15 @@ begin
   lConfig:=Default(TDigestConfig);
   lConfig.RelSrcDir:='tests/';
   ReadSystemDBConfig(lConfig);
-  if not HasOption('T','tasklist') then
+  if HasOption('rename') or not HasOption('T','tasklist') then
     begin
     lData:=Default(TTestRunData);
     ProcessConfigFile(lConfigFile,lConfig,lData);
     if ProcessCommandLine(lConfig,lData) then
-      Analyze(lConfig,lData);
+      if HasOption('rename') then
+        RenameTests(lConfig,GetOptionValue('rename'))
+      else
+        Analyze(lConfig,lData);
     end
   else
     begin

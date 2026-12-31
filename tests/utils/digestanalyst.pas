@@ -5,7 +5,7 @@ unit digestanalyst;
 interface
 
 uses
-  Classes, SysUtils, tsstring, tsutils, tstypes, tsdb, tspunit;
+  Classes, SysUtils, Generics.Collections, tsstring, tsutils, tstypes, tsdb, tspunit;
 
 Type
   // Program configuration
@@ -23,6 +23,13 @@ Type
   end;
 
 
+  // Result of a test in the current run, and the name it was reported with
+  TRunResult = record
+    Name : string;
+    Status : TTestStatus;
+  end;
+  TRunResults = specialize TDictionary<Integer,TRunResult>;
+
   { TDBDigestAnalyzer }
 
   TDBDigestAnalyzer = Class(TObject)
@@ -35,6 +42,7 @@ Type
     FLongLogRestartCount : Integer;
     FPrefix : String;
     FPUnitLogs : TPUnitLogs;
+    FRunResults : TRunResults;
     // Call global verbose with prefix to message.
     procedure Verbose(aLevel : TVerboseLevel; const aMsg : string);
     // Get the execute log for a given test
@@ -45,6 +53,9 @@ Type
     function CheckIDs(var aData: TTestRunData): Boolean;
     // process a log file.
     procedure Processfile(const aFileName: String; var aData: TTestRunData);
+    // Save the result of the test with the given name.
+    // If tests with different names have the same ID, the worst result is saved: failed, successful, skipped.
+    function SaveNamedResult(const aName: String; var aResult: TTestResultData): Boolean;
     // Save the results of the tests in a punit test program. aResult has the data common to the whole testrun.
     procedure SavePUnitResults(const aProgram: String; aLog: TPUnitLog; aResult: TTestResultData; var aData: TTestRunData);
     // Update the test run statistics.
@@ -75,10 +86,12 @@ constructor TDBDigestAnalyzer.Create(aDB: TTestSQL; const aPrefix: String);
 begin
   FDB:=aDB;
   FPrefix:=aPrefix;
+  FRunResults:=TRunResults.Create;
 end;
 
 destructor TDBDigestAnalyzer.Destroy;
 begin
+  FRunResults.Free;
   FPUnitLogs.Free;
   LongLogFile.Free;
   inherited Destroy;
@@ -110,6 +123,8 @@ procedure TDBDigestAnalyzer.Analyse(aConfig: TDigestConfig; aData : TTestRunData
 begin
   FDB.RelSrcDir:=aConfig.relsrcdir;
   FDB.TestSrcDir:=aConfig.testsrcdir;
+  FDB.LoadRenames;
+  FRunResults.Clear;
   if (aData.longlogfile<>'') and FileExists(aData.longlogfile) then
     begin
     LongLogFile:=TStringList.Create;
@@ -347,6 +362,33 @@ begin
     end;
 end;
 
+function TDBDigestAnalyzer.SaveNamedResult(const aName: String; var aResult: TTestResultData): Boolean;
+
+  function Severity(aStatus : TTestStatus) : Integer;
+
+  begin
+    if TestSkipped[aStatus] then
+      Result:=0
+    else
+      Result:=1+Ord(TestFailed[aStatus]);
+  end;
+
+var
+  lOther : TRunResult;
+
+begin
+  Result:=False;
+  if FRunResults.TryGetValue(aResult.TestID,lOther)
+     and (lOther.Name<>aName)
+     and (Severity(aResult.TestResult)<=Severity(lOther.Status)) then
+    exit;
+  lOther.Name:=aName;
+  lOther.Status:=aResult.TestResult;
+  FRunResults.AddOrSetValue(aResult.TestID,lOther);
+  Result:=SaveTestResult(aResult);
+end;
+
+
 procedure TDBDigestAnalyzer.SavePUnitResults(const aProgram: String; aLog: TPUnitLog; aResult: TTestResultData;
   var aData: TTestRunData);
 
@@ -367,7 +409,7 @@ begin
       end;
     aResult.TestResult:=aLog[I].Status;
     aResult.Log:=Copy(aLog[I].Log,1,MaxLogSize);
-    SaveTestResult(aResult);
+    SaveNamedResult(lName,aResult);
     Inc(aData.StatusCount[aResult.TestResult]);
     end;
 end;
@@ -379,6 +421,7 @@ var
   logfile : TStrings;
   fullline,line,prevLine : string;
   TS : TTestStatus;
+  lSameTest : Boolean;
   lPrev,lResult : TTestResultData;
 
 begin
@@ -418,11 +461,12 @@ begin
             Verbose(V_Warning,'No test ID: "'+fullline+'", skipping');
             Continue;
             end;
+          lSameTest:=(lPrev.TestID<>-1) and (line=PrevLine);
           If ExpectRun[TS] then
             begin
             { Count multiple compilation only once,
               will be decremented later unless test is orphan }
-            if lPrev.TestID<>lResult.TestID then
+            if not lSameTest then
               Inc(aData.StatusCount[TS]);
             // We expect a log line with log result, save info in lPrev
             lPrev.TestResult:=TS;
@@ -434,15 +478,15 @@ begin
             // New test, insert previous result
             if (lPrev.TestID<>-1)
                and ExpectRun[lPrev.TestResult]
-               and (lPrev.TestID<>lResult.TestID) then
+               and not lSameTest then
               begin
               { This can only happen if a Successfully compiled message
                 is not followed by any other line about the same test }
-              SaveTestResult(lPrev);
+              SaveNamedResult(prevline,lPrev);
               Verbose(V_Warning,'Orphaned test: "'+prevline+'"');
               end;
             { Remove previous count if same test appears once more }
-            if (lPrev.TestID<>-1) and (lPrev.TestID=lResult.TestID) then
+            if lSameTest then
               Dec(aData.StatusCount[lprev.testResult]);
             // same test, so now we have run result
             lPrev.TestID:=-1;
@@ -462,11 +506,12 @@ begin
                 end
               else
                 lResult.Log:='';
-              if SaveTestResult(lResult) then
+              if SaveNamedResult(line,lResult) then
                 Verbose(V_Debug,'New result '+StatusText[lResult.TestResult]+' for line '+line);
               Inc(aData.StatusCount[TS]);
               lPrev.TestResult:=TS;
               lPrev.TestID:=lResult.TestID;
+              PrevLine:=line;
               if Assigned(lPUnitLog) then
                 SavePUnitResults(line,lPUnitLog,lResult,aData);
               end;

@@ -1,0 +1,73 @@
+-- Old names of tests. Can be run separately to upgrade an existing database.
+
+CREATE TABLE TESTRENAMES (
+  TRN_OLDNAME varchar(127) NOT NULL,
+  TRN_TEST_FK int NOT NULL,
+  TRN_DATE date NOT NULL default CURRENT_DATE,
+  constraint PK_TESTRENAMES PRIMARY KEY (TRN_OLDNAME),
+  constraint FK_RENAMES_TEST FOREIGN KEY (TRN_TEST_FK) REFERENCES TESTS (T_ID)
+);
+CREATE INDEX IDX_TESTRENAMES_TEST ON TESTRENAMES(TRN_TEST_FK);
+
+-- Rename a test and return its ID. If the new name exists, the results of both tests are merged.
+
+CREATE OR REPLACE FUNCTION RENAME_TEST(aOld varchar, aNew varchar) RETURNS int
+LANGUAGE plpgsql AS $$
+DECLARE
+  lOld int;
+  lNew int;
+  lRenamed int;
+BEGIN
+  SELECT T_ID INTO lOld FROM TESTS WHERE T_NAME=aOld FOR UPDATE;
+  SELECT T_ID INTO lNew FROM TESTS WHERE T_NAME=aNew FOR UPDATE;
+  IF aOld=aNew THEN
+    RETURN lNew;
+  END IF;
+  -- The old name was renamed before
+  SELECT TRN_TEST_FK INTO lRenamed FROM TESTRENAMES WHERE TRN_OLDNAME=aOld;
+  IF lRenamed IS NOT NULL THEN
+    IF lRenamed IS DISTINCT FROM lNew THEN
+      RAISE EXCEPTION 'Test % was already renamed to another test', aOld;
+    END IF;
+    IF lOld IS NULL THEN
+      RETURN lNew;
+    END IF;
+  END IF;
+  -- Only a test that gets its own old name back can use a renamed name
+  DELETE FROM TESTRENAMES WHERE TRN_OLDNAME=aNew AND TRN_TEST_FK=lOld;
+  IF EXISTS (SELECT 1 FROM TESTRENAMES WHERE TRN_OLDNAME=aNew) THEN
+    RAISE EXCEPTION 'The name % is the old name of another test', aNew;
+  END IF;
+  IF lNew IS NULL THEN
+    IF lOld IS NULL THEN
+      INSERT INTO TESTS (T_NAME,T_ADDDATE) VALUES (aNew,CURRENT_DATE) RETURNING T_ID INTO lNew;
+    ELSE
+      UPDATE TESTS SET T_NAME=aNew WHERE T_ID=lOld;
+      lNew:=lOld;
+    END IF;
+  ELSIF lOld IS NOT NULL THEN
+    -- In a run with results for both names, the result of the new name is kept
+    DELETE FROM TESTRESULTS o USING TESTRESULTS n
+      WHERE o.TR_TEST_FK=lOld AND n.TR_TEST_FK=lNew AND n.TR_TESTRUN_FK=o.TR_TESTRUN_FK;
+    UPDATE TESTRESULTS SET TR_TEST_FK=lNew WHERE TR_TEST_FK=lOld;
+    -- Rebuild the last and previous result per platform
+    DELETE FROM TESTLASTRESULTS WHERE TL_TEST_FK IN (lOld,lNew);
+    DELETE FROM TESTPREVIOUSRESULTS WHERE TPR_TEST_FK IN (lOld,lNew);
+    WITH r AS (
+      SELECT TR_ID, TU_PLATFORM_FK,
+             row_number() OVER (PARTITION BY TU_PLATFORM_FK ORDER BY TU_DATE DESC, TR_ID DESC) AS nr
+      FROM TESTRESULTS INNER JOIN TESTRUN ON (TR_TESTRUN_FK=TU_ID)
+      WHERE TR_TEST_FK=lNew
+    ), l AS (
+      INSERT INTO TESTLASTRESULTS (TL_TEST_FK,TL_PLATFORM_FK,TL_TESTRESULTS_FK)
+        SELECT lNew, TU_PLATFORM_FK, TR_ID FROM r WHERE nr=1
+    )
+    INSERT INTO TESTPREVIOUSRESULTS (TPR_TEST_FK,TPR_PLATFORM_FK,TPR_TESTRESULTS_FK)
+      SELECT lNew, TU_PLATFORM_FK, TR_ID FROM r WHERE nr=2;
+    UPDATE TESTRENAMES SET TRN_TEST_FK=lNew WHERE TRN_TEST_FK=lOld;
+    DELETE FROM TESTS WHERE T_ID=lOld;
+  END IF;
+  INSERT INTO TESTRENAMES (TRN_OLDNAME,TRN_TEST_FK) VALUES (aOld,lNew)
+    ON CONFLICT (TRN_OLDNAME) DO NOTHING;
+  RETURN lNew;
+END $$;

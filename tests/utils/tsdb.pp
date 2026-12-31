@@ -6,7 +6,7 @@ unit tsdb;
 Interface
 
 Uses
-  sqldb, types, tstypes, tsstring, tsutils, pqconnection;
+  sqldb, types, contnrs, tstypes, tsstring, tsutils, tspunit, pqconnection;
 
 const
   // Ini file constants
@@ -66,11 +66,16 @@ Type
     FPassword : String;
     FPort : Word;
     Flogprefix : String;
+    FRenames : TFPDataHashTable;
     Class Procedure FreeQueryResult (Var aQry : TSQLQuery);
     Class Function  GetIntResultField (aQry : TSQLQuery; aFieldIndex : Integer) : Integer;
     Class Function  GetInt64ResultField (aQry : TSQLQuery; aFieldIndex : Integer) : Int64;
     Class Function  GetStrResultField (aQry : TSQLQuery; aFieldIndex : Integer) : String;
     function InsertTestHistory(TestRunID, TestPreviousID: Integer): boolean;
+    // Get the ID of a test based on its current name or on an old name. Return -1 if there is none.
+    function FindTestID(const aName : String) : Integer;
+    // Update the test configuration from aFileName or, if it is empty, from the file with the name of the test.
+    procedure UpdateTestFromFile(aID : Integer; const aName : String; aAddSource : Boolean; const aFileName : String);
     // Overload adds prefix to actual call
     procedure Verbose(aLevel : TVerboseLevel; const aMsg : string);
     { ---------------------------------------------------------------------
@@ -119,6 +124,14 @@ Type
     // Add a test and return the ID. If the test already exists, return it's ID
     // The test configuration is read from aFileName if it is given, otherwise from the file with the name of the test.
     Function AddTest(Name : String; AddSource : Boolean; const aFileName : String = '') : Integer;
+    // Load the list of old test names.
+    procedure LoadRenames;
+    // Get the ID of the test that had the given name before it was renamed. Return -1 if there is none.
+    function GetRenamedTestID(const aOldName : String) : Integer;
+    // Rename a test, merging the results if the new name exists. Return the test ID, or -1 if the test was not renamed.
+    function RenameTest(const aOldName, aNewName : String) : Integer;
+    // Rename all tests in a file with an old and a new name on each line. Return the number of lines that failed.
+    function RenameTests(const aFileName : String) : Integer;
     // Add a test run. Return the test run ID.
     function AddRun(const aData: TTestRunData): Int64;
     // Ad test result and return ID. If a result exists already for the given run/test, update and return ID.
@@ -173,7 +186,7 @@ Type
     function UpdateTestRun(aData : TTestRunData): Boolean;
     Function GetFailCount(aRunID : Integer) : Int64;
 
-    // Create test if it does not exist yet.
+    // Get the ID of a test based on its current or an old name. Create the test if there is none.
     Function RequireTestID(const aName : String): Integer;
     // Same, for a test that is part of the program aFileName. The source is not stored.
     Function RequireTestID(const aName,aFileName : String): Integer;
@@ -195,7 +208,7 @@ Type
 Implementation
 
 Uses
-  SysUtils;
+  Classes, SysUtils;
 
 { ---------------------------------------------------------------------
     Low-level DB access.
@@ -478,6 +491,7 @@ end;
 destructor TTestSQL.destroy;
 begin
   DisconnectDatabase;
+  FreeAndNil(FRenames);
   inherited destroy;
 end;
 
@@ -858,36 +872,125 @@ Const
   SInsertTest = 'INSERT INTO TESTS (T_NAME,T_ADDDATE)'+
                 ' VALUES (''%s'',NOW()) ON CONFLICT (T_NAME) DO UPDATE SET T_ADDDATE=NOW() RETURNING T_ID';
 
+begin
+  Result:=IDQuery(Format(SInsertTest,[EscapeSQL(Name)]));
+  If Result=-1 then
+    Verbose(V_WARNING,'Could not add test!')
+  else
+    UpdateTestFromFile(Result,Name,AddSource,aFileName);
+end;
+
+
+procedure TTestSQL.UpdateTestFromFile(aID: Integer; const aName: String; aAddSource: Boolean; const aFileName: String);
+
 Var
   Info : TConfig;
   lSrcDir : String;
   lFileName : string;
+
 begin
   Info:=Default(TConfig);
-  Result:=-1;
   lSrcDir:=IncludeTrailingPathDelimiter(TestSrcDir+RelSrcDir);
   if aFileName<>'' then
     lFileName:=ExpandFileName(lSrcDir+aFileName)
   else
-    lFileName:=ExpandFileName(lSrcDir+Name);
+    lFileName:=ExpandFileName(lSrcDir+aName);
   Verbose(V_Debug,'Checking test filename: '+lFileName);
-  Result:=IDQuery(Format(SInsertTest,[EscapeSQL(Name)]));
-  If Result=-1 then
-    begin
-    Verbose(V_WARNING,'Could not add test!');
-    exit;
-    end;
   If (FileExists(lFileName) and GetConfig(logprefix,lFileName,Info))
-     or GetUnitTestConfig(logprefix,Name,lSrcDir,Info) then
+     or GetUnitTestConfig(logprefix,aName,lSrcDir,Info) then
     begin
-    If AddSource and FileExists(lFileName) then
-      UpdateTest(Result,Info,tsutils.GetFileContents(lFileName))
+    If aAddSource and FileExists(lFileName) then
+      UpdateTest(aID,Info,tsutils.GetFileContents(lFileName))
     else
-      UpdateTest(Result,Info,'');
+      UpdateTest(aID,Info,'');
     end
   else
-    Verbose(V_WARNING,'Could not find test "'+Name+'" or info about this test.');
+    Verbose(V_WARNING,'Could not find test "'+aName+'" or info about this test.');
 end;
+
+
+procedure TTestSQL.LoadRenames;
+
+const
+  SSelectRenames = 'SELECT TRN_OLDNAME, TRN_TEST_FK FROM TESTRENAMES';
+
+var
+  Qry : TSQLQuery;
+
+begin
+  FreeAndNil(FRenames);
+  FRenames:=TFPDataHashTable.Create;
+  if not OpenQuery(SSelectRenames,Qry,False) then
+    exit;
+  try
+    While not Qry.EOF do
+      begin
+      FRenames.Add(Qry.Fields[0].AsString,Pointer(PtrInt(Qry.Fields[1].AsInteger)));
+      Qry.Next;
+      end;
+  finally
+    FreeQueryResult(Qry);
+  end;
+end;
+
+
+function TTestSQL.GetRenamedTestID(const aOldName: String): Integer;
+
+begin
+  Result:=-1;
+  if Assigned(FRenames) and Assigned(FRenames.Find(aOldName)) then
+    Result:=PtrInt(FRenames[aOldName]);
+end;
+
+
+function TTestSQL.RenameTest(const aOldName, aNewName: String): Integer;
+
+const
+  SRenameTest = 'SELECT RENAME_TEST(''%s'',''%s'')';
+
+var
+  lProgram : String;
+
+begin
+  Result:=IDQuery(Format(SRenameTest,[EscapeSQL(aOldName),EscapeSQL(aNewName)]));
+  if (Result=-1) or (TestSrcDir='') then
+    exit;
+  lProgram:=PUnitProgramName(aNewName);
+  UpdateTestFromFile(Result,aNewName,lProgram=aNewName,lProgram);
+end;
+
+
+function TTestSQL.RenameTests(const aFileName: String): Integer;
+
+var
+  lLines : TStrings;
+  lLine,lOld,lNew : String;
+  I : Integer;
+
+begin
+  Result:=0;
+  lLines:=TStringList.Create;
+  try
+    lLines.LoadFromFile(aFileName);
+    For I:=0 to lLines.Count-1 do
+      begin
+      lLine:=Trim(lLines[I]);
+      if (lLine='') or (lLine[1]='#') then
+        continue;
+      lNew:=lLine;
+      lOld:=GetToken(lNew,[' ',#9]);
+      lNew:=Trim(lNew);
+      if (lNew='') or (RenameTest(lOld,lNew)=-1) then
+        begin
+        Verbose(V_WARNING,Format('%s(%d): test not renamed: %s',[aFileName,I+1,lLine]));
+        Inc(Result);
+        end;
+      end;
+  finally
+    lLines.Free;
+  end;
+end;
+
 
 
 function TTestSQL.UpdateTest(ID: Integer; Info: TConfig; const Source: String): Boolean;
@@ -1196,10 +1299,19 @@ begin
   Result:=ID64Query(Format('SELECT (TU_FAILEDTOCOMPILE + TU_FAILEDTOFAIL + TU_FAILEDTORUN) FROM TESTRUN WHERE (TU_ID=%d)',[aRunID]));
 end;
 
-function TTestSQL.RequireTestID(const aName: String): Integer;
+function TTestSQL.FindTestID(const aName: String): Integer;
 
 begin
   Result:=GetTestID(aName);
+  If Result=-1 then
+    Result:=GetRenamedTestID(aName);
+end;
+
+
+function TTestSQL.RequireTestID(const aName: String): Integer;
+
+begin
+  Result:=FindTestID(aName);
   If Result=-1 then
     Result:=AddTest(aName,True);
   If Result=-1 then
@@ -1209,7 +1321,7 @@ end;
 function TTestSQL.RequireTestID(const aName, aFileName: String): Integer;
 
 begin
-  Result:=GetTestID(aName);
+  Result:=FindTestID(aName);
   If Result=-1 then
     Result:=AddTest(aName,False,aFileName);
   If Result=-1 then

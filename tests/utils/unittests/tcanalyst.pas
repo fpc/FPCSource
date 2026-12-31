@@ -19,6 +19,10 @@ type
     function GetSQL: TTestSQL; override;
     // Analyse a run of one punit program with 3 tests, of which 1 fails if aFailed is True
     procedure AnalyseRun(aFailed, aPUnit: Boolean; aDate: TDateTime);
+    // Analyse a run with the given lines in the log
+    procedure AnalyseLog(const aLines: array of String; aDate: TDateTime);
+    // Add the platform of the analysed runs
+    procedure AddPlatformData;
     // Number of test results with the given status for a test
     function CountResults(const aTest: String; aStatus: TTestStatus): Int64;
   public
@@ -34,6 +38,8 @@ type
     procedure TestSaveResultsDifferNewerDate;
     procedure TestPUnitResults;
     procedure TestPUnitDisabled;
+    procedure TestRenamed;
+    procedure TestRenamedSameTest;
   end;
 
 implementation
@@ -234,6 +240,90 @@ function TTestAnalyst.CountResults(const aTest: String; aStatus: TTestStatus): I
 begin
   Result:=TDBHelper.CountRecords('TESTRESULTS inner join TESTS on (TR_TEST_FK=T_ID)',
                                  Format('(T_NAME=''%s'') and (TR_RESULT=%d)',[TTestSQL.EscapeSQL(aTest),Ord(aStatus)]));
+end;
+
+
+procedure TTestAnalyst.AddPlatformData;
+
+begin
+  SQL.AddOS('linux');
+  SQL.AddCPU('x86_64');
+  SQL.AddVersion('3.3.1',Date);
+  SQL.AddCategory('Compiler/RTL');
+end;
+
+
+procedure TTestAnalyst.AnalyseLog(const aLines: array of String; aDate: TDateTime);
+
+var
+  lConfig : TDigestConfig;
+  lData : TTestRunData;
+  lLog : TStringList;
+  lAnalyst : TDBDigestAnalyzer;
+
+begin
+  lConfig:=Default(TDigestConfig);
+  lData:=Default(TTestRunData);
+  lData.OS:='linux';
+  lData.CPU:='x86_64';
+  lData.Version:='3.3.1';
+  lData.Date:=aDate;
+  lData.logfile:=GetTempFileName;
+  lAnalyst:=Nil;
+  lLog:=TStringList.Create;
+  try
+    lLog.AddStrings(aLines);
+    lLog.SaveToFile(lData.logfile);
+    lAnalyst:=TDBDigestAnalyzer.Create(SQL,'');
+    lAnalyst.Analyse(lConfig,lData);
+  finally
+    lAnalyst.Free;
+    lLog.Free;
+    DeleteFile(lData.logfile);
+  end;
+end;
+
+
+procedure TTestAnalyst.TestRenamed;
+
+begin
+  AddPlatformData;
+  AnalyseLog([successfully_compiled+'old.pp',successfully_run+'old.pp'],Date-2);
+  SQL.RenameTest('old.pp','new.pp');
+  AnalyseLog([successfully_compiled+'old.pp',failed_to_run+'old.pp'],Date-1);
+  AnalyseLog([successfully_compiled+'new.pp',successfully_run+'new.pp'],Date);
+  AssertEquals('Tests',1,TDBHelper.CountRecords('TESTS'));
+  AssertEquals('Successful results',2,CountResults('new.pp',stSuccessFullyRun));
+  AssertEquals('Failed results',1,CountResults('new.pp',stFailedToRun));
+end;
+
+
+procedure TTestAnalyst.TestRenamedSameTest;
+
+const
+  SNewestResult = 'TESTRESULTS inner join TESTRUN on (TR_TESTRUN_FK=TU_ID)';
+
+  procedure CheckResult(const aMsg : String; aStatus : TTestStatus; aDate : TDateTime);
+
+  begin
+    AssertEquals(aMsg,1,TDBHelper.CountRecords(SNewestResult,Format('(TU_DATE=''%s'') and (TR_RESULT=%d)',[TTestSQL.SQLDate(aDate),Ord(aStatus)])));
+    AssertEquals(aMsg+', one result',1,TDBHelper.CountRecords(SNewestResult,Format('(TU_DATE=''%s'')',[TTestSQL.SQLDate(aDate)])));
+  end;
+
+begin
+  AddPlatformData;
+  SQL.RenameTest('a.pp','new.pp');
+  SQL.RenameTest('b.pp','new.pp');
+  AnalyseLog([successfully_compiled+'a.pp',failed_to_run+'a.pp',successfully_compiled+'b.pp',successfully_run+'b.pp'],Date-4);
+  CheckResult('Failure before success',stFailedToRun,Date-4);
+  AssertEquals('Totals',1,TDBHelper.CountRecords('TESTRUN','(TU_SUCCESSFULLYRUN=1) and (TU_FAILEDTORUN=1) and (TU_SUCCESFULLYCOMPILED=0)'));
+  AnalyseLog([successfully_compiled+'a.pp',failed_to_run+'a.pp',successfully_compiled+'b.pp',successfully_run+'b.pp'],Date-3);
+  AssertEquals('Unchanged failure is not added',1,TDBHelper.CountRecords('TESTRESULTS'));
+  AnalyseLog([successfully_compiled+'a.pp',successfully_run+'a.pp',skipping_other_cpu+'b.pp'],Date-2);
+  CheckResult('Success before skipped',stSuccessFullyRun,Date-2);
+  AnalyseLog([successfully_compiled+'a.pp',successfully_run+'a.pp',failed_to_compile+'b.pp'],Date-1);
+  CheckResult('Success before failure',stFailedToCompile,Date-1);
+  AssertEquals('Tests',1,TDBHelper.CountRecords('TESTS'));
 end;
 
 

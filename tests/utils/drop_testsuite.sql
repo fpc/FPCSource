@@ -7,6 +7,8 @@ drop table testplatform;
 drop table testcategory;
 drop table testcpu;
 drop table testos;
+drop function rename_test;
+drop table testrenames;
 drop table tests;
 drop table testversion;
 drop sequence seq_testcategory;

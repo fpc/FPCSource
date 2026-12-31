@@ -179,6 +179,7 @@ begin
   ClearTable('TESTCPU');
   ClearTable('TESTCATEGORY');
   ClearTable('TESTVERSION');
+  ClearTable('TESTRENAMES');
   ClearTable('TESTS');
 end;
 

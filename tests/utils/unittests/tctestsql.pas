@@ -15,6 +15,8 @@ type
 
   TTestBaseSQLCase = class(TTestCase)
   Protected
+    // Add a test and return the ID
+    function AddNamedTest(const aName: String): Integer;
     function CreateResultData(out aData: TTestRunData; out aResult: TTestResultData; DateOffset: Integer = 0): Int64;
     function PreparePlatform(var aData: TTestRunData): Integer;
     procedure CreateSource(const aFileName : String);
@@ -58,6 +60,14 @@ type
     procedure TestGetVersionID;
     procedure TestGetTestID;
     procedure TestGetRunID;
+    procedure TestRenameTest;
+    procedure TestRenameTwice;
+    procedure TestRenameAddedAgain;
+    procedure TestRenameUnknown;
+    procedure TestRenameMerge;
+    procedure TestRenameRefused;
+    procedure TestRenameFile;
+    procedure TestRequireRenamed;
     procedure TestHistoryNoHistory;
     procedure TestHistoryWithHistory;
     Procedure TestGetPreviousTestRun;
@@ -72,6 +82,13 @@ implementation
 uses tsstring, tcsetup;
 
 { TTestBaseSQLCase }
+
+function TTestBaseSQLCase.AddNamedTest(const aName: String): Integer;
+
+begin
+  TDBHelper.ExecSQL(Format('INSERT INTO TESTS (T_NAME,T_ADDDATE) VALUES (''%s'',CURRENT_DATE)',[aName]));
+  Result:=SQL.GetTestID(aName);
+end;
 
 
 procedure TTestBaseSQLCase.DeleteSource(const aFileName: String);
@@ -590,6 +607,174 @@ begin
   AssertEquals('Get y',2,SQL.GetTestID('y.pp'));
   AssertEquals('Get z',-1,SQL.GetCategoryID('z.pp'));
 end;
+
+procedure TTestSQLCase.TestRenameTest;
+
+var
+  lID : Integer;
+
+begin
+  lID:=AddNamedTest('old.pp');
+  AssertEquals('Same ID',lID,SQL.RenameTest('old.pp','p.pp/S/It''s new'));
+  AssertEquals('New name',lID,SQL.GetTestID('p.pp/S/It''s new'));
+  AssertEquals('Old name is no test',-1,SQL.GetTestID('old.pp'));
+  AssertEquals('Renames not loaded',-1,SQL.GetRenamedTestID('old.pp'));
+  SQL.LoadRenames;
+  AssertEquals('Old name',lID,SQL.GetRenamedTestID('old.pp'));
+  AssertEquals('Unknown name',-1,SQL.GetRenamedTestID('none.pp'));
+  AssertEquals('Repeated rename',lID,SQL.RenameTest('old.pp','p.pp/S/It''s new'));
+  AssertEquals('One old name',1,TDBHelper.CountRecords('TESTRENAMES'));
+end;
+
+
+procedure TTestSQLCase.TestRenameTwice;
+
+var
+  lID : Integer;
+
+begin
+  lID:=AddNamedTest('a.pp');
+  SQL.RenameTest('a.pp','b.pp');
+  AssertEquals('Second rename',lID,SQL.RenameTest('b.pp','c.pp'));
+  SQL.LoadRenames;
+  AssertEquals('First name',lID,SQL.GetRenamedTestID('a.pp'));
+  AssertEquals('Second name',lID,SQL.GetRenamedTestID('b.pp'));
+  AssertEquals('Rename back',lID,SQL.RenameTest('c.pp','a.pp'));
+  SQL.LoadRenames;
+  AssertEquals('First name is current',lID,SQL.GetTestID('a.pp'));
+  AssertEquals('First name is not an old name',-1,SQL.GetRenamedTestID('a.pp'));
+  AssertEquals('Third name',lID,SQL.GetRenamedTestID('c.pp'));
+end;
+
+
+procedure TTestSQLCase.TestRenameAddedAgain;
+
+var
+  lData : TTestRunData;
+  lResult : TTestResultData;
+  lID : Integer;
+
+begin
+  lID:=AddNamedTest('x.pp');
+  SQL.RenameTest('x.pp','new.pp');
+  CreateResultData(lData,lResult);
+  AssertTrue('Old name is a new test',lResult.TestID<>lID);
+  AssertEquals('Rename again',lID,SQL.RenameTest('x.pp','new.pp'));
+  AssertEquals('One test',1,TDBHelper.CountRecords('TESTS'));
+  AssertEquals('Result moved',1,TDBHelper.CountRecords('TESTRESULTS',Format('TR_TEST_FK=%d',[lID])));
+  AssertEquals('Last result',lResult.ID,SQL.GetLastTestResult(lID,lData.PlatformID).ID);
+  AssertEquals('One old name',1,TDBHelper.CountRecords('TESTRENAMES'));
+end;
+
+
+procedure TTestSQLCase.TestRenameUnknown;
+
+var
+  lID : Integer;
+
+begin
+  lID:=SQL.RenameTest('old.pp','new.pp');
+  AssertTrue('Test created',lID>0);
+  AssertEquals('New name',lID,SQL.GetTestID('new.pp'));
+  SQL.LoadRenames;
+  AssertEquals('Old name',lID,SQL.GetRenamedTestID('old.pp'));
+end;
+
+
+procedure TTestSQLCase.TestRenameMerge;
+
+var
+  lData : TTestRunData;
+  lResult : TTestResultData;
+  lOldID,lNewID,lOther : Integer;
+  lLast : Int64;
+
+begin
+  lOther:=AddNamedTest('older.pp');
+  lNewID:=AddNamedTest('new.pp');
+  // 2 runs of x.pp, the second one also has a result for new.pp
+  CreateResultData(lData,lResult,2);
+  lOldID:=lResult.TestID;
+  CreateResultData(lData,lResult,1);
+  AssertEquals('Same test',lOldID,lResult.TestID);
+  lResult.TestID:=lNewID;
+  lResult.TestResult:=stFailedToRun;
+  lLast:=SQL.AddTestResult(lResult);
+  AssertEquals('Rename to x.pp',lOldID,SQL.RenameTest('older.pp','x.pp'));
+  AssertEquals('Merge',lNewID,SQL.RenameTest('x.pp','new.pp'));
+  AssertEquals('Old tests removed',0,TDBHelper.CountRecords('TESTS',Format('T_ID in (%d,%d)',[lOldID,lOther])));
+  AssertEquals('One result for each run',2,TDBHelper.CountRecords('TESTRESULTS',Format('TR_TEST_FK=%d',[lNewID])));
+  AssertEquals('Result of new name is kept',1,TDBHelper.CountRecords('TESTRESULTS',Format('(TR_ID=%d) and (TR_TESTRUN_FK=%d)',[lLast,lData.RunID])));
+  AssertEquals('Last result',lLast,SQL.GetLastTestResult(lNewID,lData.PlatformID).ID);
+  AssertEquals('Previous result',1,TDBHelper.CountRecords('TESTPREVIOUSRESULTS',Format('(TPR_TEST_FK=%d) and (TPR_TESTRESULTS_FK<>%d)',[lNewID,lLast])));
+  SQL.LoadRenames;
+  AssertEquals('Old name',lNewID,SQL.GetRenamedTestID('x.pp'));
+  AssertEquals('Older name',lNewID,SQL.GetRenamedTestID('older.pp'));
+end;
+
+
+procedure TTestSQLCase.TestRenameRefused;
+
+var
+  lA,lC : Integer;
+
+begin
+  lA:=AddNamedTest('a.pp');
+  lC:=AddNamedTest('c.pp');
+  SQL.RenameTest('a.pp','b.pp');
+  AssertEquals('Old name of another test',-1,SQL.RenameTest('c.pp','a.pp'));
+  AssertEquals('Already renamed to another test',-1,SQL.RenameTest('a.pp','c.pp'));
+  AssertEquals('First test',lA,SQL.GetTestID('b.pp'));
+  AssertEquals('Second test',lC,SQL.GetTestID('c.pp'));
+end;
+
+
+procedure TTestSQLCase.TestRenameFile;
+
+var
+  lFileName : String;
+  lLines : TStrings;
+  lID : Integer;
+
+begin
+  lID:=AddNamedTest('a.pp');
+  lFileName:=GetTempFileName;
+  lLines:=TStringList.Create;
+  try
+    lLines.Add('# comment');
+    lLines.Add('');
+    lLines.Add('a.pp'#9' p.pp/Suite/Test name ');
+    lLines.Add('b.pp');
+    lLines.Add('c.pp d.pp');
+    lLines.SaveToFile(lFileName);
+    AssertEquals('Line without a new name fails',1,SQL.RenameTests(lFileName));
+  finally
+    lLines.Free;
+    DeleteFile(lFileName);
+  end;
+  AssertEquals('Name with a space',lID,SQL.GetTestID('p.pp/Suite/Test name'));
+  AssertTrue('Line after the failed line',SQL.GetTestID('d.pp')>0);
+  AssertEquals('Old names',2,TDBHelper.CountRecords('TESTRENAMES'));
+end;
+
+
+procedure TTestSQLCase.TestRequireRenamed;
+
+var
+  lID,lUnit : Integer;
+
+begin
+  lID:=AddNamedTest('a.pp');
+  lUnit:=AddNamedTest('u.pp/S/A');
+  SQL.RenameTest('a.pp','b.pp');
+  SQL.RenameTest('u.pp/S/A','u.pp/S/B');
+  SQL.LoadRenames;
+  AssertEquals('Old name',lID,SQL.RequireTestID('a.pp'));
+  AssertEquals('Current name',lID,SQL.RequireTestID('b.pp'));
+  AssertEquals('Old name of a unit test',lUnit,SQL.RequireTestID('u.pp/S/A','u.pp'));
+  AssertEquals('No tests added',2,TDBHelper.CountRecords('TESTS'));
+end;
+
 
 procedure TTestSQLCase.TestGetRunID;
 
