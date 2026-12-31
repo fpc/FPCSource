@@ -811,6 +811,7 @@ type
     Procedure TestClassInterface_COM_ArrayOfIntf_AssignVar;
     Procedure TestClassInterface_COM_ArrayOfIntf_AssignPlus;
     Procedure TestClassInterface_COM_ArrayOfIntf_AssignConcat;
+    Procedure TestClassInterface_COM_ArrayOfArrayOfIntf;
     Procedure TestClassInterface_COM_ArrayOfIntf_AssignArg;
     Procedure TestClassInterface_COM_ArrayOfIntf_InitFail;
     Procedure TestClassInterface_COM_ArrayOfIntf_FunctionResult;
@@ -27033,6 +27034,55 @@ begin
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_ArrayOfArrayOfIntf;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  '{$modeswitch ArrayOperators}',
+  'type',
+  '  IUnknown = interface end;',
+  '  TIntfs = array of IUnknown;',
+  '  TMatrix = array of TIntfs;',
+  'procedure Run;',
+  'var',
+  '  n: TIntfs;',
+  '  a, b: TMatrix;',
+  'begin',
+  '  b:=Copy(a);',
+  '  b:=Copy(a,1,2);',
+  '  b:=Concat(a,b);',
+  '  b:=a+b;',
+  '  a:=a+[n];',
+  '  a:=Concat(a,[n]);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_ArrayOfArrayOfIntf',
+    LinesToStr([
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'this.Run = function () {',
+    '  var n = null;',
+    '  var a = null;',
+    '  var b = null;',
+    '  try {',
+    '    b = rtl.setIntfL(b, rtl.arrayCopy("R", a, 0), true);',
+    '    b = rtl.setIntfL(b, rtl.arrayCopy("R", a, 1, 2), true);',
+    '    b = rtl.setIntfL(b, rtl.arrayConcat("R", a, b), true);',
+    '    b = rtl.setIntfL(b, rtl.arrayConcat("R", a, b), true);',
+    '    a = rtl.setIntfL(a, rtl.arrayPush("R", a, n), true);',
+    '    a = rtl.setIntfL(a, rtl.arrayPush("R", a, n), true);',
+    '  } finally {',
+    '    rtl._Release(b);',
+    '    rtl._Release(a);',
+    '  };',
+    '};',
+    '']),
+    LinesToStr([
     '']));
 end;
 

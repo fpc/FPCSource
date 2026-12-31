@@ -21755,14 +21755,15 @@ end;
 function TPasToJSConverter.CreateArrayElCloneType(ArrayType: TPasArrayType;
   PosEl: TPasElement; AContext: TConvertContext): TJSElement;
 // create the type parameter of rtl.arrayClone for elements of an array type
-// returns nil for dynamic arrays of COM interfaces
 begin
   if length(ArrayType.Ranges)=0 then
     begin
     if AContext.Resolver.IsManagedJSType(ArrayType) then
-      exit(nil);
-    // rtl.arrayRef
-    Result:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnArray_Reference)]);
+      // array of COM interface
+      Result:=CreateLiteralString(PosEl,GetBIName(pbivnIntfRefCnt))
+    else
+      // rtl.arrayRef
+      Result:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnArray_Reference)]);
     end
   else if AContext.Resolver.HasStaticArrayCloneFunc(ArrayType) then
     // TArrayType$clone
@@ -21804,7 +21805,6 @@ var
   Call: TJSCallExpression;
   Func: TPas2JSBuiltInName;
   TypeEl: TPasType;
-  CloneType: TJSElement;
   C: TClass;
 begin
   Result:=nil;
@@ -21824,13 +21824,9 @@ begin
       if TypeEl.ClassType=TPasArrayType then
         begin
         // array of array
-        CloneType:=CreateArrayElCloneType(TPasArrayType(TypeEl),PosEl,AContext);
-        if CloneType<>nil then
-          begin
-          // rtl.arrayConcat(type,array1,array2,...)
-          Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(Func)]);
-          Call.AddArg(CloneType);
-          end
+        // rtl.arrayConcat(type,array1,array2,...)
+        Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(Func)]);
+        Call.AddArg(CreateArrayElCloneType(TPasArrayType(TypeEl),PosEl,AContext));
         end
       else if C=TPasRecordType then
         begin
