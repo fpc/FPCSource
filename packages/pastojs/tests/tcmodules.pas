@@ -823,6 +823,8 @@ type
     Procedure TestClassInterface_COM_ArrayOfArrayOfIntf_BIFuncsVarParam;
     Procedure TestClassInterface_COM_ArrayOfIntf_InsertObject;
     Procedure TestClassInterface_Corba_ArrayOfIntf_InsertObject;
+    Procedure TestClassInterface_COM_ArrayOfIntf_LitObject;
+    Procedure TestClassInterface_Corba_ArrayOfIntf_LitObject;
     Procedure TestClassInterface_COM_ArrayOfIntf_ForIn;
     Procedure TestClassInterface_COM_StaticArrayOfIntfFail;
     Procedure TestClassInterface_COM_RecordIntfFail;
@@ -27739,6 +27741,133 @@ begin
     '  a = rtl.arrayInsert(rtl.getIntfT(o, $mod.IUnknown), a, 1);',
     '  a = rtl.arrayInsert(rtl.getIntfT($mod.TObject.$create("Create"), $mod.IUnknown), a, 2);',
     '  v.set(rtl.arrayInsert(rtl.getIntfT(o, $mod.IUnknown), v.get(), 3));',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_ArrayOfIntf_LitObject;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  '{$modeswitch ArrayOperators}',
+  'type',
+  '  IUnknown = interface',
+  '    function _AddRef: longint;',
+  '    function _Release: longint;',
+  '  end;',
+  '  TBirdArray = array of IUnknown;',
+  '  TObject = class(IUnknown)',
+  '    function _AddRef: longint;',
+  '    function _Release: longint;',
+  '  end;',
+  'function TObject._AddRef: longint; begin end;',
+  'function TObject._Release: longint; begin end;',
+  'procedure DoIt(const a: array of IUnknown); begin end;',
+  'procedure Run(o: TObject);',
+  'var a, b: TBirdArray;',
+  'begin',
+  '  a:=[o,nil];',
+  '  a:=a+[o];',
+  '  a:=Concat(a,[o]);',
+  '  b:=[o]+a;',
+  '  b:=Concat(a,[o]);',
+  '  DoIt([o]);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_ArrayOfIntf_LitObject',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{D7ADB0E1-758A-322B-BDDF-21CD521DDFA9}", ["_AddRef", "_Release"], null);',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this._AddRef = function () {',
+    '    var Result = 0;',
+    '    return Result;',
+    '  };',
+    '  this._Release = function () {',
+    '    var Result = 0;',
+    '    return Result;',
+    '  };',
+    '  rtl.addIntf(this, $mod.IUnknown);',
+    '});',
+    'this.DoIt = function (a) {',
+    '};',
+    'this.Run = function (o) {',
+    '  var a = null;',
+    '  var b = null;',
+    '  var $ir = rtl.createIntfRefs();',
+    '  try {',
+    '    a = rtl.setIntfL(a, rtl.arrayManaged(1, 2, [$ir.ref(1, rtl.queryIntfT(o, $mod.IUnknown)), null]), true);',
+    '    a = rtl.setIntfL(a, rtl.arrayPush("R", a, $ir.ref(2, rtl.queryIntfT(o, $mod.IUnknown))), true);',
+    '    a = rtl.setIntfL(a, rtl.arrayPush("R", a, $ir.ref(3, rtl.queryIntfT(o, $mod.IUnknown))), true);',
+    '    b = rtl.setIntfL(b, rtl.arrayConcat("R", $ir.ref(5, rtl.arrayManaged(1, 2, [$ir.ref(4, rtl.queryIntfT(o, $mod.IUnknown))])), a), true);',
+    '    b = rtl.setIntfL(b, rtl.arrayConcat("R", a, $ir.ref(7, rtl.arrayManaged(1, 2, [$ir.ref(6, rtl.queryIntfT(o, $mod.IUnknown))]))), true);',
+    '    $mod.DoIt($ir.ref(9, rtl.arrayManaged(1, 2, [$ir.ref(8, rtl.queryIntfT(o, $mod.IUnknown))])));',
+    '  } finally {',
+    '    $ir.free();',
+    '    rtl._Release(a);',
+    '    rtl._Release(b);',
+    '  };',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_Corba_ArrayOfIntf_LitObject;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces corba}',
+  '{$modeswitch ArrayOperators}',
+  'type',
+  '  IUnknown = interface',
+  '  end;',
+  '  TBirdArray = array of IUnknown;',
+  '  TObject = class(IUnknown)',
+  '  end;',
+  'procedure DoIt(const a: array of IUnknown); begin end;',
+  'procedure Run(o: TObject);',
+  'var a, b: TBirdArray;',
+  'begin',
+  '  a:=[o,nil];',
+  '  a:=a+[o];',
+  '  a:=Concat(a,[o]);',
+  '  b:=[o]+a;',
+  '  b:=Concat(a,[o]);',
+  '  DoIt([o]);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_Corba_ArrayOfIntf_LitObject',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  rtl.addIntf(this, $mod.IUnknown);',
+    '});',
+    'this.DoIt = function (a) {',
+    '};',
+    'this.Run = function (o) {',
+    '  var a = [];',
+    '  var b = [];',
+    '  a = [rtl.getIntfT(o, $mod.IUnknown), null];',
+    '  a = rtl.arrayPushN(a, rtl.getIntfT(o, $mod.IUnknown));',
+    '  a = rtl.arrayPushN(a, rtl.getIntfT(o, $mod.IUnknown));',
+    '  b = rtl.arrayConcatN([rtl.getIntfT(o, $mod.IUnknown)], a);',
+    '  b = rtl.arrayConcatN(a, [rtl.getIntfT(o, $mod.IUnknown)]);',
+    '  $mod.DoIt([rtl.getIntfT(o, $mod.IUnknown)]);',
     '};',
     '']),
     LinesToStr([ // $mod.$main

@@ -21923,7 +21923,10 @@ function TPasToJSConverter.CreateArrayInit(ArrayType: TPasArrayType;
         else
           JS:=CreateArrayEl(ExprArray[i],AContext);
         if RgIndex>=length(CurArrType.Ranges)-1 then
+          begin
           JS:=ConvertInitCurrency(ElTypeResolved,ExprArray[i],JS,AContext);
+          JS:=ConvertClassInstToIntf(ElTypeResolved,ExprArray[i],JS,AContext);
+          end;
         Result.Elements.AddElement.Expr:=JS;
         end;
     end;
@@ -26723,8 +26726,11 @@ var
   Call: TJSCallExpression;
   i: Integer;
   JS: TJSElement;
+  aResolver: TPas2JSResolver;
+  ElTypeResolved: TPasResolverResult;
 begin
   Result:=nil;
+  aResolver:=AssignContext.Resolver;
   LeftExpr:=El.Left;
   if not (LeftExpr.CustomData is TResolvedReference) then exit;
   LeftRef:=TResolvedReference(LeftExpr.CustomData);
@@ -26764,9 +26770,12 @@ begin
             Call:=CreateArrayConcat(AssignContext.LeftResolved.LoTypeEl as TPasArrayType,
                                     El,ParentContext,true);
             Call.AddArg(ConvertExpression(FirstParam,ParentContext));
+            aResolver.ComputeElement(aResolver.GetArrayElType(
+              TPasArrayType(AssignContext.LeftResolved.LoTypeEl)),ElTypeResolved,[rcType]);
             for i:=0 to length(SubParams.Params)-1 do
               begin
               JS:=ConvertExpression(SubParams.Params[i],ParentContext);
+              JS:=ConvertClassInstToIntf(ElTypeResolved,SubParams.Params[i],JS,ParentContext);
               Call.AddArg(JS);
               end;
             Result:=Call;
@@ -26793,8 +26802,11 @@ var
   Call: TJSCallExpression;
   i: Integer;
   JS: TJSElement;
+  aResolver: TPas2JSResolver;
+  ElTypeResolved: TPasResolverResult;
 begin
   Result:=nil;
+  aResolver:=AssignContext.Resolver;
   BinLeft:=Bin.Left;
   if not (BinLeft.CustomData is TResolvedReference) then
     exit;
@@ -26820,9 +26832,12 @@ begin
       Call:=CreateArrayConcat(AssignContext.LeftResolved.LoTypeEl as TPasArrayType,
                               El,ParentContext,true);
       Call.AddArg(ConvertExpression(BinLeft,ParentContext));
+      aResolver.ComputeElement(aResolver.GetArrayElType(
+        TPasArrayType(AssignContext.LeftResolved.LoTypeEl)),ElTypeResolved,[rcType]);
       for i:=0 to length(SubParams.Params)-1 do
         begin
         JS:=ConvertExpression(SubParams.Params[i],ParentContext);
+        JS:=ConvertClassInstToIntf(ElTypeResolved,SubParams.Params[i],JS,ParentContext);
         //JS:=CreateArrayEl(SubParams.Params[i],ParentContext);
         Call.AddArg(JS);
         end;
