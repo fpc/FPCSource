@@ -1515,6 +1515,7 @@ type
   public
     constructor Create(AParent: TRttiType; aHandle:  PVmtMethodExEntry);
     constructor Create(AParent: TRttiType; AHandle: Pointer); override;
+    destructor Destroy; override;
     function GetAttributes: TCustomAttributeArray; override;
     function Invoke(aInstance: TValue; const aArgs: array of TValue): TValue; override;
   end;
@@ -2471,6 +2472,15 @@ end;
 constructor TRttiInstanceMethod.Create(AParent: TRttiType; AHandle: Pointer);
 begin
   Create(AParent, PVmtMethodExEntry(AHandle));
+end;
+
+destructor TRttiInstanceMethod.Destroy;
+var
+  attr: TCustomAttribute;
+begin
+  for attr in FAttributes do
+    attr.Free;
+  inherited Destroy;
 end;
 
 function TRttiInstanceMethod.GetAttributes: TCustomAttributeArray;
