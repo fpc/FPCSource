@@ -820,6 +820,7 @@ type
     Procedure TestClassInterface_COM_ArrayOfIntf_Property;
     Procedure TestClassInterface_COM_ArrayOfIntf_BIFuncs;
     Procedure TestClassInterface_COM_ArrayOfIntf_BIFuncsVarParam;
+    Procedure TestClassInterface_COM_ArrayOfArrayOfIntf_BIFuncsVarParam;
     Procedure TestClassInterface_COM_ArrayOfIntf_ForIn;
     Procedure TestClassInterface_COM_StaticArrayOfIntfFail;
     Procedure TestClassInterface_COM_RecordIntfFail;
@@ -27500,6 +27501,7 @@ begin
   '  a:=concat(b);',
   '  a:=concat(b,a);',
   '  insert(i,b,1);',
+  '  insert(nil,b,3);',
   '  delete(a,1,2);', // array,index,count
   'end;',
   'begin',
@@ -27519,6 +27521,7 @@ begin
     '    a = rtl.setIntfL(a, b);',
     '    a = rtl.setIntfL(a, rtl.arrayConcat("R", b, a), true);',
     '    b = rtl.arrayInsert(i, b, 1, "R");',
+    '    b = rtl.arrayInsert(null, b, 3, "R");',
     '    a = rtl.arrayDeleteR(a, 1, 2);',
     '  } finally {',
     '    rtl._Release(a);',
@@ -27544,7 +27547,9 @@ begin
   '  i: IBird;',
   'begin',
   '  insert(i,a,1);',
+  '  insert(nil,a,4);',
   '  delete(a,2,3);', // array,index,count
+  '  SetLength(a,5);',
   'end;',
   'begin',
   '']);
@@ -27555,8 +27560,64 @@ begin
     'rtl.createInterface(this, "IBird", "{4B0D080B-C0F6-396E-AE88-000B87785074}", [], this.IUnknown);',
     'this.Run = function (a) {',
     '  var i = null;',
-    '  a.set(rtl.arrayInsert(i, a.get(), 1, "R"));',
-    '  a.set(rtl.arrayDeleteR(a.get(), 2, 3));',
+    '  a.set(rtl.arrayInsert(i, a.get(), 1, "RS"));',
+    '  a.set(rtl.arrayInsert(null, a.get(), 4, "RS"));',
+    '  a.set(rtl.arrayDeleteR(a.get(), 2, 3, "RS"));',
+    '  a.set(rtl.arraySetLength(a.get(), "RS", 5));',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_ArrayOfArrayOfIntf_BIFuncsVarParam;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  'type',
+  '  IUnknown = interface end;',
+  '  IBird = interface(IUnknown)',
+  '  end;',
+  '  TBirdArray = array of IBird;',
+  '  TBirdGrid = array of TBirdArray;',
+  'procedure Run(var g: TBirdGrid; const a: TBirdArray; const i: IBird);',
+  'begin',
+  '  insert(a,g,1);',
+  '  delete(g,2,3);',
+  '  SetLength(g,4);',
+  '  SetLength(g,5,6);',
+  '  insert(i,g[0],1);',
+  '  delete(g[0],2,3);',
+  '  SetLength(g[0],4);',
+  'end;',
+  '{$R+}',
+  'procedure RunChecked(var g: TBirdGrid; const i: IBird);',
+  'var n: longint;',
+  'begin',
+  '  insert(i,g[n],1);',
+  '  SetLength(g[n],4);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_ArrayOfArrayOfIntf_BIFuncsVarParam',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'rtl.createInterface(this, "IBird", "{4B0D080B-C0F6-396E-AE88-000B87785074}", [], this.IUnknown);',
+    'this.Run = function (g, a, i) {',
+    '  g.set(rtl.arrayInsert(a, g.get(), 1, "RS"));',
+    '  g.set(rtl.arrayDeleteR(g.get(), 2, 3, "RS"));',
+    '  g.set(rtl.arraySetLength(g.get(), "RS", 4));',
+    '  g.set(rtl.arraySetLength(g.get(), "RS", 5, 6));',
+    '  g.get()[0] = rtl.arrayInsert(i, g.get()[0], 1, "R");',
+    '  g.get()[0] = rtl.arrayDeleteR(g.get()[0], 2, 3);',
+    '  g.get()[0] = rtl.arraySetLength(g.get()[0], "R", 4);',
+    '};',
+    'this.RunChecked = function (g, i) {',
+    '  var n = 0;',
+    '  rtl.rcArrW(g.get(), n, rtl.arrayInsert(i, rtl.rcArrR(g.get(), n), 1, "R"));',
+    '  rtl.rcArrW(g.get(), n, rtl.arraySetLength(rtl.rcArrR(g.get(), n), "R", 4));',
     '};',
     '']),
     LinesToStr([ // $mod.$main

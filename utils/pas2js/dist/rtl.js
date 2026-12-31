@@ -963,14 +963,23 @@ var rtl = {
     return a;
   },
 
+  arrayUnshareR: function(a,type){
+    // clone a shared array of COM interface
+    // type 'R': the result replaces one reference of a
+    // type 'RS': the result has refcnt 0, a setter updates the references
+    if (type !== 'RS') a.$pas2jsrefcnt--;
+    return rtl.arrayManaged(type === 'RS' ? 0 : 1,2,a.concat());
+  },
+
   arraySetLength: function(arr,defaultvalue,newlength){
+    // defaultvalue 'R' or 'RS': array of COM interface, see rtl.arrayUnshareR
     var stack = [];
     var s = 9999;
     for (var i=2; i<arguments.length; i++){
       var j = arguments[i];
       if (j==='s'){ s = i-2; }
       else {
-        stack.push({ dim:j+0, a:null, i:0, src:null });
+        stack.push({ dim:j+0, a:null, i:0, src:null, cloned:false });
       }
     }
     var dimmax = stack.length-1;
@@ -982,6 +991,8 @@ var rtl = {
     var srclen = 0, oldlen = 0;
     var type = 0;
     var managed = false;
+    var setter = (defaultvalue === 'RS');
+    var cloned = false;
     if (rtl.isArray(defaultvalue)){
       // array of dyn array
       type = 1;
@@ -993,7 +1004,7 @@ var rtl = {
         // array of set
         type = 3;
       }
-    } else if (defaultvalue == 'R'){
+    } else if (defaultvalue === 'R' || setter){
       // array of COM interface
       type = 4;
       managed = true;
@@ -1004,16 +1015,19 @@ var rtl = {
         item = stack[depth-1];
         src = (item.src && item.src.length>item.i) ? item.src[item.i] : null;
       }
+      cloned = false;
       if (!src){
         // init array
-        managed ? a=rtl.arrayManaged(1) : a=[];
+        managed ? a=rtl.arrayManaged(setter && depth===0 ? 0 : 1) : a=[];
         srclen = 0;
         oldlen = 0;
-      } else if (src.$pas2jsrefcnt>1 || depth>=s){
+      } else if (src.$pas2jsrefcnt>1 || depth>=s || (depth>0 && item.cloned)){
         // clone
+        cloned = true;
         if (managed){
-          a = rtl.arrayManaged(1);
-          src.$pas2jsrefcnt--;
+          a = rtl.arrayManaged(setter && depth===0 ? 0 : 1);
+          // the array containing src, or the setter, keeps its reference
+          if (depth>0 ? !item.cloned : !setter) src.$pas2jsrefcnt--;
         } else {
           a = [];
         }
@@ -1056,6 +1070,7 @@ var rtl = {
           item.a = a;
           item.i = 0;
           item.src = src;
+          item.cloned = cloned;
           depth++;
           continue;
         } else {
@@ -1217,15 +1232,13 @@ var rtl = {
   },
 
   arrayInsert: function(item, a, index, type){
-    // type: missing for simple values, see rtl.arrayClone
-    var m = (type === 'R');
+    // type: missing for simple values, see rtl.arrayClone and rtl.arrayUnshareR
+    var m = (type === 'R' || type === 'RS');
     if (m) rtl._AddRef(item);
     if (a){
       if (a.$pas2jsrefcnt>1){
         if (m){
-          // clone
-          a.$pas2jsrefcnt--;
-          a=rtl.arrayManaged(1,2,a.concat());
+          a=rtl.arrayUnshareR(a,type);
         } else {
           a=type ? rtl.arrayCopy(type,a,0) : a.concat();
         }
@@ -1234,7 +1247,7 @@ var rtl = {
       return a;
     } else {
       a = [item];
-      if (m) a=rtl.arrayManaged(1,0,a);
+      if (m) a=rtl.arrayManaged(type === 'RS' ? 0 : 1,0,a);
       return a;
     }
   },
@@ -1247,14 +1260,11 @@ var rtl = {
     return a;
   },
 
-  arrayDeleteR: function(a, index, count){
+  arrayDeleteR: function(a, index, count, type){
+    // type: 'RS' or missing, see rtl.arrayUnshareR
     if (a===null || index<0 || index>=a.length || count<=0) return a;
     if (index+count>a.length) count=a.length-index;
-    if (a.$pas2jsrefcnt>1){
-      // clone
-      a.$pas2jsrefcnt--;
-      a=rtl.arrayManaged(1,2,a.concat());
-    }
+    if (a.$pas2jsrefcnt>1) a=rtl.arrayUnshareR(a,type);
     for (var i=0; i<count; i++) rtl.setIntfP(a,index+i,null);
     a.splice(index,count);
     return a;
