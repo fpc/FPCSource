@@ -15,6 +15,21 @@ test/units/classes/tstrlonchange.pp ../rtl/tests/testclasses.pp/Classes/OnChange
 test/units/classes/tthreadfinished.pp ../rtl/tests/testclasses.pp/Classes/Threads/Finished
 test/units/classes/ttlist.pp ../rtl/tests/testclasses.pp/Classes/ListSort
 test/units/classes/tvclcomobject.pp ../rtl/tests/testclasses.pp/Classes/Testvclcomobject
+test/units/math/tarithexceptaddr.pp ../rtl/tests/testmath.pp/Math/Exceptions/Address
+test/units/math/tarsinh.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArSinHArCosH
+test/units/math/tartanh.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArTanHLnXP1
+test/units/math/tfpuflags1.pp ../rtl/tests/testmath.pp/Math/Exceptions/RaisedOnce
+test/units/math/thypot.pp ../rtl/tests/testmath.pp/Math/Exponent/Hypot
+test/units/math/tmacheps.pp ../rtl/tests/testmath.pp/Math/Constants/MachineEpsilon
+test/units/math/tminmaxconst.pp ../rtl/tests/testmath.pp/Math/Constants/MinMax
+test/units/math/tnaninf.pp ../rtl/tests/testmath.pp/Math/Constants/NaNInf
+test/units/math/trandg.pp ../rtl/tests/testmath.pp/Math/Random/RandG
+test/units/math/trandomfrom.pp ../rtl/tests/testmath.pp/Math/Random/RandomFrom
+test/units/math/troundm.pp ../rtl/tests/testmath.pp/Math/RoundMode/IntegerToFloat
+test/units/math/troundto.pp ../rtl/tests/testmath.pp/Math/RoundTo/RoundTo
+test/units/math/tsech.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/SecHCscH
+test/units/math/tsincos.pp ../rtl/tests/testmath.pp/Math/Trigonometry/SinCosTypes
+test/units/math/tsum1.pp ../rtl/tests/testmath.pp/Math/Statistics/Statistics
 test/units/sysutils/tadjustlinebreaks.pp ../rtl/tests/testsysutils.pp/SysUtils/AdjustLineBreaks
 test/units/sysutils/tansicaseleak.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiCaseLeaks
 test/units/sysutils/tansistrcase.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiStrCase
@@ -72,6 +87,7 @@ webtbs/tw1450.pp ../rtl/tests/testclasses.pp/Classes/ReadSimpleCommatext
 webtbs/tw1479.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameFileSearch
 webtbs/tw1489.pp ../rtl/tests/testclasses.pp/Classes/WriteSimpleCommatext
 webtbs/tw2432.pp ../rtl/tests/testclasses.pp/Classes/Point
+webtbs/tw3157.pp ../rtl/tests/testmath.pp/Math/Exceptions/UnmaskedPrecision
 webtbs/tw3170.pp ../rtl/tests/testsysutils.pp/SysUtils/CompareNullChar
 webtbs/tw3827.pp ../rtl/tests/testsysutils.pp/SysUtils/CreateGUID
 webtbs/tw3913.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToDate
@@ -82,10 +98,12 @@ webtbs/tw6980.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandDriveLetter
 webtbs/tw7756.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToDecimalPrecision
 webtbs/tw8187.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeToStr
 webtbs/tw9126.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatThousandSeparator
+webtbs/tw10159.pp ../rtl/tests/testmath.pp/Math/RoundTo/SimpleRoundTo
 webtbs/tw10224.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameRelativePath
 webtbs/tw10717.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameTrailingDelimiter
 webtbs/tw10815.pp ../rtl/tests/testclasses.pp/Classes/Threads/ManyThreads
 webtbs/tw11354.pp ../rtl/tests/testfgl.pp/FGL/TestMapBasic
+webtbs/tw12214.pp ../rtl/tests/testmath.pp/Math/Exceptions/Silenced
 webtbs/tw12575.pp ../rtl/tests/testsysutils.pp/SysUtils/FileCloseUnopened
 webtbs/tw12942.pp ../rtl/tests/testclasses.pp/Classes/Threads/StackSize
 webtbs/tw13307.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatTextToFloat
@@ -97,6 +115,7 @@ webtbs/tw14143.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToDecimal
 webtbs/tw14798.pp ../rtl/tests/testclasses.pp/Classes/Streams/EventProperties
 webtbs/tw15500.pp ../rtl/tests/testfgl.pp/FGL/TestMapBasicFind
 webtbs/tw15619.pp ../rtl/tests/testsysutils.pp/SysUtils/SwitchToMultiThread
+webtbs/tw16108.pp ../rtl/tests/testmath.pp/Math/Random/RandomRange
 webtbs/tw16161.pp ../rtl/tests/testclasses.pp/Classes/Streams/StreamAdapter
 webtbs/tw16326.pp ../rtl/tests/testclasses.pp/Classes/Threads/Start
 webtbs/tw16848.pp ../rtl/tests/testsysutils.pp/SysUtils/BoolStrs
@@ -109,6 +128,7 @@ webtbs/tw25398.pp ../rtl/tests/testclasses.pp/Classes/Bits/FindNextBit
 webtbs/tw26627.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandCodePage
 webtbs/tw35027.pp ../rtl/tests/testclasses.pp/Classes/Threads/SynchronizeException
 webtbs/tw38631.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeStamp
+webtbs/tw39867.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/TanH
 webtbs/tw40682.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameConcatPaths
 webtbs/tw40834.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandWindows
 webtbs/tw41736.pp ../rtl/tests/testsysutils.pp/SysUtils/CompareCompareStr
@@ -217,6 +237,26 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 
 # webtbs/tw3695.pp ../rtl/tests/testclasses.pp/Classes/Threads/Synchronize
 # webtbs/tw3814.pp ../rtl/tests/testclasses.pp/Classes/Threads/Synchronize
+
+# webtbs/tw33167.pp ../rtl/tests/testmath.pp/Math/Division/FMod
+# webtbs/tw33167a.pp ../rtl/tests/testmath.pp/Math/Division/FMod
+
+# test/units/math/tarsech.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArcSecH
+
+# webtbs/tw1792.pp ../rtl/tests/testmath.pp/Math/Powers/IntPower
+# webtbs/tw1792a.pp ../rtl/tests/testmath.pp/Math/Powers/IntPower
+# webtbs/tw34124.pp ../rtl/tests/testmath.pp/Math/Powers/IntPower
+
+# test/units/math/tpowerborder.pp ../rtl/tests/testmath.pp/Math/Powers/PowerBorderCases
+
+# webtbs/tw0869.pp ../rtl/tests/testmath.pp/Math/Powers/PowerOperator
+# webtbs/tw0937.pp ../rtl/tests/testmath.pp/Math/Powers/PowerOperator
+# webtbs/tw3005.pp ../rtl/tests/testmath.pp/Math/Powers/PowerOperator
+# webtbs/tw4013.pp ../rtl/tests/testmath.pp/Math/Powers/PowerOperator
+
+# test/units/math/trndcurr.pp ../rtl/tests/testmath.pp/Math/RoundMode/Round
+
+# webtbs/tw2452.pp ../rtl/tests/testmath.pp/Math/Trigonometry/ArcTan2
 
 # One old test in several new tests: at most one of the lines can be used.
 
@@ -369,3 +409,58 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 
 # webtbs/tw13015.pp ../rtl/tests/testclasses.pp/Classes/Streams/WideProperty
 # webtbs/tw13015.pp ../rtl/tests/testclasses.pp/Classes/Streams/UTF8Property
+
+# test/units/math/tarchyp.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArcCscH
+# test/units/math/tarchyp.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArcCotH
+# test/units/math/tarchyp.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArcSecH
+
+# test/units/math/tarithexcept.pp ../rtl/tests/testmath.pp/Math/Exceptions/Names
+# test/units/math/tarithexcept.pp ../rtl/tests/testmath.pp/Math/Exceptions/GetSetExceptions
+# test/units/math/tarithexcept.pp ../rtl/tests/testmath.pp/Math/Exceptions/RaiseExceptions
+# test/units/math/tarithexcept.pp ../rtl/tests/testmath.pp/Math/Exceptions/SoftFloat
+
+# test/units/math/tdivmod.pp ../rtl/tests/testmath.pp/Math/Division/DivModSmall
+# test/units/math/tdivmod.pp ../rtl/tests/testmath.pp/Math/Division/DivMod32
+
+# test/units/math/tdivmod32.pp ../rtl/tests/testmath.pp/Math/Division/DivModSmall
+# test/units/math/tdivmod32.pp ../rtl/tests/testmath.pp/Math/Division/DivMod32
+
+# test/units/math/tdivmod64.pp ../rtl/tests/testmath.pp/Math/Division/DivMod64
+# test/units/math/tdivmod64.pp ../rtl/tests/testmath.pp/Math/Division/DivModOverloads
+
+# test/units/math/tfrldexp.pp ../rtl/tests/testmath.pp/Math/Exponent/LdexpExtendedFormat
+# test/units/math/tfrldexp.pp ../rtl/tests/testmath.pp/Math/Exponent/FrexpLdexp
+
+# test/units/math/tldexp.pp ../rtl/tests/testmath.pp/Math/Exponent/Ldexp
+# test/units/math/tldexp.pp ../rtl/tests/testmath.pp/Math/Exponent/LdexpSingle
+# test/units/math/tldexp.pp ../rtl/tests/testmath.pp/Math/Exponent/LdexpExtended
+
+# test/units/math/tmask.pp ../rtl/tests/testmath.pp/Math/Exceptions/Mask
+# test/units/math/tmask.pp ../rtl/tests/testmath.pp/Math/Exceptions/MaskReadBack
+
+# test/units/math/tmask2.pp ../rtl/tests/testmath.pp/Math/Exceptions/Mask
+# test/units/math/tmask2.pp ../rtl/tests/testmath.pp/Math/Exceptions/MaskReadBack
+
+# test/units/math/tnextafter.pp ../rtl/tests/testmath.pp/Math/NextAfter/Single
+# test/units/math/tnextafter.pp ../rtl/tests/testmath.pp/Math/NextAfter/SingleRandom
+# test/units/math/tnextafter.pp ../rtl/tests/testmath.pp/Math/NextAfter/Double
+# test/units/math/tnextafter.pp ../rtl/tests/testmath.pp/Math/NextAfter/DoubleRandom
+# test/units/math/tnextafter.pp ../rtl/tests/testmath.pp/Math/NextAfter/Extended
+# test/units/math/tnextafter.pp ../rtl/tests/testmath.pp/Math/NextAfter/ExtendedRandom
+# test/units/math/tnextafter.pp ../rtl/tests/testmath.pp/Math/NextAfter/SingleLibm
+# test/units/math/tnextafter.pp ../rtl/tests/testmath.pp/Math/NextAfter/DoubleLibm
+# test/units/math/tnextafter.pp ../rtl/tests/testmath.pp/Math/NextAfter/ExtendedLibm
+
+# test/units/math/tpower.pp ../rtl/tests/testmath.pp/Math/Powers/IntPower
+# test/units/math/tpower.pp ../rtl/tests/testmath.pp/Math/Powers/PowerBorderCases
+
+# test/units/math/ttrig1.pp ../rtl/tests/testmath.pp/Math/Trigonometry/SinCosTan
+# test/units/math/ttrig1.pp ../rtl/tests/testmath.pp/Math/Trigonometry/TanPoles
+# test/units/math/ttrig1.pp ../rtl/tests/testmath.pp/Math/Trigonometry/ArcTan
+# test/units/math/ttrig1.pp ../rtl/tests/testmath.pp/Math/Trigonometry/ArcTan2
+
+# webtbs/tw0788.pp ../rtl/tests/testmath.pp/Math/Trigonometry/ArcSin
+# webtbs/tw0788.pp ../rtl/tests/testmath.pp/Math/Trigonometry/ArcTan2
+
+# webtbs/tw11392.pp ../rtl/tests/testmath.pp/Math/RoundMode/Constants
+# webtbs/tw11392.pp ../rtl/tests/testmath.pp/Math/RoundMode/Round
