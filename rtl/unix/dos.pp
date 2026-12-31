@@ -373,6 +373,18 @@ end;
 
 
 
+// Path of a drive, nil if the drive does not exist
+Function DrivePath(Drive: Byte): PAnsiChar;
+begin
+  if Drive<=High(FixDriveStr) then
+    DrivePath:=FixDriveStr[Drive]
+  else if Drive<=High(DriveStr) then
+    DrivePath:=DriveStr[Drive]
+  else
+    DrivePath:=nil;
+end;
+
+
 Function DiskFree(Drive: Byte): int64;
 var
 {$if defined(linux) and not defined(cpu64)}
@@ -383,11 +395,9 @@ var
 {$endif}
 Begin
 {$if defined(linux) and not defined(cpu64)}
-  if ((Drive<4) and (not (fixdrivestr[Drive]=nil)) and (fpStatFS64(fixdrivestr[drive],@fs)<>-1)) or
-     ((not (drivestr[Drive]=nil)) and (fpStatFS64(drivestr[drive],@fs)<>-1)) then
+  if (DrivePath(Drive)<>nil) and (fpStatFS64(DrivePath(Drive),@fs)<>-1) then
 {$else}
-  if ((Drive<4) and (not (fixdrivestr[Drive]=nil)) and (fpStatFS(fixdrivestr[drive],@fs)<>-1)) or
-     ((not (drivestr[Drive]=nil)) and (fpStatFS(drivestr[drive],@fs)<>-1)) then
+  if (DrivePath(Drive)<>nil) and (fpStatFS(DrivePath(Drive),@fs)<>-1) then
 {$endif}
    Diskfree:=int64(fs.bavail)*int64(fs.bsize)
   else
@@ -406,11 +416,9 @@ var
 {$endif}
 Begin
 {$if defined(linux) and not defined(cpu64)}
-  if ((Drive<4) and (not (fixdrivestr[Drive]=nil)) and (fpStatFS64(fixdrivestr[drive],@fs)<>-1)) or
-     ((not (drivestr[Drive]=nil)) and (fpStatFS64(drivestr[drive],@fs)<>-1)) then
+  if (DrivePath(Drive)<>nil) and (fpStatFS64(DrivePath(Drive),@fs)<>-1) then
 {$else}
-  if ((Drive<4) and (not (fixdrivestr[Drive]=nil)) and (fpStatFS(fixdrivestr[drive],@fs)<>-1)) or
-     ((not (drivestr[Drive]=nil)) and (fpStatFS(drivestr[drive],@fs)<>-1)) then
+  if (DrivePath(Drive)<>nil) and (fpStatFS(DrivePath(Drive),@fs)<>-1) then
 {$endif}
    DiskSize:=int64(fs.blocks)*int64(fs.bsize)
   else
@@ -574,7 +582,7 @@ begin
    info.fmode:=$0;
   if (st.st_mode and STAT_IWUSR)=0 then
    info.fmode:=info.fmode or 1;
-  if s[f.NamePos+1]='.' then
+  if (s[f.NamePos+1]='.') and (Copy(s,f.NamePos+1,3)<>'.') and (Copy(s,f.NamePos+1,3)<>'..') then
    info.fmode:=info.fmode or $2;
 
   If ((Info.FMode and Not(f.searchattr))=0) Then
