@@ -825,6 +825,8 @@ type
     Procedure TestClassInterface_Corba_ArrayOfIntf_InsertObject;
     Procedure TestClassInterface_COM_ArrayOfIntf_LitObject;
     Procedure TestClassInterface_Corba_ArrayOfIntf_LitObject;
+    Procedure TestClassInterface_COM_ArrayOfIntf_BIFuncsRelease;
+    Procedure TestClassInterface_COM_ArrayOfIntf_VarParamElement;
     Procedure TestClassInterface_COM_ArrayOfIntf_ForIn;
     Procedure TestClassInterface_COM_StaticArrayOfIntfFail;
     Procedure TestClassInterface_COM_RecordIntfFail;
@@ -27529,6 +27531,7 @@ begin
     '    a = rtl.arrayDeleteR(a, 1, 2);',
     '  } finally {',
     '    rtl._Release(a);',
+    '    rtl._Release(b);',
     '  };',
     '};',
     '']),
@@ -27690,6 +27693,7 @@ begin
     '    v.set(rtl.arrayInsert($ir.ref(3, rtl.queryIntfT(o, $mod.IUnknown)), v.get(), 3, "RS"));',
     '  } finally {',
     '    $ir.free();',
+    '    rtl._Release(a);',
     '  };',
     '};',
     '']),
@@ -27868,6 +27872,112 @@ begin
     '  b = rtl.arrayConcatN([rtl.getIntfT(o, $mod.IUnknown)], a);',
     '  b = rtl.arrayConcatN(a, [rtl.getIntfT(o, $mod.IUnknown)]);',
     '  $mod.DoIt([rtl.getIntfT(o, $mod.IUnknown)]);',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_ArrayOfIntf_BIFuncsRelease;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  'type',
+  '  IUnknown = interface end;',
+  '  IBird = interface(IUnknown)',
+  '  end;',
+  '  TBirdArray = array of IBird;',
+  '  TBirdGrid = array of TBirdArray;',
+  'procedure Run(i: IBird);',
+  'var',
+  '  a, b, c: TBirdArray;',
+  '  g: TBirdGrid;',
+  '  procedure Sub;',
+  '  begin',
+  '    insert(i,c,0);',
+  '  end;',
+  'begin',
+  '  SetLength(a,1);',
+  '  delete(b,0,1);',
+  '  insert(i,g[0],0);',
+  'end;',
+  'function Fly: TBirdArray;',
+  'begin',
+  '  SetLength(Result,2);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_ArrayOfIntf_BIFuncsRelease',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'rtl.createInterface(this, "IBird", "{4B0D080B-C0F6-396E-AE88-000B87785074}", [], this.IUnknown);',
+    'this.Run = function (i) {',
+    '  var a = null;',
+    '  var b = null;',
+    '  var c = null;',
+    '  var g = null;',
+    '  function Sub() {',
+    '    c = rtl.arrayInsert(i, c, 0, "R");',
+    '  };',
+    '  rtl._AddRef(i);',
+    '  try {',
+    '    a = rtl.arraySetLength(a, "R", 1);',
+    '    b = rtl.arrayDeleteR(b, 0, 1);',
+    '    g[0] = rtl.arrayInsert(i, g[0], 0, "R");',
+    '  } finally {',
+    '    rtl._Release(i);',
+    '    rtl._Release(c);',
+    '    rtl._Release(a);',
+    '    rtl._Release(b);',
+    '    rtl._Release(g);',
+    '  };',
+    '};',
+    'this.Fly = function () {',
+    '  var Result = null;',
+    '  var $ok = false;',
+    '  try {',
+    '    Result = rtl.arraySetLength(Result, "R", 2);',
+    '    $ok = true;',
+    '  } finally {',
+    '    if (!$ok) rtl._Release(Result);',
+    '  };',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_ArrayOfIntf_VarParamElement;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  'type',
+  '  IUnknown = interface end;',
+  '  IBird = interface(IUnknown)',
+  '  end;',
+  '  TBirdArray = array of IBird;',
+  '  TBirdGrid = array of TBirdArray;',
+  'procedure Run(var a: TBirdArray; var g: TBirdGrid; const i: IBird);',
+  'begin',
+  '  a[0]:=i;',
+  '  g[1]:=a;',
+  '  g[2][3]:=i;',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_ArrayOfIntf_VarParamElement',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'rtl.createInterface(this, "IBird", "{4B0D080B-C0F6-396E-AE88-000B87785074}", [], this.IUnknown);',
+    'this.Run = function (a, g, i) {',
+    '  rtl.setIntfP(a.get(), 0, i);',
+    '  rtl.setIntfP(g.get(), 1, a.get());',
+    '  rtl.setIntfP(g.get()[2], 3, i);',
     '};',
     '']),
     LinesToStr([ // $mod.$main

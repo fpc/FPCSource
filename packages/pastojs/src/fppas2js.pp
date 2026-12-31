@@ -2462,6 +2462,8 @@ type
     Procedure AddFunctionFinallySt(NewEl: TJSElement; PosEl: TPasElement;
       FuncContext: TFunctionContext);
     Procedure AddFunctionFinallyRelease(SubEl: TPasElement; FuncContext: TFunctionContext); virtual;
+    Procedure AddManagedVarRelease(const VarResolved: TPasResolverResult;
+      AContext: TConvertContext; PosEl: TPasElement); virtual;
     Function CreateExitLabelBlock(BodySt: TJSElement; PosEl: TPasElement): TJSStatementList; virtual;
     Procedure AddInFrontOfFunctionTry(NewEl: TJSElement; PosEl: TPasElement;
       FuncContext: TFunctionContext); virtual;
@@ -15552,8 +15554,13 @@ begin
 
       // create left side:  array =
       Result:=CreateAssignStatement(Param0,AssignContext);
-      if aManaged and IsRefArgSetter(Result) then
-        TJSLiteral(ValInit).Value.AsString:=TJSString(GetBIName(pbivnIntfRefCntSetter));
+      if aManaged then
+        begin
+        if IsRefArgSetter(Result) then
+          TJSLiteral(ValInit).Value.AsString:=TJSString(GetBIName(pbivnIntfRefCntSetter))
+        else
+          AddManagedVarRelease(AssignContext.LeftResolved,AContext,Param0);
+        end;
       Result:=ShareAssignCalls(Param0,Result,Call,AContext);
     finally
       AssignContext.RightSide.Free;
@@ -17165,7 +17172,10 @@ begin
       if IsRefArgSetter(Result) then
         RefCntType:=pbivnIntfRefCntSetter
       else
+        begin
         RefCntType:=pbivnIntfRefCnt;
+        AddManagedVarRelease(AssignContext.LeftResolved,AContext,ArrParam);
+        end;
       Call.AddArg(CreateLiteralJSString(El,TJSString(GetBIName(RefCntType))));
       end
     else if CloneType<>nil then
@@ -17230,8 +17240,13 @@ begin
       end;
     // create left side:  AnArray =
     Result:=CreateAssignStatement(Param,AssignContext);
-    if (FunName=pbifnArray_DeleteR) and IsRefArgSetter(Result) then
-      Call.AddArg(CreateLiteralJSString(El,TJSString(GetBIName(pbivnIntfRefCntSetter))));
+    if FunName=pbifnArray_DeleteR then
+      begin
+      if IsRefArgSetter(Result) then
+        Call.AddArg(CreateLiteralJSString(El,TJSString(GetBIName(pbivnIntfRefCntSetter))))
+      else
+        AddManagedVarRelease(AssignContext.LeftResolved,AContext,Param);
+      end;
     Result:=ShareAssignCalls(Param,Result,Call,AContext);
   finally
     AssignContext.RightSide.Free;
@@ -24519,9 +24534,11 @@ begin
     ArrLit.AddElement(CreateLiteralHexNumber(PosEl,GUID.D4[i],2));
 end;
 
-function TPasToJSConverter.CreateAssignManagedVar(
-  const LeftResolved: TPasResolverResult; var LHS, RHS: TJSElement;
-  AContext: TConvertContext; PosEl: TPasElement): TJSElement;
+procedure TPasToJSConverter.AddManagedVarRelease(
+  const VarResolved: TPasResolverResult; AContext: TConvertContext;
+  PosEl: TPasElement);
+// release a local variable, value argument or Result with COM interfaces
+// at the end of its function
 
   procedure AddProcRelease(Proc: TPasProcedure; SubEl: TPasElement);
   var
@@ -24545,11 +24562,41 @@ function TPasToJSConverter.CreateAssignManagedVar(
   end;
 
 var
+  IdentEl: TPasElement;
+  Proc: TPasProcedure;
+begin
+  IdentEl:=VarResolved.IdentEl;
+  if IdentEl=nil then exit;
+  if (IdentEl.ClassType=TPasVariable) and (IdentEl.Parent is TProcedureBody) then
+    begin
+    // local variable
+    Proc:=TPasProcedure(IdentEl.Parent.Parent);
+    AddProcRelease(Proc,IdentEl);
+    end
+  else if (IdentEl.ClassType=TPasArgument)
+      and (IdentEl.Parent is TPasProcedureType)
+      and (IdentEl.Parent.Parent is TPasProcedure) then
+    begin
+    // argument, the caller releases a var, out or const argument
+    if TPasArgument(IdentEl).Access<>argDefault then exit;
+    Proc:=TPasProcedure(IdentEl.Parent.Parent);
+    AddProcRelease(Proc,IdentEl);
+    end
+  else if IdentEl.ClassType=TPasResultElement then
+    begin
+    // Result variable
+    Proc:=TPasFunction(TPasFunctionType(IdentEl.Parent).Parent);
+    AddProcRelease(Proc,IdentEl);
+    end;
+end;
+
+function TPasToJSConverter.CreateAssignManagedVar(
+  const LeftResolved: TPasResolverResult; var LHS, RHS: TJSElement;
+  AContext: TConvertContext; PosEl: TPasElement): TJSElement;
+var
   Call: TJSCallExpression;
   AssignSt: TJSSimpleAssignStatement;
   Prim: TJSPrimaryExpressionIdent;
-  IdentEl: TPasElement;
-  Proc: TPasProcedure;
   ok, SkipAddRef: Boolean;
 begin
   {$IFDEF VerbosePas2JS}
@@ -24619,30 +24666,7 @@ begin
     else
       RaiseNotSupported(PosEl,AContext,20180401105030,GetObjName(LHS));
 
-    IdentEl:=LeftResolved.IdentEl;
-    if (IdentEl<>nil) then
-      begin
-      if (IdentEl.ClassType=TPasVariable) and (IdentEl.Parent is TProcedureBody) then
-        begin
-        // local variable
-        Proc:=TPasProcedure(IdentEl.Parent.Parent);
-        AddProcRelease(Proc,IdentEl);
-        end
-      else if (IdentEl.ClassType=TPasArgument)
-          and (IdentEl.Parent is TPasProcedureType)
-          and (IdentEl.Parent.Parent is TPasProcedure) then
-        begin
-        // argument
-        Proc:=TPasProcedure(IdentEl.Parent.Parent);
-        AddProcRelease(Proc,IdentEl);
-        end
-      else if IdentEl.ClassType=TPasResultElement then
-        begin
-        // Result variable
-        Proc:=TPasFunction(TPasFunctionType(IdentEl.Parent).Parent);
-        AddProcRelease(Proc,IdentEl);
-        end;
-      end;
+    AddManagedVarRelease(LeftResolved,AContext,PosEl);
 
     ok:=true;
   finally
