@@ -116,7 +116,8 @@ uses
     { called once a procedure's code is final: writes each register move
       addi rd,rs,0 as its alias mv rd,rs, which the assembler can compress
       (to c.mv) and addi rd,rs,0 it cannot. The register allocator and the
-      optimizer recognize a move as addi, so this runs after both }
+      optimizer recognize a move as addi, so this runs after both. The same
+      applies to jal x0,l (j l), jalr x0,rs (jr rs) and jalr ra,rs (jalr rs) }
     procedure finalizeriscvcode(list : TAsmList);
 
 implementation
@@ -826,6 +827,21 @@ uses cutils, cclasses;
               begin
                 taicpu(hp).opcode:=A_MV;
                 taicpu(hp).ops:=2;
+              end
+            else if (hp.typ=ait_instruction) and
+               (taicpu(hp).opcode in [A_JAL,A_JALR]) and
+               (taicpu(hp).ops=2) and
+               (taicpu(hp).oper[0]^.typ=top_reg) and
+               ((taicpu(hp).oper[0]^.reg=NR_X0) or
+                ((taicpu(hp).opcode=A_JALR) and (taicpu(hp).oper[0]^.reg=NR_RETURN_ADDRESS_REG))) and
+               ((taicpu(hp).opcode=A_JAL) or (taicpu(hp).oper[1]^.typ=top_reg)) then
+              begin
+                if taicpu(hp).opcode=A_JAL then
+                  taicpu(hp).opcode:=A_J
+                else if taicpu(hp).oper[0]^.reg=NR_X0 then
+                  taicpu(hp).opcode:=A_JR;
+                taicpu(hp).loadoper(0,taicpu(hp).oper[1]^);
+                taicpu(hp).ops:=1;
               end;
             hp:=tai(hp.next);
           end;
