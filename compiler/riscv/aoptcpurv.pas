@@ -34,7 +34,7 @@ interface
 uses
   cpubase,
   globals, globtype,
-  cgbase,
+  cgbase,aasmbase,
   aoptobj, aoptcpub, aopt,
   aasmtai, aasmcpu;
 
@@ -43,6 +43,7 @@ type
     function InstructionLoadsFromReg(const reg: TRegister; const hp: tai): boolean; override;
     function RegLoadedWithNewValue(reg: tregister; hp: tai): boolean; override;
     function RegModifiedByInstruction(Reg: TRegister; p1: tai): boolean; override;
+    function RegEndOfLife(reg: TRegister; p: taicpu): boolean; override;
     Function GetNextInstructionUsingReg(Current: tai; Out Next: tai; reg: TRegister): Boolean;
     { outputs a debug message into the assembler file }
     procedure DebugMsg(const s: string; p: tai);
@@ -185,6 +186,20 @@ implementation
           else
             ;
         end;
+    end;
+
+
+  function TRVCpuAsmOptimizer.RegEndOfLife(reg: TRegister; p: taicpu): boolean;
+    var
+      distance: asizeint;
+    begin
+      result:=inherited RegEndOfLife(reg,p);
+      { a register that is deallocated behind a jump backwards, i.e. at the end of a
+        loop, might still be read at the start of the loop }
+      if result and (p.opcode=A_Bxx) then
+        result:=(JumpTargetOp(p)^.ref^.symbol is TAsmLabel) and
+          GetInstructionDistance(p,getlabelwithsym(TAsmLabel(JumpTargetOp(p)^.ref^.symbol)),distance) and
+          (distance>0);
     end;
 
 
