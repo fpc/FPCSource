@@ -581,6 +581,7 @@ type
     pbifnArray_Concat,
     pbifnArray_ConcatN,
     pbifnArray_Copy,
+    pbifnArray_Delete,
     pbifnArray_DeleteR,
     pbifnArray_Equal,
     pbifnArray_Insert,
@@ -785,6 +786,7 @@ const
     'arrayConcat', // rtl.arrayConcat    pbifnArray_Concat
     'arrayConcatN', // rtl.arrayConcatN   pbifnArray_ConcatN
     'arrayCopy', // rtl.arrayCopy      pbifnArray_Copy
+    'arrayDelete', // rtl.arrayDelete        pbifnArray_Delete
     'arrayDeleteR', // rtl.arrayDeleteR      pbifnArray_DeleteR
     'arrayEq', // rtl.arrayEq          pbifnArray_Equal
     'arrayInsert', // rtl.arrayCopy      pbifnArray_Insert
@@ -2269,7 +2271,7 @@ type
     Function IsDynArrayElement(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
     Function HasExprCall(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
     Function ShareAssignCalls(Target: TPasExpr; AssignJS: TJSElement; ValueCall: TJSCallExpression;
-      AContext: TConvertContext): TJSElement; virtual;
+      AContext: TConvertContext; ReadArg: integer = 0): TJSElement; virtual;
     Function CreateCompoundAssign(El: TPasImplAssign; AssignSt: TJSSimpleAssignStatement;
       const LeftResolved: TPasResolverResult; AContext: TConvertContext): TJSElement; virtual;
     Function ConvertInitVar(El: TPasImplElement; St: TJSElement; AContext: TConvertContext;
@@ -2377,7 +2379,9 @@ type
       FuncContext: TFunctionContext; out DelaySrc: TJSSourceElements): TFunctionContext; virtual;
     // array
     Function CreateArrayElCloneType(ArrayType: TPasArrayType; PosEl: TPasElement;
-      AContext: TConvertContext): TJSElement; virtual;
+      AContext: TConvertContext): TJSElement; overload; virtual;
+    Function CreateArrayElCloneType(const ElTypeResolved: TPasResolverResult; PosEl: TPasElement;
+      AContext: TConvertContext): TJSElement; overload; virtual;
     Function CreateArrayConcat(ElTypeResolved: TPasResolverResult; PosEl: TPasElement;
       AContext: TConvertContext; IsAppend: boolean = false): TJSCallExpression; overload; virtual;
     Function CreateArrayConcat(ArrayType: TPasArrayType; PosEl: TPasElement;
@@ -17026,7 +17030,6 @@ function TPasToJSConverter.ConvertBuiltIn_CopyArray(El: TParamsExpr;
 var
   Param: TPasExpr;
   ParamResolved, ElTypeResolved: TPasResolverResult;
-  C: TClass;
   TypeParam: TJSElement;
   Call: TJSCallExpression;
   ArrayType: TPasArrayType;
@@ -17055,28 +17058,18 @@ begin
       ElTypeResolved.SubType:=btNone;
       end;
     // rtl.arrayCopy(type,src,start,count)
-    TypeParam:=nil;
-    if ElTypeResolved.BaseType=btContext then
+    TypeParam:=CreateArrayElCloneType(ElTypeResolved,El,AContext);
+    if (TypeParam=nil) and (ElTypeResolved.BaseType=btContext) then
       begin
       LoElType:=ElTypeResolved.LoTypeEl;
-      C:=LoElType.ClassType;
-      if C=TPasRecordType then
-        // copy array of record
-        TypeParam:=CreateReferencePathExpr(TPasRecordType(LoElType),AContext)
-      else if C=TPasArrayType then
-        // copy array of array
-        TypeParam:=CreateArrayElCloneType(TPasArrayType(LoElType),El,AContext)
-      else if (C=TPasClassType)
+      if (LoElType.ClassType=TPasClassType)
           and (TPasClassType(LoElType).ObjKind=okInterface)
           and (TPasClassType(LoElType).InterfaceType=citCom) then
         begin
         // copy array of COM interface
         TypeParam:=CreateLiteralString(El,GetBIName(pbivnIntfRefCnt));
         end;
-      end
-    else if ElTypeResolved.BaseType=btSet then
-      // copy array of set
-      TypeParam:=CreateLiteralString(El,GetBIName(pbifnSet_Reference));
+      end;
     if TypeParam=nil then
       TypeParam:=CreateLiteralNumber(El,0);
     Call:=CreateCallExpression(El);
@@ -17111,7 +17104,7 @@ function TPasToJSConverter.ConvertBuiltIn_InsertArray(El: TParamsExpr;
 // procedure insert(item,var AnArray,const position)
 // ->  AnArray=rtl.arrayInsert(item,AnArray,position);
 //   for array of COM interface: rtl.arrayInsert(item,AnArray,position,"R");
-//   for array of dynamic array: rtl.arrayInsert(item,AnArray,position,rtl.arrayRef);
+//   for array of record, set or array: rtl.arrayInsert(item,AnArray,position,type);
 //   if AnArray is a var parameter: AnArray.set(rtl.arrayInsert(item,AnArray.get(),position));
 var
   Call: TJSCallExpression;
@@ -17120,7 +17113,6 @@ var
   Param, ArrParam: TPasExpr;
   ParamJS, CloneType: TJSElement;
   ParamResolved: TPasResolverResult;
-  ElType: TPasType;
   aManaged: Boolean;
 begin
   Result:=nil;
@@ -17150,10 +17142,7 @@ begin
       aResolver.ComputeElement(aResolver.GetArrayElType(
         TPasArrayType(AssignContext.LeftResolved.LoTypeEl)),ParamResolved,[rcType]);
       ParamJS:=ConvertInitCurrency(ParamResolved,Param,ParamJS,AContext);
-      ElType:=ParamResolved.LoTypeEl;
-      if (ParamResolved.BaseType=btContext) and (ElType is TPasArrayType)
-          and (length(TPasArrayType(ElType).Ranges)=0) then
-        CloneType:=CreateArrayElCloneType(TPasArrayType(ElType),El,AContext);
+      CloneType:=CreateArrayElCloneType(ParamResolved,El,AContext);
       end;
     Call.AddArg(ParamJS);
     // param: AnArray
@@ -17171,6 +17160,7 @@ begin
 
     // create left side:  AnArray =
     Result:=CreateAssignStatement(ArrParam,AssignContext);
+    Result:=ShareAssignCalls(ArrParam,Result,Call,AContext,1);
   finally
     CloneType.Free;
     AssignContext.RightSide.Free;
@@ -17181,58 +17171,56 @@ end;
 function TPasToJSConverter.ConvertBuiltIn_DeleteArray(El: TParamsExpr;
   AContext: TConvertContext): TJSElement;
 // proc delete(var array,const start,count)
+// ->  array=rtl.arrayDelete(array,start,count);
+//   for array of COM interface: array=rtl.arrayDeleteR(array,start,count);
+//   for array of record, set or array: array=rtl.arrayDelete(array,start,count,type);
 var
-  ArrEl: TJSElement;
   Call: TJSCallExpression;
+  CloneType: TJSElement;
   Param: TPasExpr;
   aResolver: TPas2JSResolver;
-  ParamResolved: TPasResolverResult;
+  ElTypeResolved: TPasResolverResult;
   AssignContext: TAssignContext;
+  FunName: TPas2JSBuiltInName;
 begin
   Result:=nil;
   aResolver:=AContext.Resolver;
   Param:=El.Params[0];
-  aResolver.ComputeElement(Param,ParamResolved,[]);
-  if aResolver.IsManagedJSType(ParamResolved.LoTypeEl) then
-    begin
-    // for array of COM interface: array=rtl.arrayDeleteR(array,index,count);
-    AssignContext:=TAssignContext.Create(El,nil,AContext);
-    try
-      aResolver.ComputeElement(Param,AssignContext.LeftResolved,[rcNoImplicitProc]);
-      AssignContext.RightResolved:=AssignContext.LeftResolved;
-      // create right side: rtl.arrayDeleteR()
-      Call:=CreateCallExpression(El);
-      AssignContext.RightSide:=Call;
-      Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnArray_DeleteR)]);
-      // param: AnArray
-      Call.AddArg(ConvertExpression(Param,AContext));
-      // param: position
-      Call.AddArg(ConvertExpression(El.Params[1],AContext));
-      // param: count
-      Call.AddArg(ConvertExpression(El.Params[2],AContext));
-      // create left side:  AnArray =
-      Result:=CreateAssignStatement(Param,AssignContext);
-    finally
-      AssignContext.RightSide.Free;
-      AssignContext.Free;
-    end;
-    end
-  else
-    begin
-    // array.splice(start,count)
-    Call:=nil;
-    try
-      Call:=CreateCallExpression(El);
-      ArrEl:=ConvertExpression(El.Params[0],AContext);
-      Call.Expr:=CreateDotNameExpr(El,ArrEl,'splice');
-      Call.AddArg(ConvertExpression(El.Params[1],AContext));
-      Call.AddArg(ConvertExpression(El.Params[2],AContext));
-      Result:=Call;
-    finally
-      if Result=nil then
-        Call.Free;
-    end;
-    end;
+  AssignContext:=TAssignContext.Create(El,nil,AContext);
+  try
+    aResolver.ComputeElement(Param,AssignContext.LeftResolved,[rcNoImplicitProc]);
+    AssignContext.RightResolved:=AssignContext.LeftResolved;
+    if aResolver.IsManagedJSType(AssignContext.LeftResolved.LoTypeEl) then
+      FunName:=pbifnArray_DeleteR
+    else
+      FunName:=pbifnArray_Delete;
+    // create right side: rtl.arrayDelete()
+    Call:=CreateCallExpression(El);
+    AssignContext.RightSide:=Call;
+    Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(FunName)]);
+    // param: AnArray
+    Call.AddArg(ConvertExpression(Param,AContext));
+    // param: position
+    Call.AddArg(ConvertExpression(El.Params[1],AContext));
+    // param: count
+    Call.AddArg(ConvertExpression(El.Params[2],AContext));
+    // optional param: type
+    if (FunName=pbifnArray_Delete)
+        and (AssignContext.LeftResolved.LoTypeEl is TPasArrayType) then
+      begin
+      aResolver.ComputeElement(aResolver.GetArrayElType(
+        TPasArrayType(AssignContext.LeftResolved.LoTypeEl)),ElTypeResolved,[rcType]);
+      CloneType:=CreateArrayElCloneType(ElTypeResolved,El,AContext);
+      if CloneType<>nil then
+        Call.AddArg(CloneType);
+      end;
+    // create left side:  AnArray =
+    Result:=CreateAssignStatement(Param,AssignContext);
+    Result:=ShareAssignCalls(Param,Result,Call,AContext);
+  finally
+    AssignContext.RightSide.Free;
+    AssignContext.Free;
+  end;
 end;
 
 function TPasToJSConverter.ConvertBuiltIn_TypeInfo(El: TParamsExpr;
@@ -21786,6 +21774,27 @@ begin
   else
     // static array of simple type
     Result:=CreateLiteralString(PosEl,'slice');
+end;
+
+function TPasToJSConverter.CreateArrayElCloneType(
+  const ElTypeResolved: TPasResolverResult; PosEl: TPasElement;
+  AContext: TConvertContext): TJSElement;
+// create the type parameter of rtl.arrayClone for elements of type ElTypeResolved
+// returns nil for simple types and COM interfaces
+var
+  TypeEl: TPasType;
+begin
+  Result:=nil;
+  if ElTypeResolved.BaseType=btContext then
+    begin
+    TypeEl:=ElTypeResolved.LoTypeEl;
+    if TypeEl.ClassType=TPasRecordType then
+      Result:=CreateReferencePathExpr(TypeEl,AContext)
+    else if TypeEl.ClassType=TPasArrayType then
+      Result:=CreateArrayElCloneType(TPasArrayType(TypeEl),PosEl,AContext);
+    end
+  else if ElTypeResolved.BaseType=btSet then
+    Result:=CreateLiteralString(PosEl,GetBIName(pbifnSet_Reference));
 end;
 
 function TPasToJSConverter.CreateArrayConcat(
@@ -28675,9 +28684,9 @@ begin
 end;
 
 function TPasToJSConverter.ShareAssignCalls(Target: TPasExpr;
-  AssignJS: TJSElement; ValueCall: TJSCallExpression; AContext: TConvertContext
-  ): TJSElement;
-// AssignJS assigns ValueCall to Target, the first argument of ValueCall reads Target
+  AssignJS: TJSElement; ValueCall: TJSCallExpression; AContext: TConvertContext;
+  ReadArg: integer): TJSElement;
+// AssignJS assigns ValueCall to Target, the argument ReadArg of ValueCall reads Target
 // a[f()] = rtl.func(a[f()],value)  ->  var $path = f(); a[$path] = rtl.func(a[$path],value)
 var
   FirstSt, LastSt: TJSStatementList;
@@ -28792,7 +28801,7 @@ begin
   FirstSt:=nil;
   LastSt:=nil;
   RefArgName:=GetRefArgName;
-  ReadJS:=ValueCall.Args.Elements[0].Expr;
+  ReadJS:=ValueCall.Args.Elements[ReadArg].Expr;
   WriteJS:=AssignJS;
   if WriteJS is TJSSimpleAssignStatement then
     WriteJS:=TJSSimpleAssignStatement(WriteJS).LHS;

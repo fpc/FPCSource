@@ -1217,7 +1217,7 @@ var rtl = {
   },
 
   arrayInsert: function(item, a, index, type){
-    // type: missing, "R" or a clone function, see rtl.arrayClone
+    // type: missing for simple values, see rtl.arrayClone
     var m = (type === 'R');
     if (m) rtl._AddRef(item);
     if (a){
@@ -1237,6 +1237,14 @@ var rtl = {
       if (m) a=rtl.arrayManaged(1,0,a);
       return a;
     }
+  },
+
+  arrayDelete: function(a, index, count, type){
+    // type: missing for simple values, see rtl.arrayClone
+    if (a===null || index<0 || index>=a.length || count<=0) return a;
+    if (a.$pas2jsrefcnt>1) a=type ? rtl.arrayCopy(type,a,0) : a.concat();
+    a.splice(index,count);
+    return a;
   },
 
   arrayDeleteR: function(a, index, count){

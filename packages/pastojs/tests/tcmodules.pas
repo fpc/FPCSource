@@ -568,6 +568,8 @@ type
     Procedure TestArray_LitDynArray;
     Procedure TestArray_InsertDelete;
     Procedure TestArray_InsertDelete_VarParam;
+    Procedure TestArray_InsertDelete_ArrayOfArray;
+    Procedure TestArray_InsertDelete_EvalOnce;
     Procedure TestArray_Add_Append;
     Procedure TestArray_Create;
     Procedure TestArray_CreateWrongElTypeFail;
@@ -13834,7 +13836,7 @@ begin
     '$mod.Y = rtl.arrayCopy(rtl.arrayCloneRefs, $mod.X, 1, 2);',
     '$mod.Y = rtl.arrayConcat(rtl.arrayCloneRefs, $mod.X, $mod.X);',
     '$mod.Y = rtl.arrayConcat(rtl.arrayCloneRefs, $mod.X, [rtl.arrayCloneRefs($mod.A)]);',
-    '$mod.Y = rtl.arrayInsert(rtl.arrayCloneRefs($mod.A), $mod.Y, 0);',
+    '$mod.Y = rtl.arrayInsert(rtl.arrayCloneRefs($mod.A), $mod.Y, 0, rtl.arrayCloneRefs);',
     '']));
 end;
 
@@ -15025,15 +15027,15 @@ begin
     LinesToStr([ // $mod.$main
     '$mod.ArrInt = rtl.arrayInsert(1, $mod.ArrInt, 2);',
     '$mod.ArrInt = rtl.arrayInsert($mod.ArrInt[3], $mod.ArrInt, 4);',
-    '$mod.ArrRec = rtl.arrayInsert($mod.TRec.$clone($mod.ArrRec[5]), $mod.ArrRec, 6);',
-    '$mod.ArrSet = rtl.arrayInsert(rtl.refSet($mod.ArrSet[7]), $mod.ArrSet, 7);',
+    '$mod.ArrRec = rtl.arrayInsert($mod.TRec.$clone($mod.ArrRec[5]), $mod.ArrRec, 6, $mod.TRec);',
+    '$mod.ArrSet = rtl.arrayInsert(rtl.refSet($mod.ArrSet[7]), $mod.ArrSet, 7, "refSet");',
     '$mod.ArrJSValue = rtl.arrayInsert($mod.ArrJSValue[8], $mod.ArrJSValue, 9);',
     '$mod.ArrJSValue = rtl.arrayInsert(10, $mod.ArrJSValue, 11);',
     '$mod.ArrArrInt = rtl.arrayInsert([23], $mod.ArrArrInt, 22, rtl.arrayRef);',
-    '$mod.ArrInt.splice(12, 13);',
-    '$mod.ArrRec.splice(14, 15);',
-    '$mod.ArrSet.splice(17, 18);',
-    '$mod.ArrJSValue.splice(19, 10);',
+    '$mod.ArrInt = rtl.arrayDelete($mod.ArrInt, 12, 13);',
+    '$mod.ArrRec = rtl.arrayDelete($mod.ArrRec, 14, 15, $mod.TRec);',
+    '$mod.ArrSet = rtl.arrayDelete($mod.ArrSet, 17, 18, "refSet");',
+    '$mod.ArrJSValue = rtl.arrayDelete($mod.ArrJSValue, 19, 10);',
     '']));
 end;
 
@@ -15092,13 +15094,91 @@ begin
     '  var s = {};',
     '  var sa = rtl.arraySetLength(null, 0, 2);',
     '  ArrInt.set(rtl.arrayInsert(1, ArrInt.get(), 2));',
-    '  ArrRec.set(rtl.arrayInsert($mod.TRec.$clone(r), ArrRec.get(), 3));',
-    '  ArrSet.set(rtl.arrayInsert(rtl.refSet(s), ArrSet.get(), 4));',
-    '  ArrStat.set(rtl.arrayInsert(sa.slice(0), ArrStat.get(), 5));',
-    '  ArrInt.get().splice(6, 7);',
+    '  ArrRec.set(rtl.arrayInsert($mod.TRec.$clone(r), ArrRec.get(), 3, $mod.TRec));',
+    '  ArrSet.set(rtl.arrayInsert(rtl.refSet(s), ArrSet.get(), 4, "refSet"));',
+    '  ArrStat.set(rtl.arrayInsert(sa.slice(0), ArrStat.get(), 5, "slice"));',
+    '  ArrInt.set(rtl.arrayDelete(ArrInt.get(), 6, 7));',
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestArray_InsertDelete_ArrayOfArray;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TNames = array of string;',
+  '  TPair = array[0..1] of longint;',
+  '  TNamesPair = array[0..1] of TNames;',
+  '  TGrid = array[0..1] of TPair;',
+  'var',
+  '  A: array of TNames;',
+  '  B: array of TPair;',
+  '  C: array of TNamesPair;',
+  '  D: array of TGrid;',
+  '  G: TGrid;',
+  'begin',
+  '  Delete(A,1,2);',
+  '  Delete(B,1,2);',
+  '  Delete(C,1,2);',
+  '  Delete(D,1,2);',
+  '  Insert(G,D,3);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_InsertDelete_ArrayOfArray',
+    LinesToStr([
+    'this.TGrid$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.A = [];',
+    'this.B = [];',
+    'this.C = [];',
+    'this.D = [];',
+    'this.G = rtl.arraySetLength(null, 0, 2, 2);',
+    '']),
+    LinesToStr([
+    '$mod.A = rtl.arrayDelete($mod.A, 1, 2, rtl.arrayRef);',
+    '$mod.B = rtl.arrayDelete($mod.B, 1, 2, "slice");',
+    '$mod.C = rtl.arrayDelete($mod.C, 1, 2, rtl.arrayCloneRefs);',
+    '$mod.D = rtl.arrayDelete($mod.D, 1, 2, $mod.TGrid$clone);',
+    '$mod.D = rtl.arrayInsert($mod.TGrid$clone($mod.G), $mod.D, 3, $mod.TGrid$clone);',
+    '']));
+end;
+
+procedure TTestModule.TestArray_InsertDelete_EvalOnce;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TInts = array of longint;',
+  'var',
+  '  A: array of TInts;',
+  'function Idx: longint;',
+  'begin',
+  'end;',
+  'begin',
+  '  Delete(A[Idx],1,2);',
+  '  Insert(3,A[Idx],4);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_InsertDelete_EvalOnce',
+    LinesToStr([
+    'this.A = [];',
+    'this.Idx = function () {',
+    '  var Result = 0;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    'var $path = $mod.Idx();',
+    '$mod.A[$path] = rtl.arrayDelete($mod.A[$path], 1, 2);',
+    'var $path1 = $mod.Idx();',
+    '$mod.A[$path1] = rtl.arrayInsert(3, $mod.A[$path1], 4);',
     '']));
 end;
 
@@ -15629,8 +15709,8 @@ begin
     'var $with1 = $mod.TRec;',
     '$mod.a = [$with1.$new().Create(5)];',
     '$mod.a = rtl.arrayPush($mod.TRec, $mod.a, $mod.p);',
-    '$mod.a = rtl.arrayInsert($mod.TRec.$clone($mod.p), $mod.a, 0);',
-    '$mod.a = rtl.arrayInsert($mod.TRec.$clone($mod.r.Create(6)), $mod.a, 0);',
+    '$mod.a = rtl.arrayInsert($mod.TRec.$clone($mod.p), $mod.a, 0, $mod.TRec);',
+    '$mod.a = rtl.arrayInsert($mod.TRec.$clone($mod.r.Create(6)), $mod.a, 0, $mod.TRec);',
     '$mod.Open([$mod.TRec.$clone($mod.p)]);',
     '']));
 end;
