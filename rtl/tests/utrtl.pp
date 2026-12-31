@@ -41,6 +41,7 @@ Type
     CaseSensitive : Boolean;
     Settings : TFormatSettings;
     Mask : TFPUExceptionMask;
+    RoundMode : TFPURoundingMode;
     CurrentDir : String;
     SystemCodePage : TSystemCodePage;
     FileSystemCodePage : TSystemCodePage;
@@ -63,6 +64,7 @@ begin
   State.CaseSensitive:=FileNameCaseSensitive;
   State.Settings:=DefaultFormatSettings;
   State.Mask:=GetExceptionMask;
+  State.RoundMode:=GetRoundMode;
   State.CurrentDir:=GetCurrentDir;
   State.SystemCodePage:=DefaultSystemCodePage;
   State.FileSystemCodePage:=DefaultFileSystemCodePage;
@@ -85,6 +87,7 @@ begin
   DefaultFormatSettings:=State.Settings;
   ClearExceptions(False);
   SetExceptionMask(State.Mask);
+  SetRoundMode(State.RoundMode);
   if GetCurrentDir<>State.CurrentDir then
     SetCurrentDir(State.CurrentDir);
   if Assigned(OldCompleteHandler) then

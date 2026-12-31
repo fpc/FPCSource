@@ -45,7 +45,7 @@ uses
   utstrcopy, utstrings1,
 {$ENDIF}
 {$IF DEFINED(TEST_MATH) or DEFINED(TEST_ALL)}
-  utmath,
+  utmath, utmathtab, utmathfpu, utnextafter,
 {$ENDIF}
 {$IF DEFINED(TEST_TYPES) or DEFINED(TEST_ALL)}
   uttypes,
