@@ -93,6 +93,17 @@ Type
      A,B : Integer;
    end;
 
+   {$RTTI Explicit Methods[vcPublished] Properties[vcPublished] Fields[vcPublished]}
+
+   TMethodObject = Class(TObject)
+   Published
+     [my(6)]
+     procedure Run;
+     [my2(7)]
+     class procedure ClassRun;
+     procedure Plain;
+   end;
+
 
 implementation
 
@@ -100,6 +111,20 @@ implementation
 constructor WeakAttribute.Create;
 begin
   // Do nothing
+end;
+
+{ TMethodObject }
+
+procedure TMethodObject.Run;
+begin
+end;
+
+class procedure TMethodObject.ClassRun;
+begin
+end;
+
+procedure TMethodObject.Plain;
+begin
 end;
 
 { TIntAttribute }

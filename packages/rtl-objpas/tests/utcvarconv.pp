@@ -1568,6 +1568,7 @@ var
 
 begin
   DefaultFormatSettings.DecimalSeparator := '.';
+  DefaultFormatSettings.ThousandSeparator := ',';
   lVar := '1.0';
   lCurrency := lVar;
   AssertTrue('tw4093: currency', lCurrency = 1);

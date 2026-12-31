@@ -10,7 +10,7 @@ unit utcVariants;
 interface
 
 uses
-  Classes, SysUtils, Math, Variants, fpcunit, testregistry;
+  Classes, SysUtils, Math, TypInfo, Variants, fpcunit, testregistry;
 
 type
   { TVariantTestCase }
@@ -123,6 +123,7 @@ type
     procedure TestRegistration;
     procedure TestCastable;
     procedure TestProperties;
+    procedure TestSetPropertyMask;
   end;
 
   { TTestVariantStreaming }
@@ -629,6 +630,45 @@ begin
   finally
     lType.Free;
   end;
+end;
+
+
+type
+  TMaskBit = 0..31;
+  TMaskBits = set of TMaskBit;
+
+  {$M+}
+  TMaskHolder = class
+  private
+    FBits: TMaskBits;
+  published
+    // Set with 32 elements
+    property Bits: TMaskBits read FBits write FBits;
+  end;
+  {$M-}
+
+procedure TTestVariantTypes.TestSetPropertyMask;
+
+  procedure CheckMask(const aMessage: string; aBits: TMaskBits);
+
+  var
+    lHolder: TMaskHolder;
+    lValue: Variant;
+
+  begin
+    lHolder := TMaskHolder.Create;
+    try
+      lValue := LongInt(aBits);
+      SetPropValue(lHolder, 'Bits', lValue);
+      AssertEquals(aMessage, LongInt(aBits), LongInt(lHolder.Bits));
+    finally
+      lHolder.Free;
+    end;
+  end;
+
+begin
+  CheckMask('Element 16', [16]);
+  CheckMask('Elements 0 and 31', [0, 31]);
 end;
 
 

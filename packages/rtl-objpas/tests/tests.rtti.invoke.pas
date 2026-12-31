@@ -96,6 +96,16 @@ type
     procedure TestRecordByValueSetter;
     // Records and static arrays passed by value to an invoked method
     procedure TestAggregateValueParams;
+    // Double values for floating point arguments
+    procedure TestDoubles;
+    // The four string kinds in one call
+    procedure TestStringKinds;
+    // Record with a string as argument and result
+    procedure TestManagedRecord;
+    // Method with records, objects, pointers, ordinals, a float and a string
+    procedure TestMixedArguments;
+    // Records with and without managed fields as arguments and results
+    procedure TestRecordKinds;
 
   end;
 
@@ -1930,6 +1940,232 @@ begin
     AssertTrue('Static array by value', (obj.Array4[1] = 41) and (obj.Array4[4] = 44));
   finally
     obj.Free;
+  end;
+end;
+
+
+{ ----------------------------------------------------------------------
+  Functions and methods with arguments of several kinds
+  ----------------------------------------------------------------------}
+
+type
+  TNamedNumber = record
+    Name: String;
+    Number: Integer;
+  end;
+
+  { TMixedArgs }
+
+  TMixedArgs = class
+  public
+    FName: String;
+    FNumber: Integer;
+    FArgs: String;
+    FDouble: Double;
+    function Call(aPoint: TPoint; aRect: TRect; aObject: TMixedArgs; aInt: Integer; aPtr: Pointer; aDouble: Double; aBool: Boolean; aStr: String): TPoint;
+  end;
+
+function TMixedArgs.Call(aPoint: TPoint; aRect: TRect; aObject: TMixedArgs; aInt: Integer; aPtr: Pointer; aDouble: Double; aBool: Boolean; aStr: String): TPoint;
+begin
+  FArgs := Format('%s (%d,%d) (%d,%d,%d,%d) %d %d %d %s %s', [FName, aPoint.X, aPoint.Y, aRect.Left, aRect.Top, aRect.Right, aRect.Bottom,
+    aObject.FNumber, aInt, TMixedArgs(aPtr).FNumber, BoolToStr(aBool, 'yes', 'no'), aStr]);
+  FDouble := aDouble;
+  Result := Point(1111, 2222);
+end;
+
+function CombineDoubles(aArg1, aArg2: Double): Double;
+begin
+  Result := aArg1 * 1000 + aArg2;
+end;
+
+{$if SizeOf(Extended)=SizeOf(Double)}
+function CombineExtendeds(aArg1, aArg2: Extended): Extended;
+begin
+  Result := aArg1 * 1000 + aArg2;
+end;
+{$endif}
+
+function JoinStrings(aArg1: ShortString; aArg2: AnsiString; aArg3: UnicodeString; aArg4: WideString): AnsiString;
+begin
+  Result := aArg1 + ' ' + aArg2 + ' ' + AnsiString(aArg3) + ' ' + AnsiString(aArg4);
+end;
+
+function ChangeNamedNumber(aArg: TNamedNumber): TNamedNumber;
+begin
+  Result.Name := aArg.Name + 'def';
+  Result.Number := aArg.Number + 1;
+end;
+
+
+procedure TTestInvoke.TestDoubles;
+
+var
+  lA, lB: Double;
+  lRes: TValue;
+  lValid: Boolean;
+
+begin
+  lA := 12.34;
+  lB := 56.78;
+  lRes := DoInvoke(@CombineDoubles, [lA, lB], ccReg, TypeInfo(Double), [ifStatic], lValid);
+  if lValid then
+    AssertEquals('Double arguments', 12396.78, lRes.AsExtended, 0.001);
+{$if SizeOf(Extended)=SizeOf(Double)}
+  lRes := DoInvoke(@CombineExtendeds, [lA, lB], ccReg, TypeInfo(Extended), [ifStatic], lValid);
+  if lValid then
+    AssertEquals('Double values for Extended arguments', 12396.78, lRes.AsExtended, 0.001);
+{$endif}
+end;
+
+
+procedure TTestInvoke.TestStringKinds;
+
+begin
+  DoStaticInvokeTestAnsiStringCompare('String kinds', @JoinStrings, ccReg,
+    [ShortString('hello'), AnsiString('world'), UnicodeString('foo'), WideString('bar')], TypeInfo(AnsiString), 'hello world foo bar');
+end;
+
+
+procedure TTestInvoke.TestManagedRecord;
+
+var
+  lRec: TNamedNumber;
+  lArg, lRes: TValue;
+  lValid: Boolean;
+
+begin
+  lRec.Name := 'abc';
+  lRec.Number := 123;
+  TValue.Make(@lRec, TypeInfo(TNamedNumber), lArg);
+  lRes := DoInvoke(@ChangeNamedNumber, [lArg], ccReg, TypeInfo(TNamedNumber), [ifStatic], lValid);
+  if not lValid then
+    Exit;
+  lRec := TNamedNumber(lRes.GetReferenceToRawData^);
+  AssertEquals('String field of the result', 'abcdef', lRec.Name);
+  AssertEquals('Integer field of the result', 124, lRec.Number);
+end;
+
+
+procedure TTestInvoke.TestMixedArguments;
+
+var
+  lObj, lArg: TMixedArgs;
+  lPoint: TPoint;
+  lRect: TRect;
+  lPtr: Pointer;
+  lDouble: Double;
+  lSelf, lPointValue, lRectValue, lArgValue, lPtrValue, lRes: TValue;
+  lValid: Boolean;
+
+begin
+  lPoint := Point(123, 456);
+  lRect := Rect(12, 34, 56, 78);
+  lDouble := 9876.54321;
+  lArg := Nil;
+  lObj := TMixedArgs.Create;
+  try
+    lObj.FName := 'instance';
+    lArg := TMixedArgs.Create;
+    lArg.FNumber := 123456;
+    lPtr := Pointer(lArg);
+    TValue.Make(@lObj, TypeInfo(TMixedArgs), lSelf);
+    TValue.Make(@lPoint, TypeInfo(TPoint), lPointValue);
+    TValue.Make(@lRect, TypeInfo(TRect), lRectValue);
+    TValue.Make(@lArg, TypeInfo(TMixedArgs), lArgValue);
+    TValue.Make(@lPtr, TypeInfo(Pointer), lPtrValue);
+    lRes := DoInvoke(@TMixedArgs.Call, [lSelf, lPointValue, lRectValue, lArgValue, Integer(3456789), lPtrValue, lDouble, True, AnsiString('simple str')],
+      ccReg, TypeInfo(TPoint), [], lValid);
+    if not lValid then
+      Exit;
+    AssertEquals('Arguments', 'instance (123,456) (12,34,56,78) 123456 3456789 123456 yes simple str', lObj.FArgs);
+    AssertEquals('Double argument', 9876.54321, lObj.FDouble, 0.000001);
+    lPoint := TPoint(lRes.GetReferenceToRawData^);
+    AssertEquals('X of the result', 1111, lPoint.X);
+    AssertEquals('Y of the result', 2222, lPoint.Y);
+  finally
+    lArg.Free;
+    lObj.Free;
+  end;
+end;
+
+
+procedure TTestInvoke.TestRecordKinds;
+
+var
+  lContext: TRttiContext;
+  lObj: TTestRecordArgs;
+  lIntf: IUnknown;
+
+  procedure CallWith(const aKind: String; const aValue: TValue);
+  begin
+    lContext.GetType(TTestRecordArgs).GetMethod('Value' + aKind).Invoke(lObj, [aValue]);
+    AssertTrue('By value: ' + aKind, lObj.CheckArgs);
+    lContext.GetType(TTestRecordArgs).GetMethod('Const' + aKind).Invoke(lObj, [aValue]);
+    AssertTrue('By const: ' + aKind, lObj.CheckArgs);
+  end;
+
+  function Get(const aKind: String): TValue;
+  begin
+    Result := lContext.GetType(TTestRecordArgs).GetMethod('Get' + aKind).Invoke(lObj, []);
+    AssertTrue('Instance of the result call: ' + aKind, lObj.CheckArgs);
+  end;
+
+var
+  lRecIntf: TTestRecIntf;
+  lMixed: TTestRecMixed;
+  lNestedIntf: TTestRecNestedIntf;
+  lNestedMixed: TTestRecNestedMixed;
+  lInt: TTestRecInt;
+  lInt64s: TTestRecInt64s;
+  lNestedInt: TTestRecNestedInt;
+  lNestedInt64s: TTestRecNestedInt64s;
+
+begin
+  lIntf := TInterfacedObject.Create;
+  lContext := TRttiContext.Create;
+  lObj := TTestRecordArgs.Create(lIntf);
+  try
+    lRecIntf.Intf := lIntf;
+    CallWith('Intf', TValue.specialize From<TTestRecIntf>(lRecIntf));
+    lMixed.P := Nil;
+    lMixed.Intf := lIntf;
+    lMixed.B := 59;
+    CallWith('Mixed', TValue.specialize From<TTestRecMixed>(lMixed));
+    lNestedIntf.R := lRecIntf;
+    CallWith('NestedIntf', TValue.specialize From<TTestRecNestedIntf>(lNestedIntf));
+    lNestedMixed.R := lMixed;
+    lNestedMixed.R.B := 81;
+    CallWith('NestedMixed', TValue.specialize From<TTestRecNestedMixed>(lNestedMixed));
+    lInt.I := 15;
+    CallWith('Int', TValue.specialize From<TTestRecInt>(lInt));
+    lInt64s.I1 := 98;
+    lInt64s.I2 := 102;
+    CallWith('Int64s', TValue.specialize From<TTestRecInt64s>(lInt64s));
+    lNestedInt.R.I := 98;
+    CallWith('NestedInt', TValue.specialize From<TTestRecNestedInt>(lNestedInt));
+    lNestedInt64s.R.I1 := 792;
+    lNestedInt64s.R.I2 := 153;
+    CallWith('NestedInt64s', TValue.specialize From<TTestRecNestedInt64s>(lNestedInt64s));
+
+    lRecIntf := Get('Intf').specialize AsType<TTestRecIntf>;
+    AssertTrue('Result with an interface', lRecIntf.Intf = lIntf);
+    lMixed := Get('Mixed').specialize AsType<TTestRecMixed>;
+    AssertTrue('Mixed result', (lMixed.P = Pointer(8)) and (lMixed.Intf = lIntf) and (lMixed.B = 24));
+    lNestedIntf := Get('NestedIntf').specialize AsType<TTestRecNestedIntf>;
+    AssertTrue('Result with a nested interface', lNestedIntf.R.Intf = lIntf);
+    lNestedMixed := Get('NestedMixed').specialize AsType<TTestRecNestedMixed>;
+    AssertTrue('Nested mixed result', (lNestedMixed.R.P = Pointer(46)) and (lNestedMixed.R.Intf = lIntf) and (lNestedMixed.R.B = 13));
+    lInt := Get('Int').specialize AsType<TTestRecInt>;
+    AssertEquals('Result with an integer', 465, lInt.I);
+    lInt64s := Get('Int64s').specialize AsType<TTestRecInt64s>;
+    AssertTrue('Result with two Int64 fields', (lInt64s.I1 = 136846) and (lInt64s.I2 = 8642));
+    lNestedInt := Get('NestedInt').specialize AsType<TTestRecNestedInt>;
+    AssertEquals('Result with a nested integer', 6943, lNestedInt.R.I);
+    lNestedInt64s := Get('NestedInt64s').specialize AsType<TTestRecNestedInt64s>;
+    AssertTrue('Result with two nested Int64 fields', (lNestedInt64s.R.I1 = 984376) and (lNestedInt64s.R.I2 = 937));
+  finally
+    lContext.Free;
+    lObj.Free;
   end;
 end;
 

@@ -27,6 +27,14 @@ Type
     procedure TestAssignTime;
     // IsObjectInstance for class values, nil instances and other kinds
     procedure TestIsObjectInstance;
+    // Casts of integer and float values to the float types
+    procedure TestCastToFloat;
+    // LongInt and Cardinal values cast to each other and taken from a variant
+    procedure TestCastLongInt;
+    // Error codes
+    procedure TestAsError;
+    // Assignment of an object that implements an interface
+    procedure TestAssignObject;
   end;
 
   TTestValueSimple = Class(TTestCase)
@@ -2546,6 +2554,98 @@ begin
   finally
     lObj.Free;
   end;
+end;
+
+
+procedure TTestValueGeneral.TestCastToFloat;
+
+  procedure CheckCast(const aName: String; const aValue: TValue; aInfo: PTypeInfo; aExpected: Double);
+
+  var
+    lRes: TValue;
+
+  begin
+    lRes:=aValue.Cast(aInfo);
+    AssertSame(aName+' to '+aInfo^.Name+' type info', aInfo, lRes.TypeInfo);
+    AssertEquals(aName+' to '+aInfo^.Name, aExpected, lRes.AsExtended, 0.001);
+  end;
+
+  procedure CheckCasts(const aName: String; const aValue: TValue; aExpected: Double);
+
+  begin
+    CheckCast(aName, aValue, TypeInfo(Single), aExpected);
+    CheckCast(aName, aValue, TypeInfo(Double), aExpected);
+    CheckCast(aName, aValue, TypeInfo(Extended), aExpected);
+  end;
+
+begin
+  CheckCasts('Int8', TValue.specialize From<Int8>(-10), -10);
+  CheckCasts('UInt8', TValue.specialize From<UInt8>(205), 205);
+  CheckCasts('Int16', TValue.specialize From<Int16>(-30012), -30012);
+  CheckCasts('UInt16', TValue.specialize From<UInt16>(60123), 60123);
+  CheckCasts('Negative Int32', TValue.specialize From<Int32>(-12), -12);
+  CheckCasts('Int32', TValue.specialize From<Int32>(42), 42);
+  CheckCasts('Single', TValue.specialize From<Single>(45.9), 45.9);
+  CheckCasts('Double', TValue.specialize From<Double>(-45689.46), -45689.46);
+  CheckCasts('Extended', TValue.specialize From<Extended>(662.546), 662.546);
+end;
+
+
+procedure TTestValueGeneral.TestCastLongInt;
+
+  procedure CheckValue(const aMsg: String; const aValue: TValue; aInfo: PTypeInfo; aExpected: Int64);
+
+  begin
+    AssertSame(aMsg+', type info', aInfo, aValue.TypeInfo);
+    AssertEquals(aMsg, aExpected, aValue.AsOrdinal);
+  end;
+
+  procedure CheckLongInt(aValue: LongInt);
+
+  var
+    lVar: Variant;
+    lName: String;
+
+  begin
+    lName:=IntToStr(aValue);
+    lVar:=aValue;
+    CheckValue('FromVariant '+lName, TValue.FromVariant(lVar), TypeInfo(LongInt), aValue);
+    CheckValue('Variant '+lName+' to LongInt', TValue.specialize From<Variant>(lVar).Cast(TypeInfo(LongInt)), TypeInfo(LongInt), aValue);
+    CheckValue('LongInt '+lName+' to Cardinal', TValue.specialize From<LongInt>(aValue).Cast(TypeInfo(Cardinal)), TypeInfo(Cardinal), Cardinal(aValue));
+    CheckValue('Cardinal '+lName+' to LongInt', TValue.specialize From<Cardinal>(Cardinal(aValue)).Cast(TypeInfo(LongInt)), TypeInfo(LongInt), aValue);
+  end;
+
+begin
+  CheckLongInt(65536);
+  CheckLongInt(-70000);
+  CheckLongInt(High(LongInt));
+  CheckLongInt(Low(LongInt));
+  CheckLongInt(1);
+end;
+
+
+procedure TTestValueGeneral.TestAsError;
+
+begin
+  AssertEquals('Negative code', HRESULT($80004005), TValue.specialize From<HRESULT>(HRESULT($80004005)).AsError);
+  AssertEquals('Code above 65535', HRESULT(65536), TValue.specialize From<HRESULT>(HRESULT(65536)).AsError);
+end;
+
+
+procedure TTestValueGeneral.TestAssignObject;
+
+var
+  lObj: TInterfacedObject;
+  lIntf: IUnknown;
+  lValue: TValue;
+
+begin
+  lObj:=TInterfacedObject.Create;
+  lIntf:=lObj;
+  lValue:=lObj;
+  AssertTrue('Kind', lValue.Kind=tkClass);
+  AssertSame('Object', lObj, lValue.AsObject);
+  lIntf:=Nil;
 end;
 
 

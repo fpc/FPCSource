@@ -383,6 +383,54 @@ type
     function Test4(Arg: UInt8): UInt8;
   end;
 
+  TTestRecIntf = record Intf: IUnknown; end;
+  TTestRecMixed = record P: Pointer; Intf: IUnknown; B: Byte; end;
+  TTestRecNestedIntf = record R: TTestRecIntf; end;
+  TTestRecNestedMixed = record R: TTestRecMixed; end;
+  TTestRecInt = record I: Integer; end;
+  TTestRecInt64s = record I1, I2: Int64; end;
+  TTestRecNestedInt = record R: TTestRecInt; end;
+  TTestRecNestedInt64s = record R: TTestRecInt64s; end;
+
+  { TTestRecordArgs }
+
+  TTestRecordArgs = class(TPersistent)
+  private
+    FName: String;
+    FIntf: IUnknown;
+    FArgsOK: Boolean;
+    procedure SetResult(aOK: Boolean);
+  public
+    constructor Create(aIntf: IUnknown);
+    // Result of the argument checks of the last call, reset by reading it
+    function CheckArgs: Boolean;
+  published
+    procedure ValueIntf(aRec: TTestRecIntf);
+    procedure ConstIntf(const aRec: TTestRecIntf);
+    procedure ValueMixed(aRec: TTestRecMixed);
+    procedure ConstMixed(const aRec: TTestRecMixed);
+    procedure ValueNestedIntf(aRec: TTestRecNestedIntf);
+    procedure ConstNestedIntf(const aRec: TTestRecNestedIntf);
+    procedure ValueNestedMixed(aRec: TTestRecNestedMixed);
+    procedure ConstNestedMixed(const aRec: TTestRecNestedMixed);
+    procedure ValueInt(aRec: TTestRecInt);
+    procedure ConstInt(const aRec: TTestRecInt);
+    procedure ValueInt64s(aRec: TTestRecInt64s);
+    procedure ConstInt64s(const aRec: TTestRecInt64s);
+    procedure ValueNestedInt(aRec: TTestRecNestedInt);
+    procedure ConstNestedInt(const aRec: TTestRecNestedInt);
+    procedure ValueNestedInt64s(aRec: TTestRecNestedInt64s);
+    procedure ConstNestedInt64s(const aRec: TTestRecNestedInt64s);
+    function GetIntf: TTestRecIntf;
+    function GetMixed: TTestRecMixed;
+    function GetNestedIntf: TTestRecNestedIntf;
+    function GetNestedMixed: TTestRecNestedMixed;
+    function GetInt: TTestRecInt;
+    function GetInt64s: TTestRecInt64s;
+    function GetNestedInt: TTestRecNestedInt;
+    function GetNestedInt64s: TTestRecNestedInt64s;
+  end;
+
 
 
   TMethodTest1 = procedure of object;
@@ -1273,6 +1321,160 @@ end;
 function TTestInvokeCast.Test4(Arg: UInt8): UInt8;
 begin
   Result := Arg + 1;
+end;
+
+
+{ TTestRecordArgs }
+
+constructor TTestRecordArgs.Create(aIntf: IUnknown);
+begin
+  FName := '123';
+  FIntf := aIntf;
+end;
+
+procedure TTestRecordArgs.SetResult(aOK: Boolean);
+begin
+  FArgsOK := (FName = '123') and aOK;
+end;
+
+function TTestRecordArgs.CheckArgs: Boolean;
+begin
+  Result := FArgsOK;
+  FArgsOK := False;
+end;
+
+procedure TTestRecordArgs.ValueIntf(aRec: TTestRecIntf);
+begin
+  SetResult(aRec.Intf = FIntf);
+end;
+
+procedure TTestRecordArgs.ConstIntf(const aRec: TTestRecIntf);
+begin
+  SetResult(aRec.Intf = FIntf);
+end;
+
+procedure TTestRecordArgs.ValueMixed(aRec: TTestRecMixed);
+begin
+  SetResult((aRec.Intf = FIntf) and (aRec.B = 59));
+end;
+
+procedure TTestRecordArgs.ConstMixed(const aRec: TTestRecMixed);
+begin
+  SetResult((aRec.Intf = FIntf) and (aRec.B = 59));
+end;
+
+procedure TTestRecordArgs.ValueNestedIntf(aRec: TTestRecNestedIntf);
+begin
+  SetResult(aRec.R.Intf = FIntf);
+end;
+
+procedure TTestRecordArgs.ConstNestedIntf(const aRec: TTestRecNestedIntf);
+begin
+  SetResult(aRec.R.Intf = FIntf);
+end;
+
+procedure TTestRecordArgs.ValueNestedMixed(aRec: TTestRecNestedMixed);
+begin
+  SetResult((aRec.R.Intf = FIntf) and (aRec.R.B = 81));
+end;
+
+procedure TTestRecordArgs.ConstNestedMixed(const aRec: TTestRecNestedMixed);
+begin
+  SetResult((aRec.R.Intf = FIntf) and (aRec.R.B = 81));
+end;
+
+procedure TTestRecordArgs.ValueInt(aRec: TTestRecInt);
+begin
+  SetResult(aRec.I = 15);
+end;
+
+procedure TTestRecordArgs.ConstInt(const aRec: TTestRecInt);
+begin
+  SetResult(aRec.I = 15);
+end;
+
+procedure TTestRecordArgs.ValueInt64s(aRec: TTestRecInt64s);
+begin
+  SetResult((aRec.I1 = 98) and (aRec.I2 = 102));
+end;
+
+procedure TTestRecordArgs.ConstInt64s(const aRec: TTestRecInt64s);
+begin
+  SetResult((aRec.I1 = 98) and (aRec.I2 = 102));
+end;
+
+procedure TTestRecordArgs.ValueNestedInt(aRec: TTestRecNestedInt);
+begin
+  SetResult(aRec.R.I = 98);
+end;
+
+procedure TTestRecordArgs.ConstNestedInt(const aRec: TTestRecNestedInt);
+begin
+  SetResult(aRec.R.I = 98);
+end;
+
+procedure TTestRecordArgs.ValueNestedInt64s(aRec: TTestRecNestedInt64s);
+begin
+  SetResult((aRec.R.I1 = 792) and (aRec.R.I2 = 153));
+end;
+
+procedure TTestRecordArgs.ConstNestedInt64s(const aRec: TTestRecNestedInt64s);
+begin
+  SetResult((aRec.R.I1 = 792) and (aRec.R.I2 = 153));
+end;
+
+function TTestRecordArgs.GetIntf: TTestRecIntf;
+begin
+  Result.Intf := FIntf;
+  SetResult(True);
+end;
+
+function TTestRecordArgs.GetMixed: TTestRecMixed;
+begin
+  Result.P := Pointer(8);
+  Result.Intf := FIntf;
+  Result.B := 24;
+  SetResult(True);
+end;
+
+function TTestRecordArgs.GetNestedIntf: TTestRecNestedIntf;
+begin
+  Result.R.Intf := FIntf;
+  SetResult(True);
+end;
+
+function TTestRecordArgs.GetNestedMixed: TTestRecNestedMixed;
+begin
+  Result.R.P := Pointer(46);
+  Result.R.Intf := FIntf;
+  Result.R.B := 13;
+  SetResult(True);
+end;
+
+function TTestRecordArgs.GetInt: TTestRecInt;
+begin
+  Result.I := 465;
+  SetResult(True);
+end;
+
+function TTestRecordArgs.GetInt64s: TTestRecInt64s;
+begin
+  Result.I1 := 136846;
+  Result.I2 := 8642;
+  SetResult(True);
+end;
+
+function TTestRecordArgs.GetNestedInt: TTestRecNestedInt;
+begin
+  Result.R.I := 6943;
+  SetResult(True);
+end;
+
+function TTestRecordArgs.GetNestedInt64s: TTestRecNestedInt64s;
+begin
+  Result.R.I1 := 984376;
+  Result.R.I2 := 937;
+  SetResult(True);
 end;
 
 

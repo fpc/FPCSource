@@ -63,6 +63,12 @@ type
     procedure TestIsWritable;
 
     procedure TestGetAttribute;
+    // Attributes of instance and class methods
+    procedure TestMethodAttributes;
+    // Names of the specializations of TArray
+    procedure TestArrayTypeNames;
+    // Parameter types of a method type with a Currency parameter
+    procedure TestCurrencyParameter;
 {$ifdef fpc}
     procedure TestImplementedInterfaces;
 {$endif}
@@ -291,6 +297,77 @@ begin
     C.Free;
   end;
 end;
+
+procedure TTestRTTI.TestMethodAttributes;
+
+var
+  lContext: TRttiContext;
+  lType: TRttiType;
+
+begin
+  lContext := TRttiContext.Create;
+  try
+    lType := lContext.GetType(TMethodObject);
+    AssertNotNull('Attribute of a method', lType.GetMethod('Run').GetAttribute(MyAttribute));
+    AssertEquals('Value of the attribute of a method', 6, MyAttribute(lType.GetMethod('Run').GetAttribute(MyAttribute)).Int);
+    AssertNull('Attribute of another class', lType.GetMethod('Run').GetAttribute(My2Attribute));
+    AssertNotNull('Attribute of a class method', lType.GetMethod('ClassRun').GetAttribute(My2Attribute));
+    AssertEquals('Value of the attribute of a class method', 7, My2Attribute(lType.GetMethod('ClassRun').GetAttribute(My2Attribute)).Int);
+    AssertNull('Method without attributes', lType.GetMethod('Plain').GetAttribute(MyAttribute));
+  finally
+    lContext.Free;
+  end;
+end;
+
+
+procedure TTestRTTI.TestArrayTypeNames;
+
+var
+  lContext: TRttiContext;
+
+  procedure CheckName(const aElement: String; aInfo: PTypeInfo);
+
+  begin
+    AssertEquals('Array of ' + aElement, LowerCase('TArray<' + aElement + '>'), LowerCase(StringReplace(lContext.GetType(aInfo).Name, ' ', '', [rfReplaceAll])));
+  end;
+
+begin
+  lContext := TRttiContext.Create;
+  try
+    CheckName('System.' + lContext.GetType(TypeInfo(Integer)).Name, TypeInfo(specialize TArray<Integer>));
+    CheckName('System.' + lContext.GetType(TypeInfo(AnsiString)).Name, TypeInfo(specialize TArray<AnsiString>));
+    CheckName('tests.rtti.types.TGetClassProperties', TypeInfo(specialize TArray<TGetClassProperties>));
+    CheckName('tests.rtti.types.TManagedRec', TypeInfo(specialize TArray<TManagedRec>));
+    CheckName('tests.rtti.types.ITestInterface', TypeInfo(specialize TArray<ITestInterface>));
+  finally
+    lContext.Free;
+  end;
+end;
+
+
+type
+  TCurrencyHandler = procedure(aSender: TObject; aAmount: Currency) of object;
+
+procedure TTestRTTI.TestCurrencyParameter;
+
+var
+  lContext: TRttiContext;
+  lParams: specialize TArray<TRttiParameter>;
+
+begin
+  lContext := TRttiContext.Create(True);
+  try
+    lParams := (lContext.GetType(TypeInfo(TCurrencyHandler)) as TRttiMethodType).GetParameters;
+    AssertEquals('Number of parameters', 2, Length(lParams));
+    AssertEquals('Name of the first parameter', 'aSender', lParams[0].Name);
+    AssertEquals('Type of the first parameter', 'TObject', lParams[0].ParamType.Name);
+    AssertEquals('Name of the second parameter', 'aAmount', lParams[1].Name);
+    AssertEquals('Type of the second parameter', 'Currency', lParams[1].ParamType.Name);
+  finally
+    lContext.Free;
+  end;
+end;
+
 
 {$ifdef fpc}
 type
