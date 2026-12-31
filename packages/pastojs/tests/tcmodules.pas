@@ -530,6 +530,7 @@ type
     Procedure TestArray_StaticTypeCast;
     Procedure TestArray_StaticExit;
     Procedure TestArray_IndexImplicitCall;
+    Procedure TestArray_StringCharIndex;
     Procedure TestArray_StaticMultiDimEqualNotImplemented;
     Procedure TestArrayOfRecord;
     Procedure TestArray_StaticRecord;
@@ -1036,6 +1037,7 @@ type
     Procedure TestRangeChecks_ArrayOfRecIndex;
     Procedure TestRangeChecks_StringIndex;
     Procedure TestRangeChecks_ArrayOfStringIndex;
+    Procedure TestRangeChecks_ArrayOfStringCharIndex;
     Procedure TestRangeChecks_TypecastInt;
     Procedure TestRangeChecks_TypeHelperInt;
     Procedure TestRangeChecks_AssignCurrency;
@@ -12866,6 +12868,116 @@ begin
     '$mod.Matrix[$mod.GetInt()][$mod.GetInt()] = $mod.Matrix[$mod.GetInt()][$mod.GetInt()];',
     '$mod.Enums[$mod.GetEnum()] = $mod.Dyn[$mod.Dyn[$mod.GetInt()]];',
     '$mod.Dyn[$mod.Func()] = $mod.Dyn[$mod.GetInt()];',
+    '']));
+end;
+
+procedure TTestModule.TestArray_StringCharIndex;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TName = string;',
+  '  TNames = array of TName;',
+  '  TObject = class',
+  '    FNames: TNames;',
+  '    property Names: TNames read FNames;',
+  '  end;',
+  'var',
+  '  Dyn: array of string;',
+  '  Stat: array[1..3] of string;',
+  '  Grid: array[1..2,boolean] of string;',
+  '  Matrix: array of TNames;',
+  '  Obj: TObject;',
+  '  i, j: longint;',
+  '  c: char;',
+  '  b: boolean;',
+  'function GetNames: TNames;',
+  'begin',
+  'end;',
+  'procedure DoIt(var Arr: TNames; const d: char);',
+  'begin',
+  '  Arr[i,j]:=Arr[j,i];',
+  'end;',
+  'begin',
+  '  c:=Dyn[0,1];',
+  '  c:=Stat[i,j];',
+  '  c:=Grid[2,true,j];',
+  '  c:=Matrix[i,j,2];',
+  '  c:=Matrix[i][j,2];',
+  '  c:=Obj.Names[i,j];',
+  '  c:=GetNames()[i,j];',
+  '  b:=Dyn[i,j]=Stat[i,1];',
+  '  i:=ord(Dyn[i,j]);',
+  '  DoIt(Dyn,Dyn[i,j]);',
+  '  Dyn[0,1]:=c;',
+  '  Stat[i,j+1]:=Dyn[i,j];',
+  '  Grid[1,b,j]:=c;',
+  '  Matrix[i,j,2]:=c;',
+  '  Obj.FNames[i,j]:=c;',
+  '  Obj.Names[i,j]:=c;',
+  '  with Obj do FNames[i,j]:=FNames[j,i];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StringCharIndex',
+    LinesToStr([
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.FNames = [];',
+    '  };',
+    '  this.$final = function () {',
+    '    this.FNames = undefined;',
+    '  };',
+    '});',
+    'this.Dyn = [];',
+    'this.Stat = rtl.arraySetLength(null, "", 3);',
+    'this.Grid$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.Grid = rtl.arraySetLength(null, "", 2, 2);',
+    'this.Matrix = [];',
+    'this.Obj = null;',
+    'this.i = 0;',
+    'this.j = 0;',
+    'this.c = "\x00";',
+    'this.b = false;',
+    'this.GetNames = function () {',
+    '  var Result = [];',
+    '  return Result;',
+    '};',
+    'this.DoIt = function (Arr, d) {',
+    '  Arr.get()[$mod.i] = rtl.setCharAt(Arr.get()[$mod.i], $mod.j - 1, Arr.get()[$mod.j].charAt($mod.i - 1));',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.c = $mod.Dyn[0].charAt(0);',
+    '$mod.c = $mod.Stat[$mod.i - 1].charAt($mod.j - 1);',
+    '$mod.c = $mod.Grid[1][1].charAt($mod.j - 1);',
+    '$mod.c = $mod.Matrix[$mod.i][$mod.j].charAt(1);',
+    '$mod.c = $mod.Matrix[$mod.i][$mod.j].charAt(1);',
+    '$mod.c = $mod.Obj.FNames[$mod.i].charAt($mod.j - 1);',
+    '$mod.c = $mod.GetNames()[$mod.i].charAt($mod.j - 1);',
+    '$mod.b = $mod.Dyn[$mod.i].charAt($mod.j - 1) === $mod.Stat[$mod.i - 1].charAt(0);',
+    '$mod.i = $mod.Dyn[$mod.i].charAt($mod.j - 1).charCodeAt();',
+    '$mod.DoIt({',
+    '  p: $mod,',
+    '  get: function () {',
+    '      return this.p.Dyn;',
+    '    },',
+    '  set: function (v) {',
+    '      this.p.Dyn = v;',
+    '    }',
+    '}, $mod.Dyn[$mod.i].charAt($mod.j - 1));',
+    '$mod.Dyn[0] = rtl.setCharAt($mod.Dyn[0], 0, $mod.c);',
+    '$mod.Stat[$mod.i - 1] = rtl.setCharAt($mod.Stat[$mod.i - 1], ($mod.j + 1) - 1, $mod.Dyn[$mod.i].charAt($mod.j - 1));',
+    '$mod.Grid[0][+$mod.b] = rtl.setCharAt($mod.Grid[0][+$mod.b], $mod.j - 1, $mod.c);',
+    '$mod.Matrix[$mod.i][$mod.j] = rtl.setCharAt($mod.Matrix[$mod.i][$mod.j], 1, $mod.c);',
+    '$mod.Obj.FNames[$mod.i] = rtl.setCharAt($mod.Obj.FNames[$mod.i], $mod.j - 1, $mod.c);',
+    '$mod.Obj.FNames[$mod.i] = rtl.setCharAt($mod.Obj.FNames[$mod.i], $mod.j - 1, $mod.c);',
+    'var $with = $mod.Obj;',
+    '$with.FNames[$mod.i] = rtl.setCharAt($with.FNames[$mod.i], $mod.j - 1, $with.FNames[$mod.j].charAt($mod.i - 1));',
     '']));
 end;
 
@@ -38765,6 +38877,46 @@ begin
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestRangeChecks_ArrayOfStringCharIndex;
+begin
+  StartProgram(false);
+  Add([
+  '{$R+}',
+  'procedure DoIt(var h: array of string);',
+  'var',
+  '  Dyn: array of string;',
+  '  Stat: array[1..3] of string;',
+  '  i, j: longint;',
+  '  c: char;',
+  'begin',
+  '  c:=Dyn[0,1];',
+  '  c:=Dyn[i,j];',
+  '  Dyn[i,j]:=Stat[i,j];',
+  '  Stat[2,j]:=c;',
+  '  h[i,j]:=h[j,i];',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRangeChecks_ArrayOfStringCharIndex',
+    LinesToStr([
+    'this.DoIt = function (h) {',
+    '  var Dyn = [];',
+    '  var Stat = rtl.arraySetLength(null, "", 3);',
+    '  var i = 0;',
+    '  var j = 0;',
+    '  var c = "\x00";',
+    '  c = rtl.rcc(rtl.rcCharAt(Dyn[0], 0), 0, 65535);',
+    '  c = rtl.rcc(rtl.rcCharAt(rtl.rcArrR(Dyn, i), j - 1), 0, 65535);',
+    '  rtl.rcArrW(Dyn, i, rtl.rcSetCharAt(rtl.rcArrR(Dyn, i), j - 1, rtl.rcCharAt(rtl.rcArrR(Stat, i - 1), j - 1)));',
+    '  Stat[1] = rtl.rcSetCharAt(Stat[1], j - 1, c);',
+    '  rtl.rcArrW(h.get(), i, rtl.rcSetCharAt(rtl.rcArrR(h.get(), i), j - 1, rtl.rcCharAt(rtl.rcArrR(h.get(), j), i - 1)));',
+    '};',
+    '']),
+    LinesToStr([
     '']));
 end;
 

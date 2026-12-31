@@ -2278,7 +2278,8 @@ type
     Function CreateVarDecl(const aName: String; Init: TJSElement; El: TPasElement): TJSVarDeclaration; virtual;
     // misc
     Function CreateExternalBracketAccessorCall(El: TParamsExpr; AContext: TConvertContext): TJSElement; virtual;
-    Function CreateAssignStatement(LeftEl: TPasExpr; AssignContext: TAssignContext): TJSElement; virtual;
+    Function CreateAssignStatement(LeftEl: TPasExpr; AssignContext: TAssignContext): TJSElement; virtual; overload;
+    Function CreateAssignStatement(LeftEl: TPasExpr; LHS: TJSElement; AssignContext: TAssignContext): TJSElement; virtual; overload;
     Function CreateGetEnumeratorLoop(El: TPasImplForLoop;
       AContext: TConvertContext): TJSElement; virtual;
     Function CreateCallRTLFreeLoc(Setter, Getter: TJSElement; Src: TPasElement): TJSElement; virtual;
@@ -13262,7 +13263,22 @@ var
       end;
   end;
 
-  procedure ConvertStringBracket(const ResolvedValue: TPasResolverResult);
+  function ConvertArrayBracket(ArrayEl: TPasArrayType; ParamCount: integer;
+    AContext: TConvertContext): TJSElement; forward;
+
+  procedure ConvertStringBracket(const ResolvedValue: TPasResolverResult;
+    ArrayEl: TPasArrayType);
+  // The last parameter is the index of the character.
+  // ArrayEl<>nil: the string is the array element of the other parameters
+
+    function ConvertValue(ValueContext: TConvertContext): TJSElement;
+    begin
+      if ArrayEl<>nil then
+        Result:=ConvertArrayBracket(ArrayEl,length(El.Params)-1,ValueContext)
+      else
+        Result:=ConvertExpression(El.Value,ValueContext);
+    end;
+
   var
     CallEx: TJSCallExpression;
     Param: TPasExpr;
@@ -13275,7 +13291,7 @@ var
     Result:=nil;
     IsRangeCheck:=(bsRangeChecks in AContext.ScannerBoolSwitches)
               and (AContext.Access in [caRead,caAssign]);
-    Param:=El.Params[0];
+    Param:=El.Params[length(El.Params)-1];
     case AContext.Access of
     caAssign:
       begin
@@ -13301,7 +13317,7 @@ var
         // first param  s
         OldAccess:=AContext.Access;
         AContext.Access:=caRead;
-        CallEx.AddArg(ConvertExpression(El.Value,AContext));
+        CallEx.AddArg(ConvertValue(AContext));
         // second param  index-1
         CallEx.AddArg(ConvertIndexMinus1(Param));
         AContext.Access:=OldAccess;
@@ -13312,13 +13328,16 @@ var
         // s[index] := value  ->  s = CallEx
         // var s: s.set(CallEx)
         // {$R+} a[i][index]:=value -> rtl.rcArrW(a,i,CallEx)
-        AContext.Resolver.ComputeElement(El.Value,SubContext.LeftResolved,[rcNoImplicitProc]);
+        if ArrayEl<>nil then
+          SubContext.LeftResolved:=ResolvedValue
+        else
+          AContext.Resolver.ComputeElement(El.Value,SubContext.LeftResolved,[rcNoImplicitProc]);
         SubContext.RightResolved:=SubContext.LeftResolved;
         SubContext.RightSide:=CallEx;
         // the outer assignment needs no extra statement
         AssignContext.Call:=CallEx;
         CallEx:=nil;
-        Result:=CreateAssignStatement(El.Value,SubContext);
+        Result:=CreateAssignStatement(El.Value,ConvertValue(SubContext),SubContext);
       finally
         CallEx.Free;
         SubContext.RightSide.Free;
@@ -13334,7 +13353,7 @@ var
           begin
           // read s[index]  ->  rtl.rcCharAt(s,index-1)
           CallEx.Expr:=CreatePrimitiveDotExpr(GetBIName(pbivnRTL)+'.'+GetBIName(pbifnRangeCheckGetCharAt),El);
-          CallEx.AddArg(ConvertExpression(El.Value,AContext));
+          CallEx.AddArg(ConvertValue(AContext));
           end
         else
           begin
@@ -13342,7 +13361,7 @@ var
           // add string accessor
           DotExpr:=TJSDotMemberExpression(CreateElement(TJSDotMemberExpression,El));
           CallEx.Expr:=DotExpr;
-          DotExpr.MExpr:=ConvertExpression(El.Value,AContext);
+          DotExpr.MExpr:=ConvertValue(AContext);
           DotExpr.Name:='charAt';
           end;
 
@@ -13360,7 +13379,31 @@ var
     end;
   end;
 
-  procedure ConvertArrayBracket(ArrayEl: TPasArrayType);
+  function IsCharOfArrayElement(ArrayEl: TPasArrayType;
+    out ElResolved: TPasResolverResult): boolean;
+  // true if the last parameter is the index of a string element, e.g. a[i,j] of array of string
+  var
+    Cnt: Integer;
+    ElType: TPasType;
+  begin
+    Result:=false;
+    Cnt:=length(El.Params);
+    repeat
+      dec(Cnt,Max(length(ArrayEl.Ranges),1));
+      if Cnt<=0 then exit;
+      ElType:=AContext.Resolver.ResolveAliasType(ArrayEl.ElType);
+      if not (ElType is TPasArrayType) then break;
+      ArrayEl:=TPasArrayType(ElType);
+    until false;
+    AContext.Resolver.ComputeElement(ElType,ElResolved,[rcType]);
+    ElResolved.IdentEl:=nil;
+    ElResolved.Flags:=[rrfReadable,rrfWritable];
+    Result:=ElResolved.BaseType in btAllJSStrings;
+  end;
+
+  function ConvertArrayBracket(ArrayEl: TPasArrayType; ParamCount: integer;
+    AContext: TConvertContext): TJSElement;
+  // convert El.Value with the first ParamCount parameters
   var
     BracketEx, Sub: TJSBracketMemberExpression;
     i, ArgNo: Integer;
@@ -13519,10 +13562,10 @@ var
           ArgList.Add(Arg);
           Arg:=nil;
           inc(ArgNo);
-          if ArgNo=length(El.Params) then
+          if ArgNo=ParamCount then
             break;
           end;
-        if ArgNo=length(El.Params) then
+        if ArgNo=ParamCount then
           break;
         // continue in sub array
         ArrayEl:=AContext.Resolver.ResolveAliasType(ArrayEl.ElType) as TPasArrayType;
@@ -13904,7 +13947,7 @@ var
   end;
 
 Var
-  ResolvedEl: TPasResolverResult;
+  ResolvedEl, ElResolved: TPasResolverResult;
   TypeEl: TPasType;
   B: TJSBracketMemberExpression;
   OldAccess: TCtxAccess;
@@ -13959,7 +14002,7 @@ begin
   {$ENDIF}
   if ResolvedEl.BaseType in btAllJSStrings then
     // aString[]
-    ConvertStringBracket(ResolvedEl)
+    ConvertStringBracket(ResolvedEl,nil)
   else if (ResolvedEl.IdentEl is TPasProperty)
       and (aResolver.GetPasPropertyArgs(TPasProperty(ResolvedEl.IdentEl)).Count>0) then
     // aProperty[]
@@ -13968,8 +14011,14 @@ begin
     begin
     TypeEl:=ResolvedEl.LoTypeEl;
     if TypeEl.ClassType=TPasArrayType then
-      // anArray[]
-      ConvertArrayBracket(TPasArrayType(TypeEl))
+      begin
+      if IsCharOfArrayElement(TPasArrayType(TypeEl),ElResolved) then
+        // anArrayOfString[index,charindex]
+        ConvertStringBracket(ElResolved,TPasArrayType(TypeEl))
+      else
+        // anArray[]
+        Result:=ConvertArrayBracket(TPasArrayType(TypeEl),length(El.Params),AContext);
+      end
     else
       RaiseIllegalBrackets(20170206181220,ResolvedEl);
     end
@@ -22693,12 +22742,17 @@ end;
 
 function TPasToJSConverter.CreateAssignStatement(LeftEl: TPasExpr;
   AssignContext: TAssignContext): TJSElement;
+begin
+  Result:=CreateAssignStatement(LeftEl,ConvertExpression(LeftEl,AssignContext),AssignContext);
+end;
+
+function TPasToJSConverter.CreateAssignStatement(LeftEl: TPasExpr;
+  LHS: TJSElement; AssignContext: TAssignContext): TJSElement;
+// LHS is LeftEl converted with AssignContext
 var
-  LHS: TJSElement;
   AssignSt: TJSSimpleAssignStatement;
 begin
   Result:=nil;
-  LHS:=ConvertExpression(LeftEl,AssignContext);
   if AssignContext.Call<>nil then
     begin
     // has a setter -> right side was already added as parameter
