@@ -48,6 +48,7 @@ unit cpupi;
           constructor create(aparent: tprocinfo); override;
           procedure set_first_temp_offset;override;
           function calc_stackframe_size:longint;override;
+          procedure postprocess_code;override;
       end;
 
 
@@ -110,6 +111,12 @@ unit cpupi;
           floatregstart:=result-aint(floatsavesize)
         else
           floatregstart:=-result+maxpushedparasize;
+      end;
+
+
+    procedure trv32procinfo.postprocess_code;
+      begin
+        finalizeriscvcode(aktproccode);
       end;
 
 

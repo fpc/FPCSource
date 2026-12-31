@@ -418,17 +418,6 @@ unit agrvgas;
             end;
         end;
 
-      { a register move: write addi rd,rs,0 as mv rd,rs, which GNU as can
-        compress (to c.mv) and addi rd,rs,0 it does not }
-      if (taicpu(hp).opcode=A_ADDI) and
-         (taicpu(hp).ops=3) and
-         (taicpu(hp).oper[0]^.typ=top_reg) and
-         (taicpu(hp).oper[1]^.typ=top_reg) and
-         (taicpu(hp).oper[2]^.typ=top_const) and
-         (taicpu(hp).oper[2]^.val=0) then
-        s:=#9'mv'#9+gas_regname(taicpu(hp).oper[0]^.reg)+','+
-          gas_regname(taicpu(hp).oper[1]^.reg);
-
       owner.writer.AsmWriteLn(s);
 
       if (extensions<>'') and (missing_extensions(tai(hp.next))<>extensions) then

@@ -113,6 +113,12 @@ uses
     function spilling_create_load(const ref:treference;r:tregister):Taicpu;
     function spilling_create_store(r:tregister; const ref:treference):Taicpu;
 
+    { called once a procedure's code is final: writes each register move
+      addi rd,rs,0 as its alias mv rd,rs, which the assembler can compress
+      (to c.mv) and addi rd,rs,0 it cannot. The register allocator and the
+      optimizer recognize a move as addi, so this runs after both }
+    procedure finalizeriscvcode(list : TAsmList);
+
 implementation
 
 uses cutils, cclasses;
@@ -800,6 +806,29 @@ uses cutils, cclasses;
           else
             internalerror(2005123102);
         end;
+      end;
+
+
+    procedure finalizeriscvcode(list : TAsmList);
+      var
+        hp : tai;
+      begin
+        hp:=tai(list.first);
+        while assigned(hp) do
+          begin
+            if (hp.typ=ait_instruction) and
+               (taicpu(hp).opcode=A_ADDI) and
+               (taicpu(hp).ops=3) and
+               (taicpu(hp).oper[0]^.typ=top_reg) and
+               (taicpu(hp).oper[1]^.typ=top_reg) and
+               (taicpu(hp).oper[2]^.typ=top_const) and
+               (taicpu(hp).oper[2]^.val=0) then
+              begin
+                taicpu(hp).opcode:=A_MV;
+                taicpu(hp).ops:=2;
+              end;
+            hp:=tai(hp.next);
+          end;
       end;
 
 
