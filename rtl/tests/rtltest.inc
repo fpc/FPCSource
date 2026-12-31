@@ -2,6 +2,9 @@
   TEST_<unit> selects the tests of an RTL unit, TEST_ALL selects all tests. }
 
 {$mode objfpc}{$H+}
+{$IFDEF CPUWASM32}
+  {$M 1048576,536870912,536870912}
+{$ENDIF}
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
@@ -35,7 +38,8 @@ uses
   utfattr, utenv, utdfexp, utfsearch, utverify,
 {$ENDIF}
 {$IF DEFINED(TEST_CLASSES) or DEFINED(TEST_ALL)}
-  utclasses,
+  {$IF DEFINED(WIN32) or DEFINED(WIN64)}utallochwnd, {$ENDIF}
+  utclasses, utlists, utbits, utstreams, utthreads,
 {$ENDIF}
 {$IF DEFINED(TEST_STRINGS) or DEFINED(TEST_ALL)}
   utstrcopy, utstrings1,

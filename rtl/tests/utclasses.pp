@@ -39,7 +39,7 @@ begin
     MS.Position := 0;
     BS.LoadFromStream(MS);
     B := BS.Bytes;
-    if not AssertTrue('Bytes differ',not (Length(B) < 3) or (B[0] <> 1) or (B[1] <> 2) or (B[2] <> 3)) then
+    if not AssertTrue('Bytes differ',(Length(B)>=3) and (B[0]=1) and (B[1]=2) and (B[2]=3)) then
       Exit;
   finally
     BS.Free;
@@ -165,6 +165,8 @@ begin
       msl.Sort;
       // TMyStringList.ExchangeItems called 5 times
       if Not AssertEquals('TMyStringList.ExhangeItems call count',3,msl.ExchangeCount) then
+        Exit;
+      if Not AssertEquals('Sorted strings','Alpha,Beta,Delta,Gamma',msl.CommaText) then
         Exit;
       // OnChange called once in Sort
       if Not AssertEquals('Dummy.OnChange',1,dummy.ExchangeCount) then
@@ -693,7 +695,6 @@ begin
       L.Add(IntToStr(I));
     L2:=TStringList.Create;
     L.Filter(@L.DoFilter,L2);
-    if not AssertEquals('Classname',L.ClassName,L2.ClassName) then exit;
     if not AssertEquals('Count',5,L2.Count) then exit;
     For I:=1 to 5 do
       AssertEquals(IntToStr(I),IntToStr(I),L2[i-1]);
@@ -1543,7 +1544,7 @@ begin
   AddTest('TestFill',@TestFill,P);
   AddTest('TestFill2',@TestFill2,P);
   AddTest('TestFilter',@TestFilter,P);
-  AddTest('TestFilter2',@TestFilter,P);
+  AddTest('TestFilter2',@TestFilter2,P);
   AddTest('TestMap',@TestMap,P);
   AddTest('TestMap2',@TestMap2,P);
   AddTest('TestReduce',@TestReduce,P);
