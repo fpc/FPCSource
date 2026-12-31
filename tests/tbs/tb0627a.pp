@@ -13,6 +13,9 @@ program tb0627a;
 {$Q-}
 {$R-}
 
+uses
+  SysUtils;
+
 var
   SideEffectsHappened: Boolean = False;
 
@@ -89,9 +92,60 @@ begin
     Write(',');
 end;
 
+function Sum(a, b: Int64): Int64; inline;
+begin
+  Result := a+b;
+end;
+
+{$push}{$Q+}{$R+}
+{ CSE would use the sum without the check for both operands of row 2 }
+{$optimization nocse}
+function WithException(n: LongInt; a, b: Int64): Int64;
+const
+  Values: array[0..3] of LongInt = (5,6,7,8);
+begin
+  case n of
+    0: Result := (a+b)-(a+b);
+    1: Result := Ord((a+b)=(a+b));
+    2: Result := Sum(a,b) and (a+b);
+    3: Result := Values[a]-Values[a];
+    else
+      Result := (a div b)-(a div b);
+  end;
+end;
+{$pop}
+
+procedure CheckException(n: LongInt; a, b: Int64; Expected: TClass);
+var
+  Raised: TClass;
+begin
+  Raised := nil;
+  try
+    WithException(n,a,b);
+  except
+    on E: Exception do
+      Raised := E.ClassType;
+  end;
+  if Raised<>Expected then
+  begin
+    Writeln('Error! An exception was removed in row ',n);
+    Halt(2);
+  end;
+end;
+
 var
   I: Integer;
 begin
+  CheckException(0,High(Int64),1,EIntOverflow);
+  CheckException(1,High(Int64),1,EIntOverflow);
+  CheckException(2,High(Int64),1,EIntOverflow);
+  CheckException(3,4,1,ERangeError);
+  CheckException(4,1,0,EDivByZero);
+  Check(WithException(0,1,3),0);
+  Check(WithException(1,1,3),1);
+  Check(WithException(2,1,3),4);
+  Check(WithException(3,1,3),0);
+  Check(WithException(4,1,3),0);
   for I := 1 to 100 do
   begin
     { many of these are now optimized at various -O settings }

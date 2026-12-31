@@ -2039,7 +2039,9 @@ const
             if is_integer(ld) and is_integer(rd) then
               begin
                 if (cs_opt_level3 in current_settings.optimizerswitches) and
-                   left.isequal(right) and not might_have_sideeffects(left) then
+                   left.isequal(right) and not(might_have_sideeffects(left,[mhs_exceptions])) and
+                   { inlined code can have been compiled with other checks }
+                   not(might_have_sideeffects(right,[mhs_exceptions])) then
                   begin
                     case nodetype of
                       andn,orn:
