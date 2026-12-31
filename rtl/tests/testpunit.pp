@@ -126,6 +126,38 @@ begin
 end;
 
 
+procedure DoAssertAfterPass;
+
+begin
+  AssertPassed;
+  AssertTrue('Assertion after pass',False);
+end;
+
+
+procedure DoFailAfterPass;
+
+begin
+  AssertPassed;
+  FailExit('Failure after pass');
+end;
+
+
+procedure DoRaiseAfterPass;
+
+begin
+  AssertPassed;
+  raise EConvertError.Create('Exception after pass');
+end;
+
+
+procedure DoIgnoreAfterPass;
+
+begin
+  AssertPassed;
+  IgnoreExit('Ignore after pass');
+end;
+
+
 procedure DoIgnore;
 
 begin
@@ -361,6 +393,13 @@ begin
       else
         AddTest('Check',@DoCheckContinued,'S');
       end;
+    'afterpass':
+      begin
+      AddTest('Assert',@DoAssertAfterPass,AddSuite('S'));
+      AddTest('Fail',@DoFailAfterPass,'S');
+      AddTest('Raise',@DoRaiseAfterPass,'S');
+      AddTest('Ignore',@DoIgnoreAfterPass,'S');
+      end;
     'empty':
       AddTest('Nothing',@DoNothing,AddSuite('S'));
     'required':
@@ -534,6 +573,15 @@ begin
 end;
 
 
+procedure TestAfterPass;
+
+begin
+  CheckScenario('afterpass','',1,['Test Assert: Failed (Error message: Assertion after pass)',
+                                  'Test Fail: Failed (Error message: Failure after pass)','Test Raise: Failed',
+                                  'Failed: 3 Inactive: 0 Ignored: 1']);
+end;
+
+
 procedure TestRequirePassed;
 
 begin
@@ -623,6 +671,7 @@ begin
   AddTest('SuiteTearDownFails',@TestSuiteTearDownFails,'PUnit');
   AddTest('SetupTearDownPerTest',@TestSetupTearDownPerTest,'PUnit');
   AddTest('StopOnFailure',@TestStopOnFailure,'PUnit');
+  AddTest('AfterPass',@TestAfterPass,'PUnit');
   AddTest('RequirePassed',@TestRequirePassed,'PUnit');
   AddTest('Exceptions',@TestExceptions,'PUnit');
   AddTest('Halt',@TestHalt,'PUnit');

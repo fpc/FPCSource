@@ -1366,7 +1366,7 @@ Var
   Prev : TTestResult;
 
 begin
-  if  Not ((AResult.TestResult=trEmpty) or Force) then
+  if Not ((AResult.TestResult in [trEmpty,trOK]) or Force) then
     Exit;
   Prev:=AResult.TestResult;
   AResult.TestResult:=AResultType;
