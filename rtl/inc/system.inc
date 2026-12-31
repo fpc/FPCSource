@@ -1192,25 +1192,22 @@ var
 
 {$ifdef FPC_INIT_FINAL_UNITS_BY_CALLS}
 procedure InitializeUnitsByCalls; external name 'FPC_INIT_FUNC_TABLE';
+{$endif FPC_INIT_FINAL_UNITS_BY_CALLS}
 
 procedure fpc_InitializeUnits;[public,alias:'FPC_INITIALIZEUNITS']; compilerproc;
-begin
-  { call cpu/fpu initialisation routine }
-  fpc_cpuinit;
-  { the compiler generates FPC_INIT_FUNC_TABLE as a sequence of calls to the
-    units' initialization code }
-  InitializeUnitsByCalls;
-  if assigned(InitProc) then
-    TProcedure(InitProc)();
-end;
-{$else FPC_INIT_FINAL_UNITS_BY_CALLS}
-procedure fpc_InitializeUnits;[public,alias:'FPC_INITIALIZEUNITS']; compilerproc;
+{$ifndef FPC_INIT_FINAL_UNITS_BY_CALLS}
 var
   i : ALUUInt;
   pt : PInitFinalTable;
+{$endif FPC_INIT_FINAL_UNITS_BY_CALLS}
 begin
   { call cpu/fpu initialisation routine }
   fpc_cpuinit;
+{$ifdef FPC_INIT_FINAL_UNITS_BY_CALLS}
+  { the compiler generates FPC_INIT_FUNC_TABLE as a sequence of calls to the
+    units' initialization code }
+  InitializeUnitsByCalls;
+{$else FPC_INIT_FINAL_UNITS_BY_CALLS}
 {$ifdef FPC_HAS_INDIRECT_ENTRY_INFORMATION}
   pt := PInitFinalTable(EntryInformation.InitFinalTable);
 {$else FPC_HAS_INDIRECT_ENTRY_INFORMATION}
@@ -1232,10 +1229,10 @@ begin
         InitCount:=i;
       end;
    end;
+{$endif FPC_INIT_FINAL_UNITS_BY_CALLS}
   if assigned(InitProc) then
     TProcedure(InitProc)();
 end;
-{$endif FPC_INIT_FINAL_UNITS_BY_CALLS}
 
 
 procedure internal_initializeunits; external name 'FPC_INITIALIZEUNITS';
