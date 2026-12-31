@@ -45,7 +45,8 @@ begin
   AssertEquals('From the current position', 8, Stream.Seek(3, soCurrent));
   AssertEquals('No move', 8, Stream.Seek(0, soCurrent));
   AssertEquals('To the end', 30, Stream.Seek(0, soEnd));
-  AssertEquals('Position', 30, Stream.Position);
+  AssertEquals('From the end', 20, Stream.Seek(-10, soEnd));
+  AssertEquals('Position', 20, Stream.Position);
 end;
 
 procedure RegisterTests;

@@ -111,7 +111,7 @@ begin
     case Origin of
       soCurrent: DesiredPos:=FPos+Offset;
       soBeginning: DesiredPos:=Offset;
-      soEnd: DesiredPos:=FSize-Offset;
+      soEnd: DesiredPos:=FSize+Offset;
     end;
     if (DesiredPos<0) or (DesiredPos>FSize) then
       InvalidSeek;
