@@ -18248,7 +18248,7 @@ Var
   end;
 
   procedure CreateClearOutArgs(out First, Last: TJSStatementList);
-  // for every out argument with a dynamic array of COM interfaces: "Arg.set(null);"
+  // for every out argument with a COM interface or a dynamic array of them: "Arg.set(null);"
   var
     Proc: TPasProcedure;
     ProcScope: TPas2JSProcedureScope;
@@ -18269,7 +18269,8 @@ Var
       Arg:=TPasArgument(Proc.ProcType.Args[i]);
       if (Arg.Access<>argOut) or (Arg.ArgType=nil) then continue;
       AContext.Resolver.ComputeElement(Arg,ArgResolved,[rcType]);
-      if not (ArgResolved.LoTypeEl is TPasArrayType)
+      if not ((ArgResolved.LoTypeEl is TPasArrayType)
+            or (ArgResolved.LoTypeEl is TPasClassType))
           or AContext.Resolver.IsOpenArray(ArgResolved.LoTypeEl)
           or not AContext.Resolver.IsManagedJSType(ArgResolved.LoTypeEl) then continue;
       Call:=CreateCallExpression(Arg);

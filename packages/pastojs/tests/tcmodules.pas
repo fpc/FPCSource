@@ -800,6 +800,8 @@ type
     Procedure TestClassInterface_COM_FunctionExitFinally;
     Procedure TestClassInterface_COM_IsAsTypeCasts;
     Procedure TestClassInterface_COM_PassAsArg;
+    Procedure TestClassInterface_COM_OutParam;
+    Procedure TestClassInterface_Corba_OutParam;
     Procedure TestClassInterface_COM_PassToUntypedParam;
     Procedure TestClassInterface_COM_FunctionInExpr;
     Procedure TestClassInterface_COM_Property;
@@ -26218,6 +26220,7 @@ begin
     '  var $ir = rtl.createIntfRefs();',
     '  rtl._AddRef(v);',
     '  try {',
+    '    l.set(null);',
     '    $mod.DoIt(v, v, {',
     '      get: function () {',
     '          return v;',
@@ -26281,6 +26284,93 @@ begin
     '      rtl.setIntfP(this.p, "i", v);',
     '    }',
     '});',
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_OutParam;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  'type',
+  '  IUnknown = interface end;',
+  '  TObject = class end;',
+  'procedure DoIt(const a: IUnknown; out b, c: IUnknown);',
+  'begin',
+  '  b:=a;',
+  'end;',
+  'procedure Clear(out a: IUnknown);',
+  'begin',
+  'end;',
+  'procedure Keep(var a: IUnknown; out b: TObject; out c);',
+  'begin',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_OutParam',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'this.DoIt = function (a, b, c) {',
+    '  b.set(null);',
+    '  c.set(null);',
+    '  b.set(a);',
+    '};',
+    'this.Clear = function (a) {',
+    '  a.set(null);',
+    '};',
+    'this.Keep = function (a, b, c) {',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_Corba_OutParam;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces corba}',
+  'type',
+  '  IUnknown = interface end;',
+  '  TObject = class end;',
+  'procedure DoIt(const a: IUnknown; out b, c: IUnknown);',
+  'begin',
+  '  b:=a;',
+  'end;',
+  'procedure Clear(out a: IUnknown);',
+  'begin',
+  'end;',
+  'procedure Keep(var a: IUnknown; out b: TObject; out c);',
+  'begin',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_Corba_OutParam',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'this.DoIt = function (a, b, c) {',
+    '  b.set(a);',
+    '};',
+    'this.Clear = function (a) {',
+    '};',
+    'this.Keep = function (a, b, c) {',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
     '']));
 end;
 
@@ -43016,6 +43106,7 @@ begin
     'this.Run = function (n) {',
     '};',
     'this.Fetch = function (i) {',
+    '  i.set(null);',
     '};',
     'this.DoIt = function () {',
     '  var i = null;',
