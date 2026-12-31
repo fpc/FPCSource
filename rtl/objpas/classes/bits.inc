@@ -1406,7 +1406,11 @@ begin
     end;
     WantedChars := NextPos - Pos;
     Pos := NextPos;
+{$if sizeof(char)=2}
+    FillWord(Buf^, WantedChars, Ord(C[IC]));
+{$else}
     FillChar(Buf^, WantedChars, C[IC]);
+{$endif}
     Inc(Buf, WantedChars);
     IC := 1 - IC;
     Xm := not Xm;
