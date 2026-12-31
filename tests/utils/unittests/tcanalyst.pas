@@ -5,7 +5,7 @@ unit tcanalyst;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testregistry, sqldb, digestanalyst, pqconnection, tcsetup, tctestsql, tsutils, tsdb, tstypes, tsstring;
+  Classes, SysUtils, fpcunit, testregistry, sqldb, digestanalyst, pqconnection, tcsetup, tctestsql, tsutils, tsdb, tstypes, tsstring, tcgit;
 
 type
 
@@ -15,6 +15,8 @@ type
   private
     FAnalyst: TDBDigestAnalyzer;
     FSQL: TTestSQL;
+    FGitDir: String;
+    FRevision: String;
   protected
     function GetSQL: TTestSQL; override;
     // Analyse a run of one punit program with 3 tests, of which 1 fails if aFailed is True
@@ -49,6 +51,7 @@ type
     procedure TestRemovedOtherPlatform;
     procedure TestRemovedRenamed;
     procedure TestRemovedPUnit;
+    procedure TestRemovedSources;
   end;
 
 implementation
@@ -273,10 +276,15 @@ var
 begin
   lConfig:=Default(TDigestConfig);
   lConfig.removedlimit:=aLimit;
+  lConfig.relsrcdir:='tests/';
+  lConfig.gitdir:=FGitDir;
   lData:=Default(TTestRunData);
   lData.OS:='linux';
   lData.CPU:='x86_64';
   lData.Version:='3.3.1';
+  lData.TestsRevision:=FRevision;
+  lData.RTLRevision:=FRevision;
+  lData.PackagesRevision:=FRevision;
   lData.Date:=aDate;
   lData.logfile:=GetTempFileName;
   lAnalyst:=Nil;
@@ -421,6 +429,52 @@ begin
   AnalyseLog([successfully_run+'q.pp'],Date,70);
   AssertEquals('Program removed',1,CountResults('p.pp',stRemoved));
   AssertEquals('Test of removed program',1,CountResults('p.pp/S/A',stRemoved));
+end;
+
+
+procedure TTestAnalyst.TestRemovedSources;
+
+const
+  SRun = '#punit'#9'run'#9'1';
+  SStart = '#punit'#9'start'#9'S/A';
+  SOK = '#punit'#9'ok'#9'S/A'#9'0';
+
+var
+  lRepo : TTestRepository;
+  lAll,lSome : String;
+
+begin
+  AddPlatformData;
+  lRepo:=TTestRepository.Create;
+  try
+    lRepo.CheckGit(Self);
+    lAll:=lRepo.Commit(['tests/a.pp','tests/b.pp','tests/c.pp','tests/old.pp','rtl/tests/p.pp','packages/x.pp']);
+    lSome:=lRepo.Commit(['tests/a.pp','tests/b.pp','rtl/tests/q.pp','packages/x.pp']);
+    FGitDir:=lRepo.Dir;
+    FRevision:=lAll;
+    AnalyseLog([successfully_run+'a.pp',successfully_run+'b.pp',successfully_run+'c.pp',successfully_run+'old.pp',successfully_run+'../rtl/tests/p.pp'],
+               [successfully_run+'../rtl/tests/p.pp',SRun,SStart,SOK],Date-5,1);
+    SQL.RenameTest('old.pp','../rtl/tests/q.pp/S/New');
+    AssertEquals('All tests',6,CountRunTests(Date-5));
+    AnalyseLog([successfully_run+'a.pp'],Date-4,100);
+    AssertEquals('Files exist, old name included',6,CountRunTests(Date-4));
+    FRevision:='1234567';
+    AnalyseLog([successfully_run+'a.pp'],Date-3,1);
+    AssertEquals('Unknown revision uses the limit',6,CountRunTests(Date-3));
+    FRevision:=lSome;
+    AnalyseLog([successfully_run+'a.pp'],Date-2,1);
+    AssertEquals('File removed, more than the limit',1,CountResults('c.pp',stRemoved));
+    AssertEquals('Program removed',1,CountResults('../rtl/tests/p.pp',stRemoved));
+    AssertEquals('Test of removed program',1,CountResults('../rtl/tests/p.pp/S/A',stRemoved));
+    AssertEquals('File of the test that was not run',0,CountResults('b.pp',stRemoved));
+    AssertEquals('Program of the test that was not run',0,CountResults('../rtl/tests/q.pp/S/New',stRemoved));
+    AnalyseLog([successfully_run+'a.pp',successfully_run+'../rtl/tests/q.pp'],[successfully_run+'../rtl/tests/q.pp',SRun,SStart,SOK],Date-1,1);
+    AssertEquals('Test removed from its program',1,CountResults('../rtl/tests/q.pp/S/New',stRemoved));
+  finally
+    lRepo.Free;
+    FGitDir:='';
+    FRevision:='';
+  end;
 end;
 
 

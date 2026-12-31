@@ -62,6 +62,7 @@ Type
     FPort : Word;
     Flogprefix : String;
     FRenames : TFPDataHashTable;
+    FOldNames : TStringList;
     Class Procedure FreeQueryResult (Var aQry : TSQLQuery);
     Class Function  GetIntResultField (aQry : TSQLQuery; aFieldIndex : Integer) : Integer;
     Class Function  GetInt64ResultField (aQry : TSQLQuery; aFieldIndex : Integer) : Int64;
@@ -123,6 +124,8 @@ Type
     procedure LoadRenames;
     // Get the ID of the test that had the given name before it was renamed. Return -1 if there is none.
     function GetRenamedTestID(const aOldName : String) : Integer;
+    // Get the old names of a renamed test, as loaded by LoadRenames.
+    function GetOldNames(aTestID : Integer) : TStringDynArray;
     // Rename a test, merging the results if the new name exists. Return the test ID, or -1 if the test was not renamed.
     function RenameTest(const aOldName, aNewName : String) : Integer;
     // Rename all tests in a file with an old and a new name on each line. Return the number of lines that failed.
@@ -490,6 +493,7 @@ end;
 destructor TTestSQL.destroy;
 begin
   DisconnectDatabase;
+  FreeAndNil(FOldNames);
   FreeAndNil(FRenames);
   inherited destroy;
 end;
@@ -951,13 +955,16 @@ var
 
 begin
   FreeAndNil(FRenames);
+  FreeAndNil(FOldNames);
   FRenames:=TFPDataHashTable.Create;
+  FOldNames:=TStringList.Create;
   if not OpenQuery(SSelectRenames,Qry,False) then
     exit;
   try
     While not Qry.EOF do
       begin
       FRenames.Add(Qry.Fields[0].AsString,Pointer(PtrInt(Qry.Fields[1].AsInteger)));
+      FOldNames.AddObject(Qry.Fields[0].AsString,TObject(PtrInt(Qry.Fields[1].AsInteger)));
       Qry.Next;
       end;
   finally
@@ -972,6 +979,20 @@ begin
   Result:=-1;
   if Assigned(FRenames) and Assigned(FRenames.Find(aOldName)) then
     Result:=PtrInt(FRenames[aOldName]);
+end;
+
+
+function TTestSQL.GetOldNames(aTestID: Integer): TStringDynArray;
+
+var
+  I : Integer;
+
+begin
+  Result:=[];
+  if Assigned(FOldNames) then
+    For I:=0 to FOldNames.Count-1 do
+      if PtrInt(FOldNames.Objects[I])=aTestID then
+        Result:=Concat(Result,[FOldNames[I]]);
 end;
 
 

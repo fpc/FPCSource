@@ -5,7 +5,7 @@ unit digestanalyst;
 interface
 
 uses
-  Classes, SysUtils, Generics.Collections, tsstring, tsutils, tstypes, tsdb, tspunit;
+  Classes, SysUtils, Generics.Collections, tsstring, tsutils, tstypes, tsdb, tspunit, tsgit;
 
 Type
   // Program configuration
@@ -20,7 +20,9 @@ Type
     verbose: string;
     sql: string;
     punit: boolean;
-    // Largest percentage of tests that can be marked as removed in one run, 0 to mark no tests
+    // Repository with the sources of the test runs, empty if there is none
+    gitdir: string;
+    // Largest percentage of tests that can be marked as removed without checking the sources, 0 to mark no tests at all
     removedlimit: integer;
   end;
 
@@ -31,6 +33,8 @@ Type
     Status : TTestStatus;
   end;
   TRunResults = specialize TDictionary<Integer,TRunResult>;
+  // Was a test removed ? rmPossible: it is not in the log, and its sources are not known
+  TRemoval = (rmNo,rmPossible,rmCertain);
   TTestIDSet = specialize THashSet<Integer>;
   TTestNameSet = specialize THashSet<String>;
 
@@ -64,10 +68,13 @@ Type
     function SaveNamedResult(const aName: String; var aResult: TTestResultData): Boolean;
     // Save the results of the tests in a punit test program. aResult has the data common to the whole testrun.
     procedure SavePUnitResults(const aProgram: String; aLog: TPUnitLog; aResult: TTestResultData; var aData: TTestRunData);
-    // Can a missing test be marked as removed ? Not if its punit program is in the log without a complete set of results.
-    function IsRemoved(const aName: String; aID: Integer): Boolean;
-    // Save status stRemoved for the tests of this platform that do not occur in the log
-    procedure SaveRemovedTests(const aData: TTestRunData; aLimit: Integer);
+    // Load the files of the revisions in the test run
+    function LoadSources(const aData: TTestRunData; const aGitDir: String): TGitSources;
+    // Check if a test was removed: it is not in the log and there is no source file for its current or old names.
+    // The tests of a punit program that is in the log are not removed if the results of the program are incomplete.
+    function GetRemoval(const aName: String; aID: Integer; aSources: TGitSources): TRemoval;
+    // Save status stRemoved for the tests of this platform that were removed
+    procedure SaveRemovedTests(const aData: TTestRunData; const aConfig: TDigestConfig);
     // Update the test run statistics.
     procedure UpdateTestRun(const aData: TTestRunData);
     // Get contents from longlog
@@ -159,7 +166,7 @@ begin
     exit;
   ProcessFile(aData.logfile,aData);
   if aConfig.removedlimit>0 then
-    SaveRemovedTests(aData,aConfig.removedlimit);
+    SaveRemovedTests(aData,aConfig);
   UpdateTestRun(aData);
 end;
 
@@ -544,31 +551,72 @@ begin
   end;
 end;
 
-function TDBDigestAnalyzer.IsRemoved(const aName: String; aID: Integer): Boolean;
+function TDBDigestAnalyzer.LoadSources(const aData: TTestRunData; const aGitDir: String): TGitSources;
 
-var
-  lProgram : String;
-  lLog : TPUnitLog;
+  procedure LoadDir(const aDir,aRevision : String);
+
+  var
+    lError : String;
+
+  begin
+    if not Result.LoadDir(aDir,aRevision,lError) then
+      Verbose(V_Warning,Format('Cannot get the files in %s for revision "%s": %s',[aDir,aRevision,lError]));
+  end;
 
 begin
-  Result:=not FSeenIDs.Contains(aID);
-  if not Result then
-    exit;
-  lProgram:=PUnitProgramName(aName);
-  if (lProgram=aName) or not FSeenNames.Contains(lProgram) then
-    exit;
-  lLog:=Nil;
-  if Assigned(FPUnitLogs) then
-    lLog:=FPUnitLogs.Find(lProgram);
-  Result:=Assigned(lLog) and lLog.Complete;
+  Result:=TGitSources.Create(aGitDir);
+  LoadDir('tests',aData.TestsRevision);
+  LoadDir('rtl',aData.RTLRevision);
+  LoadDir('packages',aData.PackagesRevision);
 end;
 
 
-procedure TDBDigestAnalyzer.SaveRemovedTests(const aData: TTestRunData; aLimit: Integer);
+function TDBDigestAnalyzer.GetRemoval(const aName: String; aID: Integer; aSources: TGitSources): TRemoval;
 
 var
-  I,lTotal : Integer;
+  lProgram,lName : String;
+  lLog : TPUnitLog;
+  lInProgram : Boolean;
+
+begin
+  Result:=rmNo;
+  if FSeenIDs.Contains(aID) then
+    exit;
+  lProgram:=PUnitProgramName(aName);
+  lInProgram:=(lProgram<>aName) and FSeenNames.Contains(lProgram);
+  if lInProgram then
+    begin
+    lLog:=Nil;
+    if Assigned(FPUnitLogs) then
+      lLog:=FPUnitLogs.Find(lProgram);
+    if not (Assigned(lLog) and lLog.Complete) then
+      exit;
+    end;
+  if not Assigned(aSources) then
+    exit(rmPossible);
+  Result:=rmCertain;
+  case aSources.GetState(FDB.RelSrcDir+lProgram) of
+    ssUnknown : Result:=rmPossible;
+    ssPresent : if not lInProgram then exit(rmNo);
+    ssMissing : ;
+  end;
+  for lName in FDB.GetOldNames(aID) do
+    case aSources.GetState(FDB.RelSrcDir+PUnitProgramName(lName)) of
+      ssUnknown : Result:=rmPossible;
+      ssPresent : exit(rmNo);
+      ssMissing : ;
+    end;
+end;
+
+
+procedure TDBDigestAnalyzer.SaveRemovedTests(const aData: TTestRunData; const aConfig: TDigestConfig);
+
+var
+  I,lPossible : Integer;
   lTests : TStringList;
+  lRemovals : Array of TRemoval;
+  lSources : TGitSources;
+  lSavePossible : Boolean;
   lResult : TTestResultData;
 
 begin
@@ -579,34 +627,39 @@ begin
     Verbose(V_Warning,'There is a newer run for this platform, removed tests are not marked');
     exit;
     end;
+  lSources:=Nil;
   lTests:=TStringList.Create;
   try
+    if aConfig.gitdir<>'' then
+      lSources:=LoadSources(aData,aConfig.gitdir);
     FDB.GetRunTests(aData.RunID,lTests);
-    lTotal:=lTests.Count;
-    For I:=lTests.Count-1 downto 0 do
-      if not IsRemoved(lTests[I],PtrInt(lTests.Objects[I])) then
-        lTests.Delete(I);
-    if lTests.Count=0 then
-      exit;
-    if lTests.Count*100>lTotal*aLimit then
+    lPossible:=0;
+    SetLength(lRemovals,lTests.Count);
+    For I:=0 to lTests.Count-1 do
       begin
-      Verbose(V_Warning,Format('%d of %d tests are missing, more than %d%%: they are not marked as removed',[lTests.Count,lTotal,aLimit]));
-      exit;
+      lRemovals[I]:=GetRemoval(lTests[I],PtrInt(lTests.Objects[I]),lSources);
+      if lRemovals[I]=rmPossible then
+        Inc(lPossible);
       end;
+    lSavePossible:=lPossible*100<=lTests.Count*aConfig.removedlimit;
+    if not lSavePossible then
+      Verbose(V_Warning,Format('%d of %d tests are missing, more than %d%%: they are not marked as removed',[lPossible,lTests.Count,aConfig.removedlimit]));
     lResult:=Default(TTestResultData);
     lResult.RunID:=aData.RunID;
     lResult.PlatformID:=aData.PlatformID;
     lResult.Date:=aData.Date;
     lResult.TestResult:=stRemoved;
     For I:=0 to lTests.Count-1 do
-      begin
-      Verbose(V_Normal,'Test was removed: '+lTests[I]);
-      lResult.TestID:=PtrInt(lTests.Objects[I]);
-      lResult.ID:=0;
-      SaveTestResult(lResult);
-      end;
+      if (lRemovals[I]=rmCertain) or ((lRemovals[I]=rmPossible) and lSavePossible) then
+        begin
+        Verbose(V_Normal,'Test was removed: '+lTests[I]);
+        lResult.TestID:=PtrInt(lTests.Objects[I]);
+        lResult.ID:=0;
+        SaveTestResult(lResult);
+        end;
   finally
     lTests.Free;
+    lSources.Free;
   end;
 end;
 

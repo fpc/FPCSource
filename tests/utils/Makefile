@@ -2825,7 +2825,7 @@ endif
 utils: all
 dbconfig$(SRCEXEEXT): dbconfig.pp tsstring$(PPUEXT) tsutils$(PPUEXT) tstypes$(PPUEXT) tsdb$(PPUEXT)
 	$(COMPILER) $<
-dbdigest$(SRCEXEEXT): dbdigest.pp digestanalyst$(PPUEXT) tspunit$(PPUEXT) tsstring$(PPUEXT) tsutils$(PPUEXT) tstypes$(PPUEXT) tsdb$(PPUEXT)
+dbdigest$(SRCEXEEXT): dbdigest.pp digestanalyst$(PPUEXT) tspunit$(PPUEXT) tsgit$(PPUEXT) tsstring$(PPUEXT) tsutils$(PPUEXT) tstypes$(PPUEXT) tsdb$(PPUEXT)
 	$(COMPILER) $<
 digest$(SRCEXEEXT): digest.pp tsstring$(PPUEXT)
 	$(COMPILER) $<

@@ -29,7 +29,7 @@ uses
   types, classes, custapp, sysutils, inifiles, tsstring, tsutils, tstypes, tsdb, digestanalyst;
 
 const
-  // Default for the largest percentage of tests that can be marked as removed in one run
+  // Default for the largest percentage of tests that can be marked as removed without checking the sources
   DefaultRemovedLimit = 5;
 
 Type
@@ -101,7 +101,8 @@ Type
       'svnpackagesrevision',
       'punit',
       'rename',
-      'removedlimit'
+      'removedlimit',
+      'gitdir'
     );
 
   private
@@ -262,6 +263,7 @@ begin
     'T','tasklist' : ; // treated elsewhere
     'j','threadcount' : ; // treated elsewhere
     'rename' : ; // treated elsewhere
+    'gitdir': aConfig.gitdir:=aValue;
     'removedlimit': aConfig.removedlimit:=StrToIntDef(aValue,DefaultRemovedLimit);
     'compilerdate': aData.CompilerDate:=aValue;
     'compilerfullversion': aData.CompilerFullVersion:=aValue;
@@ -305,7 +307,10 @@ begin
           begin
           N:=LowerCase(Copy(S,1,I-1));
           V:=Copy(S,I+1,Length(S)-I);
-          ProcessOption(N,V,aConfig,aData);
+          if N='gitdir' then
+            Verbose(V_Warning,'Option gitdir is ignored in a config file')
+          else
+            ProcessOption(N,V,aConfig,aData);
           end;
         end;
       end;
@@ -327,14 +332,18 @@ begin
   Writeln('-H --help                         show this help');
   Writeln('-d --databasename=NAME            database name');
   Writeln('-f --config=FILENAME              config file. If not set, dbdigest.cfg is used.');
+  Writeln('   --gitdir=DIR                   git repository with the sources of the test runs (command line only).');
+  Writeln('                                  A test that is not in the log is marked as removed if it has no source file');
+  Writeln('                                  in the revision of the run.');
   Writeln('-h --host=HOST                    database hostname');
   Writeln('-p --password=PWD                 database user password');
   Writeln('-P --port=NNN                     database connection port');
   Writeln('   --punit                        save each test in a punit test program as a separate result');
   Writeln('                                  (needs a long log file, use punit=1 in a config file)');
   Writeln('-Q --sql                          be verbose about sql queries');
-  Writeln('   --removedlimit=N               mark tests that do not occur in the log as removed, unless this is');
-  Writeln('                                  more than N percent of the tests (default ',DefaultRemovedLimit,', use 0 to mark no tests)');
+  Writeln('   --removedlimit=N               without a git repository or revision: mark tests that are not in the log as');
+  Writeln('                                  removed, unless this is more than N percent of the tests (default ',DefaultRemovedLimit,').');
+  Writeln('                                  Use 0 to mark no tests at all');
   Writeln('   --rename=FILE                  rename the tests in FILE and exit, no results are imported');
   Writeln('                                  Each line has an old and a new test name, separated by whitespace.');
   Writeln('                                  Lines that start with # are ignored.');
