@@ -1,6 +1,20 @@
 # Tests that were converted to unit tests in rtl/tests, input for dbdigest --rename.
 # Each line has the old and the new name of a test.
 
+test/units/classes/tbytesstreamtest.pp ../rtl/tests/testclasses.pp/Classes/TestBytesStream
+test/units/classes/tmemstreamoverflow.pp ../rtl/tests/testclasses.pp/Classes/Streams/MemoryOverflow
+test/units/classes/tmemstreamsetsize.pp ../rtl/tests/testclasses.pp/Classes/Streams/SetSize
+test/units/classes/tobjtextstr.pp ../rtl/tests/testclasses.pp/Classes/Streams/ObjectText
+test/units/classes/tsetstream.pp ../rtl/tests/testclasses.pp/Classes/TestStoredfalse
+test/units/classes/tstreamshortread.pp ../rtl/tests/testclasses.pp/Classes/Streams/ShortRead
+test/units/classes/tstrencrtl.pp ../rtl/tests/testclasses.pp/Classes/Streams/StringEncodings
+test/units/classes/tstringlistexchange.pp ../rtl/tests/testclasses.pp/Classes/Testtstringlistexchange
+test/units/classes/tstringsdelimited.pp ../rtl/tests/testclasses.pp/Classes/DelimitedText
+test/units/classes/tstringsindexof.pp ../rtl/tests/testclasses.pp/Classes/IndexOf
+test/units/classes/tstrlonchange.pp ../rtl/tests/testclasses.pp/Classes/OnChange
+test/units/classes/tthreadfinished.pp ../rtl/tests/testclasses.pp/Classes/Threads/Finished
+test/units/classes/ttlist.pp ../rtl/tests/testclasses.pp/Classes/ListSort
+test/units/classes/tvclcomobject.pp ../rtl/tests/testclasses.pp/Classes/Testvclcomobject
 test/units/sysutils/tadjustlinebreaks.pp ../rtl/tests/testsysutils.pp/SysUtils/AdjustLineBreaks
 test/units/sysutils/tansicaseleak.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiCaseLeaks
 test/units/sysutils/tansistrcase.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiStrCase
@@ -52,12 +66,16 @@ test/units/sysutils/ttempdirwin.pp ../rtl/tests/testsysutils.pp/SysUtils/WinTemp
 test/units/sysutils/ttrim.pp ../rtl/tests/testsysutils.pp/SysUtils/Trim
 test/units/sysutils/tupcaseansi.pp ../rtl/tests/testsysutils.pp/SysUtils/UpperLowerCase
 test/units/sysutils/tw37374.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatFloatSections
+webtbs/tw0803.pp ../rtl/tests/testclasses.pp/Classes/Streams/OpenMissingFile
+webtbs/tw0877.pp ../rtl/tests/testclasses.pp/Classes/ListIndexError
 webtbs/tw1450.pp ../rtl/tests/testclasses.pp/Classes/ReadSimpleCommatext
 webtbs/tw1479.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameFileSearch
 webtbs/tw1489.pp ../rtl/tests/testclasses.pp/Classes/WriteSimpleCommatext
+webtbs/tw2432.pp ../rtl/tests/testclasses.pp/Classes/Point
 webtbs/tw3170.pp ../rtl/tests/testsysutils.pp/SysUtils/CompareNullChar
 webtbs/tw3827.pp ../rtl/tests/testsysutils.pp/SysUtils/CreateGUID
 webtbs/tw3913.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToDate
+webtbs/tw4519.pp ../rtl/tests/testclasses.pp/Classes/Streams/DefineEmptyString
 webtbs/tw5800.pp ../rtl/tests/testsysutils.pp/SysUtils/Supports
 webtbs/tw6491.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameDrive
 webtbs/tw6980.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandDriveLetter
@@ -66,17 +84,30 @@ webtbs/tw8187.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeToStr
 webtbs/tw9126.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatThousandSeparator
 webtbs/tw10224.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameRelativePath
 webtbs/tw10717.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameTrailingDelimiter
+webtbs/tw10815.pp ../rtl/tests/testclasses.pp/Classes/Threads/ManyThreads
 webtbs/tw11354.pp ../rtl/tests/testfgl.pp/FGL/TestMapBasic
 webtbs/tw12575.pp ../rtl/tests/testsysutils.pp/SysUtils/FileCloseUnopened
+webtbs/tw12942.pp ../rtl/tests/testclasses.pp/Classes/Threads/StackSize
 webtbs/tw13307.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatTextToFloat
+webtbs/tw13318.pp ../rtl/tests/testclasses.pp/Classes/Streams/NegativePosition
+webtbs/tw13813.pp ../rtl/tests/testclasses.pp/Classes/CollectionUpdate
+webtbs/tw13890.pp ../rtl/tests/testclasses.pp/Classes/Bits/OpenBit
 webtbs/tw14020a.pp ../rtl/tests/testsysutils.pp/SysUtils/FindFirstHidden
 webtbs/tw14143.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToDecimal
+webtbs/tw14798.pp ../rtl/tests/testclasses.pp/Classes/Streams/EventProperties
 webtbs/tw15500.pp ../rtl/tests/testfgl.pp/FGL/TestMapBasicFind
 webtbs/tw15619.pp ../rtl/tests/testsysutils.pp/SysUtils/SwitchToMultiThread
+webtbs/tw16161.pp ../rtl/tests/testclasses.pp/Classes/Streams/StreamAdapter
+webtbs/tw16326.pp ../rtl/tests/testclasses.pp/Classes/Threads/Start
 webtbs/tw16848.pp ../rtl/tests/testsysutils.pp/SysUtils/BoolStrs
+webtbs/tw16884.pp ../rtl/tests/testclasses.pp/Classes/Threads/ConstructorRace
+webtbs/tw17560.pp ../rtl/tests/testclasses.pp/Classes/Threads/FreeSuspended
 webtbs/tw19874.pp ../rtl/tests/testfgl.pp/FGL/TestObjectList
 webtbs/tw19960.pp ../rtl/tests/testfgl.pp/FGL/TestExtract
+webtbs/tw25170.pp ../rtl/tests/testclasses.pp/Classes/Streams/ReadDate
+webtbs/tw25398.pp ../rtl/tests/testclasses.pp/Classes/Bits/FindNextBit
 webtbs/tw26627.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandCodePage
+webtbs/tw35027.pp ../rtl/tests/testclasses.pp/Classes/Threads/SynchronizeException
 webtbs/tw38631.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeStamp
 webtbs/tw40682.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameConcatPaths
 webtbs/tw40834.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandWindows
@@ -161,6 +192,31 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 
 # webtbs/tw3479.pp ../rtl/tests/testsysutils.pp/SysUtils/WrapText
 # webtbs/tw39624.pp ../rtl/tests/testsysutils.pp/SysUtils/WrapText
+
+# webtbs/tw25289.pp ../rtl/tests/testclasses.pp/Classes/Bits/ShortOperand
+# webtbs/tw33706.pp ../rtl/tests/testclasses.pp/Classes/Bits/ShortOperand
+
+# webtbs/tw3041.pp ../rtl/tests/testclasses.pp/Classes/CollectionItems
+# webtbs/tw3589.pp ../rtl/tests/testclasses.pp/Classes/CollectionItems
+
+# webtbs/tw1250.pp ../rtl/tests/testclasses.pp/Classes/CommaText
+# webtbs/tw1445.pp ../rtl/tests/testclasses.pp/Classes/CommaText
+# webtbs/tw3719.pp ../rtl/tests/testclasses.pp/Classes/CommaText
+
+# test/units/classes/tmakeobjinst.pp ../rtl/tests/testclasses.pp/Classes/MakeObjectInstance
+
+# webtbs/tw3595.pp ../rtl/tests/testclasses.pp/Classes/Streams/WideProperty
+# webtbs/tw3758.pp ../rtl/tests/testclasses.pp/Classes/Streams/WideProperty
+# webtbs/tw10791.pp ../rtl/tests/testclasses.pp/Classes/Streams/WideProperty
+
+# webtbs/tw28271.pp ../rtl/tests/testclasses.pp/Classes/Threads/MainThreadLeaks
+# webtbs/tw35028.pp ../rtl/tests/testclasses.pp/Classes/Threads/MainThreadLeaks
+
+# webtbs/tw3751.pp ../rtl/tests/testclasses.pp/Classes/Threads/Resume
+# webtbs/tw11006.pp ../rtl/tests/testclasses.pp/Classes/Threads/Resume
+
+# webtbs/tw3695.pp ../rtl/tests/testclasses.pp/Classes/Threads/Synchronize
+# webtbs/tw3814.pp ../rtl/tests/testclasses.pp/Classes/Threads/Synchronize
 
 # One old test in several new tests: at most one of the lines can be used.
 
@@ -277,3 +333,39 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 
 # webtbs/tw42188.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiStringBuilder/TestInsertCapacity
 # webtbs/tw42188.pp ../rtl/tests/testsysutils.pp/SysUtils/UnicodeStringBuilder/TestInsertCapacity
+
+# test/units/classes/tallocatehwnd.pp ../rtl/tests/testclasses.pp/Classes/MakeObjectInstance
+# test/units/classes/tallocatehwnd.pp ../rtl/tests/testclasses.pp/Classes/AllocateHWnd
+
+# test/units/classes/tchecksyncbound.pp ../rtl/tests/testclasses.pp/Classes/Threads/SynchronizeBound
+# test/units/classes/tchecksyncbound.pp ../rtl/tests/testclasses.pp/Classes/Threads/QueueAgain
+# test/units/classes/tchecksyncbound.pp ../rtl/tests/testclasses.pp/Classes/Threads/QueueRemove
+# test/units/classes/tchecksyncbound.pp ../rtl/tests/testclasses.pp/Classes/Threads/QueueDelayed
+
+# test/units/classes/tenumerators.pp ../rtl/tests/testclasses.pp/Classes/ListEnumerators
+# test/units/classes/tenumerators.pp ../rtl/tests/testclasses.pp/Classes/StringListEnumerator
+# test/units/classes/tenumerators.pp ../rtl/tests/testclasses.pp/Classes/CollectionEnumerator
+# test/units/classes/tenumerators.pp ../rtl/tests/testclasses.pp/Classes/ComponentEnumerator
+# test/units/classes/tenumerators.pp ../rtl/tests/testclasses.pp/Classes/InterfaceListEnumerator
+
+# test/units/classes/tfreeinonterminate.pp ../rtl/tests/testclasses.pp/Classes/Threads/FreeInOnTerminate
+# test/units/classes/tfreeinonterminate.pp ../rtl/tests/testclasses.pp/Classes/Threads/FreeInOnTerminateTwice
+# test/units/classes/tfreeinonterminate.pp ../rtl/tests/testclasses.pp/Classes/Threads/FreeAfterOnTerminate
+
+# test/units/classes/ttbits.pp ../rtl/tests/testclasses.pp/Classes/Bits/CopyBits
+# test/units/classes/ttbits.pp ../rtl/tests/testclasses.pp/Classes/Bits/DumpLoadText
+# test/units/classes/ttbits.pp ../rtl/tests/testclasses.pp/Classes/Bits/BinOps
+# test/units/classes/ttbits.pp ../rtl/tests/testclasses.pp/Classes/Bits/Finds
+# test/units/classes/ttbits.pp ../rtl/tests/testclasses.pp/Classes/Bits/ZeroUpper
+# test/units/classes/ttbits.pp ../rtl/tests/testclasses.pp/Classes/Bits/Ranges
+# test/units/classes/ttbits.pp ../rtl/tests/testclasses.pp/Classes/Bits/GetSetUint
+
+# test/units/classes/twaitfreeonterm.pp ../rtl/tests/testclasses.pp/Classes/Threads/WaitForFreeOnTerminate
+# test/units/classes/twaitfreeonterm.pp ../rtl/tests/testclasses.pp/Classes/Threads/FreeWithoutWait
+
+# test/units/classes/twaittwice.pp ../rtl/tests/testclasses.pp/Classes/Threads/WaitForTwice
+# test/units/classes/twaittwice.pp ../rtl/tests/testclasses.pp/Classes/Threads/WaitForNested
+# test/units/classes/twaittwice.pp ../rtl/tests/testclasses.pp/Classes/Threads/WaitForSelf
+
+# webtbs/tw13015.pp ../rtl/tests/testclasses.pp/Classes/Streams/WideProperty
+# webtbs/tw13015.pp ../rtl/tests/testclasses.pp/Classes/Streams/UTF8Property
