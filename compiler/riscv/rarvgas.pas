@@ -701,6 +701,7 @@ unit rarvgas;
         last:=-1;
         repeat
           field:=-1;
+          bits:=0;
           if actasmtoken=AS_ID then
             field:=vtype_field(actasmpattern,bits);
           if field<=last then
