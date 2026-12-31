@@ -718,6 +718,7 @@ type
     pbivnLocalSet,
     pbivnLocalSetPCU,
     pbivnLocalRef,
+    pbivnLocalPath,
     pbivnLoop,
     pbivnLoopEnd,
     pbivnLoopIn,
@@ -919,6 +920,7 @@ const
     '$set', // pbivnLocalSet
     '$pset', // pbivnLocalSetPCU
     '$ref', // pbivnLocalRef
+    '$path', // pbivnLocalPath
     '$l', // pbivnLoop
     '$end', // pbivnLoopEnd
     '$in', // pbivnLoopIn
@@ -2262,6 +2264,8 @@ type
     Procedure CombineVarStatements(St: TJSElement; PosEl: TPasElement); virtual;
     Function IsSamePath(A, B: TJSElement): boolean; virtual;
     Function HasExprCall(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
+    Function ShareAssignCalls(Target: TPasExpr; AssignJS: TJSElement; ValueCall: TJSCallExpression;
+      AContext: TConvertContext): TJSElement; virtual;
     Function CreateCompoundAssign(El: TPasImplAssign; AssignSt: TJSSimpleAssignStatement;
       const LeftResolved: TPasResolverResult; AContext: TConvertContext): TJSElement; virtual;
     Function ConvertInitVar(El: TPasImplElement; St: TJSElement; AContext: TConvertContext;
@@ -15517,6 +15521,7 @@ begin
 
       // create left side:  array =
       Result:=CreateAssignStatement(Param0,AssignContext);
+      Result:=ShareAssignCalls(Param0,Result,Call,AContext);
     finally
       AssignContext.RightSide.Free;
       AssignContext.Free;
@@ -15542,6 +15547,7 @@ begin
       Call.AddArg(ConvertExpression(El.Params[1],AContext));
 
       Result:=CreateAssignStatement(Param0,AssignContext);
+      Result:=ShareAssignCalls(Param0,Result,Call,AContext);
     finally
       AssignContext.RightSide.Free;
       AssignContext.Free;
@@ -15579,6 +15585,7 @@ begin
     Call.AddArg(ConvertExpression(El.Params[1],AContext));
 
     Result:=CreateAssignStatement(Param0,AssignContext);
+    Result:=ShareAssignCalls(Param0,Result,Call,AContext);
   finally
     AssignContext.RightSide.Free;
     AssignContext.Free;
@@ -28549,6 +28556,149 @@ begin
       or (Expr is TNilExpr) or (Expr is TSelfExpr)) then
     exit;
   Result:=false;
+end;
+
+function TPasToJSConverter.ShareAssignCalls(Target: TPasExpr;
+  AssignJS: TJSElement; ValueCall: TJSCallExpression; AContext: TConvertContext
+  ): TJSElement;
+// AssignJS assigns ValueCall to Target, the first argument of ValueCall reads Target
+// a[f()] = rtl.func(a[f()],value)  ->  var $path = f(); a[$path] = rtl.func(a[$path],value)
+var
+  FirstSt, LastSt: TJSStatementList;
+  RefArgName: String;
+
+  function GetRefArgName: String;
+  // name of the var/out argument at the start of Target
+  var
+    Expr: TPasExpr;
+    Decl: TPasElement;
+  begin
+    Result:='';
+    Expr:=Target;
+    repeat
+      if Expr is TParamsExpr then
+        Expr:=TParamsExpr(Expr).Value
+      else if Expr is TBinaryExpr then
+        Expr:=TBinaryExpr(Expr).Left
+      else
+        break;
+    until false;
+    if not (Expr.CustomData is TResolvedReference) then exit;
+    Decl:=TResolvedReference(Expr.CustomData).Declaration;
+    if (Decl is TPasArgument) and (TPasArgument(Decl).Access in [argVar,argOut]) then
+      Result:=TransformArgName(TPasArgument(Decl),AContext);
+  end;
+
+  function IsRefArgRead(JS: TJSElement): boolean;
+  // true if JS is RefArgName.get()
+  var
+    Dot: TJSDotMemberExpression;
+  begin
+    Result:=false;
+    if (RefArgName='') or not (JS is TJSCallExpression)
+        or not (TJSCallExpression(JS).Expr is TJSDotMemberExpression) then exit;
+    Dot:=TJSDotMemberExpression(TJSCallExpression(JS).Expr);
+    Result:=(String(Dot.Name)=TempRefObjGetterName)
+      and (Dot.MExpr is TJSPrimaryExpressionIdent)
+      and (String(TJSPrimaryExpressionIdent(Dot.MExpr).Name)=RefArgName);
+  end;
+
+  procedure ShareCalls(var A, B: TJSElement); forward;
+
+  procedure ShareArgs(A, B: TJSCallExpression; Cnt: integer);
+  var
+    i: Integer;
+    ArgA, ArgB: TJSElement;
+  begin
+    if (A.Args=nil) or (B.Args=nil) then exit;
+    for i:=0 to Min(Cnt,Min(A.Args.Count,B.Args.Count))-1 do
+      begin
+      ArgA:=A.Args.Elements[i].Expr;
+      ArgB:=B.Args.Elements[i].Expr;
+      ShareCalls(ArgA,ArgB);
+      A.Args.Elements[i].Expr:=ArgA;
+      B.Args.Elements[i].Expr:=ArgB;
+      end;
+  end;
+
+  procedure ShareMember(A, B: TJSElement);
+  var
+    SubA, SubB: TJSElement;
+  begin
+    if not ((A is TJSMemberExpression) and (B is TJSMemberExpression)) then exit;
+    SubA:=TJSMemberExpression(A).MExpr;
+    SubB:=TJSMemberExpression(B).MExpr;
+    ShareCalls(SubA,SubB);
+    TJSMemberExpression(A).MExpr:=SubA;
+    TJSMemberExpression(B).MExpr:=SubB;
+    if not ((A is TJSBracketMemberExpression) and (B is TJSBracketMemberExpression)) then exit;
+    SubA:=TJSBracketMemberExpression(A).Name;
+    SubB:=TJSBracketMemberExpression(B).Name;
+    ShareCalls(SubA,SubB);
+    TJSBracketMemberExpression(A).Name:=SubA;
+    TJSBracketMemberExpression(B).Name:=SubB;
+  end;
+
+  function IsCheckedArrayRead(JS: TJSElement): boolean;
+  // true if JS is rtl.rcArrR(...)
+  begin
+    Result:=(JS is TJSCallExpression)
+      and (TJSCallExpression(JS).Expr is TJSDotMemberExpression)
+      and (String(TJSDotMemberExpression(TJSCallExpression(JS).Expr).Name)=GetBIName(pbifnRangeCheckArrayRead));
+  end;
+
+  procedure ShareCalls(var A, B: TJSElement);
+  // A and B are the same part of Target, replace the calls in both with a local variable
+  var
+    VarName: String;
+  begin
+    if (A=nil) or (B=nil) or (A.ClassType<>B.ClassType) or IsSamePath(A,A)
+        or IsRefArgRead(A) then exit;
+    if (A.ClassType=TJSDotMemberExpression) or (A.ClassType=TJSBracketMemberExpression) then
+      ShareMember(A,B)
+    else if IsCheckedArrayRead(A) and IsCheckedArrayRead(B) then
+      ShareArgs(TJSCallExpression(A),TJSCallExpression(B),High(integer))
+    else
+      begin
+      VarName:=AContext.GetFunctionContext.AddLocalJSVar(GetBIName(pbivnLocalPath),true).Name;
+      AddToStatementList(FirstSt,LastSt,CreateVarStatement(VarName,A,Target),Target);
+      A:=CreatePrimitiveDotExpr(VarName,Target);
+      B.Free;
+      B:=CreatePrimitiveDotExpr(VarName,Target);
+      end;
+  end;
+
+var
+  WriteJS, ReadJS: TJSElement;
+begin
+  Result:=AssignJS;
+  if not HasExprCall(Target,AContext) then exit;
+  FirstSt:=nil;
+  LastSt:=nil;
+  RefArgName:=GetRefArgName;
+  ReadJS:=ValueCall.Args.Elements[0].Expr;
+  WriteJS:=AssignJS;
+  if WriteJS is TJSSimpleAssignStatement then
+    WriteJS:=TJSSimpleAssignStatement(WriteJS).LHS;
+  if WriteJS is TJSCallExpression then
+    begin
+    // setter or rtl.rcArrW, the last argument is ValueCall
+    if ReadJS is TJSCallExpression then
+      begin
+      ShareMember(TJSCallExpression(WriteJS).Expr,TJSCallExpression(ReadJS).Expr);
+      ShareArgs(TJSCallExpression(WriteJS),TJSCallExpression(ReadJS),
+        TJSCallExpression(WriteJS).Args.Count-1);
+      end
+    else
+      ShareMember(TJSCallExpression(WriteJS).Expr,ReadJS);
+    end
+  else if ReadJS is TJSCallExpression then
+    ShareMember(WriteJS,TJSCallExpression(ReadJS).Expr)
+  else
+    ShareMember(WriteJS,ReadJS);
+  if FirstSt=nil then exit;
+  AddToStatementList(FirstSt,LastSt,AssignJS,Target);
+  Result:=FirstSt;
 end;
 
 function TPasToJSConverter.CreateCompoundAssign(El: TPasImplAssign;
