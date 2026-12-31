@@ -25225,6 +25225,22 @@ var
     Result:=CreateRefObj(PosEl,PathExpr,GetExpr,SetExpr,SetterArgName,LeftResolved);
   end;
 
+  function IsArrayElement(El: TPasExpr): boolean;
+  // true if El is Value[] and Value is an array, not an indexed property
+  var
+    Value: TPasExpr;
+    ValueResolved: TPasResolverResult;
+  begin
+    Result:=false;
+    if not (El is TParamsExpr) or (TParamsExpr(El).Kind<>pekArrayParams) then exit;
+    Value:=TParamsExpr(El).Value;
+    AContext.Resolver.ComputeElement(Value,ValueResolved,[]);
+    if (ValueResolved.BaseType<>btContext) or not (ValueResolved.LoTypeEl is TPasArrayType) then exit;
+    Result:=not (ValueResolved.IdentEl is TPasProperty)
+      or (AContext.Resolver.GetPasPropertyArgs(TPasProperty(ValueResolved.IdentEl)).Count=0)
+      or ((Value is TParamsExpr) and (TParamsExpr(Value).Kind=pekArrayParams));
+  end;
+
   function CreateReference(PosEl: TPasElement;
     const LeftResolved: TPasResolverResult): TJSElement;
   var
@@ -25232,7 +25248,7 @@ var
   begin
     if Left=nil then
       Result:=ConvertImplicitLeftIdentifier(PosEl,LeftResolved)
-    else if LeftResolved.IdentEl is TPasProperty then
+    else if (LeftResolved.IdentEl is TPasProperty) and not IsArrayElement(Left) then
       Result:=CreatePropertyReference(PosEl,LeftResolved)
     else
       begin
