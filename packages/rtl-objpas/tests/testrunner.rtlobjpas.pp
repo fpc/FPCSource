@@ -69,6 +69,12 @@ uses
   utcStrUtils,
   utcWideStrUtils,
   utcVariants,
+  utcVarArray,
+  utcVarOps,
+  utcVarConv,
+{$IF DEFINED(WIN32) or DEFINED(WIN64)}
+  utcVarSysConv,
+{$ENDIF}
   utcfpmasks,
   utcDateUtils
   ;
