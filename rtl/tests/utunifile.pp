@@ -46,7 +46,7 @@ begin
   if r=u then
     begin
     f:=FileCreate(u,fmShareDenyNone,(6 shl 6) or (4 shl 3) or 4);
-    if not AssertTrue('Creating utf8string',f<>-1) then exit;
+    if not AssertTrue('Creating utf8string',f<>THandle(-1)) then exit;
     FileClose(f);
     DeleteFile(u);
     end
@@ -69,7 +69,7 @@ Function testsinglebytecp866 : TTestString;
   if r=c then
     begin
     f:=FileCreate(c,fmShareDenyNone,(6 shl 6) or (4 shl 3) or 4);
-    if not AssertTrue('Creating tcpstr866',f<>-1) then exit;
+    if not AssertTrue('Creating tcpstr866',f<>THandle(-1)) then exit;
     FileClose(f);
     DeleteFile(c);
     end
@@ -93,7 +93,7 @@ begin
   if r=u then
     begin
     f:=FileCreate(u,fmShareDenyNone,(6 shl 6) or (4 shl 3) or 4);
-    if not AssertTrue('Creating unicodestring 1',f<>-1) then exit;
+    if not AssertTrue('Creating unicodestring 1',f<>THandle(-1)) then exit;
     FileClose(f);
     DeleteFile(u);
     end
@@ -116,7 +116,7 @@ begin
   if r=u then
     begin
     f:=FileCreate(u,fmShareDenyNone,(6 shl 6) or (4 shl 3) or 4);
-    if not AssertTrue('Creating unicodestring 1',f<>-1) then exit;
+    if not AssertTrue('Creating unicodestring 1',f<>THandle(-1)) then exit;
     FileClose(f);
     DeleteFile(u);
     end

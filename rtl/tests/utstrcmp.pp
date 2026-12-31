@@ -45,22 +45,14 @@ uses
   punit, utrtl;
 {$ENDIF FPC_DOTTEDUNITS}
 
-Var
-  GotError : Boolean;
-
 procedure check(b: boolean; testnr: longint);
 
 begin
-  if Not GotError then
-    begin
-    GotError:=B;
-    AssertTrue('Error nr '+IntToStr(testNr),B);
-    end;
+  AssertTrue('Error nr '+IntToStr(testNr),B);
 end;
 
 Function teststricomp : TTestString;
 begin
-  GotError:=False;
   Result:='';
   check(stricomp('a', 'a') = 0, 1);
   check(stricomp('a', 'A') = 0, 2);
@@ -81,7 +73,6 @@ end;
 Function teststrlcomp : TTestString;
 
 begin
-  GotError:=False;
   Result:='';
   check (strlcomp ('', '', 0) = 0, 1); { Trivial case. }
   check (strlcomp ('a', 'a', 1) = 0, 2);       { Identity. }
@@ -100,7 +91,6 @@ end;
 
 Function teststrcomp : TTestString;
 begin
-  GotError:=False;
   Result:='';
   check (strcomp ('', '') = 0, 1);              { Trivial case. }
   check (strcomp ('a', 'a') = 0, 2);            { Identity. }
@@ -116,7 +106,6 @@ end;
 function teststrlicomp : TTestString;
 
 begin
-  GotError:=False;
   Result:='';
   check(strlicomp('a', 'a', 1) = 0, 1);
   check(strlicomp('a', 'A', 1) = 0, 2);

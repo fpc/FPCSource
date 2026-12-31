@@ -58,11 +58,7 @@ begin
   cmd:=ParamStr(0);
   cmdline:='';
   for i:=0 to 10 do
-   begin
-   if Cmdline<>'' then
-     CmdLine:=CmdLine+' ';
-   cmdline:=cmdline+comparestr;
-   end;
+    cmdline:=cmdline+comparestr+' ';
   for i:=1 to 4 do
     if Not AssertEquals('Exit code of execution '+IntToStr(I),0,ExecuteProcess(cmd,cmdline)) Then exit;
   // test illegal command

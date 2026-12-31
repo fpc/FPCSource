@@ -76,7 +76,7 @@ procedure DefaultAnsi2UnicodeMove(source:pansichar;cp : TSystemCodePage;var dest
 
 Type
   { Options for the CompareUnicodeString and CompareWideString procs of a widestring
-    manager; tests/test/units/sysutils/tcmpopts.pp defines the expected behaviour.
+    manager; rtl/tests/utsystext.pp defines the expected behaviour.
     A manager that cannot support an option ignores it. }
   TCompareOption = (coLingIgnoreCase, coLingIgnoreDiacritic, coIgnoreCase,
                     coIgnoreKanaType, coIgnoreNonSpace, coIgnoreSymbols, coIgnoreWidth,

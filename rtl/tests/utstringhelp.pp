@@ -204,15 +204,15 @@ begin
   If Not AssertTrue('1. Empty string returns true',AnsiString.IsNullOrEmpty('')) then exit;
 end;
 
-Function IsNullOrWhiteSpace : TTestString;
+Function TestIsNullOrWhiteSpace : TTestString;
 
 Var
   C : Char;
 begin
   Result:='';
-  If Not AssertTrue('2. Empty string returns true',AnsiString.IsNullOrEmpty('')) then exit;
+  If Not AssertTrue('2. Empty string returns true',AnsiString.IsNullOrWhiteSpace('')) then exit;
   For C:=#1 to #32 do
-    If Not AssertTrue('Char '+IntToStr(Ord(C))+' string returns true',AnsiString.IsNullOrEmpty(C)) then exit;
+    If Not AssertTrue('Char '+IntToStr(Ord(C))+' string returns true',AnsiString.IsNullOrWhiteSpace(C)) then exit;
 end;
 
 Function TestJoin : TTestString;
@@ -1359,6 +1359,7 @@ begin
   AddTest('TestEquals',@TestEquals,P);
   AddTest('TestFormat',@TestFormat,P);
   AddTest('TestIsNullOrEmpty',@TestIsNullOrEmpty,P);
+  AddTest('TestIsNullOrWhiteSpace',@TestIsNullOrWhiteSpace,P);
   AddTest('TestJoin',@TestJoin,P);
   AddTest('TestLowerCase',@TestLowerCase,P);
   AddTest('TestParse',@TestParse,P);

@@ -489,7 +489,6 @@ begin
 
   AddTest('TestFromInteger',TestFromInteger,P);
 
-  AddTest('TestFromInteger',TestFromInteger,P);
   AddTest('TestFromDouble',TestFromDouble,P);
   AddTest('TestFromTMyRecord',TestFromTMyRecord,P);
   AddTest('TestFromTMyPackedRecord',TestFromTMyPackedRecord,P);
@@ -513,7 +512,6 @@ begin
   AddTest('MidPoint',TestTPointF_MidPoint,P);
   AddTest('PointInCircle',TestTPointF_PointInCircle,P);
   AddTest('Rotate',TestTPointF_Rotate,P);
-  AddTest('Reflect',TestTPointF_Reflect,P);
   AddTest('Reflect',TestTPointF_Reflect,P);
   P:=AddSuite('TRectF',p2);
   AddTest('CenterAt',TestTRectF_CenterAt,P);

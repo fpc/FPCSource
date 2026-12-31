@@ -77,6 +77,8 @@ begin
   CheckValue('            -10',-10);
   CheckValue(' 3210',3210);
   CheckValue('  43210',43210);
+  CheckValue('   543210',543210);
+  CheckValue('    6543210',6543210);
   CheckValue('                                                       76543210',76543210);
   for I:=-20000 to 20000 do
     CheckValue(IntToStr(I),I);
@@ -106,7 +108,7 @@ begin
   CheckValue('-x1E',-30);
   CheckValue('$1e',30);
   for J:=0 to High(Prefixes) do
-    for I:=-12345 to 12345 do
+    for I:=-22356 to 23457 do
       CheckValue(Prefixes[J]+IntToHex(I,1),I);
 end;
 

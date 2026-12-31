@@ -170,6 +170,7 @@ end;
 
 
 begin
+  SysutilsTest('tastrcmp',@tastrcmp);
   SysutilsTest('testAnsiCompareText',@testAnsiCompareText);
   SysutilsTest('testAnsiStrIComp',@testAnsiStrIComp);
   SysutilsTest('testAnsiStrLComp',@testAnsiStrLComp);

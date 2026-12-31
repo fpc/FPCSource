@@ -312,7 +312,6 @@ end;
 procedure TestExpandWindowsFileName;
 
 begin
-  CheckName('tw6980: Drive letter in uppercase','C:\test',ExpandFileName('c:\test'));
   CheckExpand('..\test.xyz','\\pc\share','\\pc\share\test.xyz');
   CheckExpand('\test.xyz','\\pc\share','\\pc\share\test.xyz');
   CheckExpand('\test.xyz','\\pc\share\def','\\pc\share\test.xyz');
@@ -332,8 +331,35 @@ end;
 {$ENDIF MSWINDOWS}
 
 
+{$IF DEFINED(MSWINDOWS) or DEFINED(GO32V2)}
+procedure TestExpandDriveLetter;
+
+begin
+  CheckName('tw6980: Drive letter in uppercase','C:\test',ExpandFileName('c:\test'));
+end;
+{$ENDIF}
+
+
+procedure TestFileNameCase;
+
+const
+  SFile = 'utfilenamecase.dat';
+  SOtherCase = 'UtFileNameCase.dat';
+
+begin
+  FileClose(FileCreate(SFile));
+  try
+    AssertEquals('File with other case exists',not IsFileNameCaseSensitive(SFile),FileExists(SOtherCase));
+    AssertTrue('Case sensitive names preserve case',IsFileNameCasePreserving(SFile) or not IsFileNameCaseSensitive(SFile));
+  finally
+    DeleteFile(SFile);
+  end;
+end;
+
+
 begin
   SysutilsTest('TestFileName',@TestFileName);
+  SysutilsTest('FileNameCase',@TestFileNameCase);
   SysutilsTest('FileNameDrive',@TestExtractFileDrive);
   SysutilsTest('FileNameTrailingDelimiter',@TestTrailingPathDelimiter);
   SysutilsTest('FileNameRelativePath',@TestExtractRelativePath);
@@ -343,6 +369,9 @@ begin
   SysutilsTest('FileNameExpandNonAscii',@TestExpandNonAscii);
 {$IFNDEF HASAMIGA}
   SysutilsTest('FileNameExpandDotNames',@TestExpandDotNames);
+{$ENDIF}
+{$IF DEFINED(MSWINDOWS) or DEFINED(GO32V2)}
+  SysutilsTest('FileNameExpandDriveLetter',@TestExpandDriveLetter);
 {$ENDIF}
 {$IFDEF MSWINDOWS}
   SysutilsTest('FileNameExpandWindows',@TestExpandWindowsFileName);

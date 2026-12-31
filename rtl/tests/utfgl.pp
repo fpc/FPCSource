@@ -1,6 +1,7 @@
 unit utfgl;
 
 {$mode objfpc}
+{$h+}
 
 interface
 
@@ -141,6 +142,7 @@ Function TestMapBasic : TTestString;
 var
   m: TStringMap;
   c: Char;
+  lValues: String;
 begin
   Result:='';
   m := TStringMap.Create;
@@ -148,9 +150,13 @@ begin
     m.Add('a', 'hello');
     m.Add('b', ' ');
     m.Add('c', 'world!');
-    if not AssertEquals('a','hello',m['a']) then exit;
-    if not AssertEquals('b',' ',m['b']) then exit;
-    if not AssertEquals('a','world!',m['c']) then exit;
+    AssertEquals('a','hello',m['a']);
+    AssertEquals('b',' ',m['b']);
+    AssertEquals('c','world!',m['c']);
+    lValues:='';
+    for c:='a' to 'c' do
+      lValues:=lValues+m[c];
+    AssertEquals('Index with a character','hello world!',lValues);
   finally
     M.Free;
   end;
@@ -264,7 +270,7 @@ Function TestExtract : TTestString;
 
 var
   list: TIntegerList;
-  i, j, k: Integer;
+  i: Integer;
 
 begin
   Result:='';
@@ -272,8 +278,9 @@ begin
   try
     for i := 0 to 5 do
       list.Add(i);
-    while list.Count > 0 do
-      if not AssertEquals('Extract result First at '+IntToStr(list.Count), 5-list.Count,list.Extract(list.First)) then exit;
+    for i := 0 to 5 do
+      if not AssertEquals('Extract result First at '+IntToStr(i),i,list.Extract(list.First)) then exit;
+    AssertEquals('Count after extracting all',0,list.Count);
     for i := 0 to 5 do
       list.Add(i);
     for i := 2 to 4 do

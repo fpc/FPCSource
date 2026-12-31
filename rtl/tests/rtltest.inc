@@ -8,11 +8,17 @@ uses
   {$IFDEF UNIX}
   UnixApi.CThreads, {$IFDEF DARWIN}IosApi.Iosxwstr{$ELSE}UnixApi.CWString{$ENDIF},
   {$ENDIF}
+  {$IF DEFINED(GO32V2) or DEFINED(WASI)}
+  System.Unicode.Unicodeducet, System.FPWideString, System.CodePages.All,
+  {$ENDIF}
   System.SysUtils, System.PUnit,
 {$ELSE FPC_DOTTEDUNITS}
 uses
   {$IFDEF UNIX}
   cthreads, {$IFDEF DARWIN}iosxwstr{$ELSE}cwstring{$ENDIF},
+  {$ENDIF}
+  {$IF DEFINED(GO32V2) or DEFINED(WASI)}
+  unicodeducet, fpwidestring, cpall,
   {$ENDIF}
   SysUtils, punit,
 {$ENDIF FPC_DOTTEDUNITS}
@@ -20,7 +26,7 @@ uses
   {$IF DEFINED(WIN32) or DEFINED(WIN64)}utsyswin, {$ENDIF}
   utsysutils, utstrtotime, utstrcmp, utastrcmp, utwstrcmp, utuplow,
   utunifile, utsysstr, utsystext, utdatetime, utstrtoint, utexcept,
-  utmarshal, utstrtobool, utstrtofloat, utscanf, utrwsync, utformat,
+  utmarshal, utstrtobool, utstrtofloat, utscanf, utrwsync, utformat, utparamstr,
   utfloattostr, utfilename, utffirst, utfile, utfexpand, utexpfncase,
   utextractquote, utexec, utbytesof, utdirex, utencoding, utencodingerr,
   utsyshelpers, utstringhelp, utstringbuild, utustringbuild,

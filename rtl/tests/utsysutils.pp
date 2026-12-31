@@ -373,6 +373,7 @@ begin
   AssertTrue('Integer, values in order',(lInt1=3) and (lInt2=5));
   lInt2:=3;
   AssertFalse('Integer, equal',specialize EnsureOrder<Integer>(lInt1,lInt2));
+  AssertTrue('Integer, equal values',(lInt1=3) and (lInt2=3));
   lBig1:=High(Int64);
   lBig2:=Low(Int64);
   AssertTrue('Int64, swapped',specialize EnsureOrder<Int64>(lBig1,lBig2));

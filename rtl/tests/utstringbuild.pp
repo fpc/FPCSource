@@ -1005,6 +1005,10 @@ begin
   CheckInsert('at index -1',16,'ab',-1,'c','');
   CheckInsert('at index after the end',16,'ab',3,'c','');
   CheckInsert('at end, empty text',2,'ab',2,'','ab');
+  CheckInsert('at start, up to capacity',4,'ab',0,'xy','xyab');
+  CheckInsert('at end, up to capacity',4,'ab',2,'xy','abxy');
+  CheckInsert('in middle, longer text',4,'abcd',1,'xyz','axyzbcd');
+  CheckInsert('empty text into builder with capacity 0',0,'',0,'','');
   InitSB(TStringBuilder.Create(4));
   SB.Append('ab');
   SB.Insert(2,42);
@@ -1171,6 +1175,10 @@ begin
   AssertEquals('Replace after the end','ERangeError',ExceptionOf(@ReplaceAfterEnd));
   AssertEquals('Replace empty string','EArgumentException',ExceptionOf(@ReplaceEmpty));
   AssertEquals('Append negative count','ERangeError',ExceptionOf(@AppendNegative));
+  DoneSB;
+  InitSB(TStringBuilder.Create(16));
+  SB.Append('ab');
+  AssertEquals('Character after the end, spare capacity','ERangeError',ExceptionOf(@ReadAfterEnd));
 end;
 
 

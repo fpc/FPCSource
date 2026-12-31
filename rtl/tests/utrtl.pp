@@ -101,24 +101,34 @@ begin
 end;
 
 
+// Raises an exception if a test was not added
+Function CheckAdded(Const ATestName : ShortString; ATest : PTest) : PTest;
+
+begin
+  if ATest=Nil then
+    Raise Exception.Create('Cannot add test '+ATestName+': '+GetTestErrorMessage);
+  Result:=ATest;
+end;
+
+
 Function SysUtilsTest(Const ATestName : ShortString; ARun : TTestRun) : PTest;
 
 begin
-  Result:=AddTest(ATestName,ARun,EnsureSuite('SysUtils'));
+  Result:=CheckAdded(ATestName,AddTest(ATestName,ARun,EnsureSuite('SysUtils')));
 end;
 
 
 Function SysUtilsTest(Const ATestName : ShortString; ARun : TTestRunProc) : PTest;
 
 begin
-  Result:=AddTest(ATestName,ARun,EnsureSuite('SysUtils'));
+  Result:=CheckAdded(ATestName,AddTest(ATestName,ARun,EnsureSuite('SysUtils')));
 end;
 
 
 Function DosTest(Const ATestName : ShortString; ARun : TTestRun) : PTest;
 
 begin
-  Result:=AddTest(ATestName,ARun,EnsureSuite('Dos'));
+  Result:=CheckAdded(ATestName,AddTest(ATestName,ARun,EnsureSuite('Dos')));
 end;
 
 

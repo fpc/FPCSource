@@ -141,6 +141,7 @@ begin
   curdir:=utf8string(GetCurrentDir);
   if not SetCurrentDir('tffdir') then
     Exit('Cannot chdir to  test dir');
+  DefaultRTLFileSystemCodePage:=CP_UTF8;
   Result:=dotffirstutf8;
   DeleteFile(FNAME);
   SetCurrentDir(curdir);
@@ -265,6 +266,7 @@ begin
   curdir:=utf8string(GetCurrentDir);
   if not SetCurrentDir('tffdir') then
     Exit('Cannot chdir to  test dir');
+  DefaultRTLFileSystemCodePage:=CP_UTF8;
   Result:=Dotffirstutf16;
   DeleteFile(FNAME);
   SetCurrentDir(curdir);
@@ -430,21 +432,30 @@ procedure TestFindFirstCase;
 const
   Names : Array[0..3] of String = ('Alpha.TXT','beta.txt','GAMMA.dat',SEte+'.TXT');
 
+var
+  lSensitive : Boolean;
+
 begin
   DefaultSystemCodePage:=CP_UTF8;
   DefaultFileSystemCodePage:=CP_UTF8;
   DefaultRTLFileSystemCodePage:=CP_UTF8;
   CreateFiles(Names);
   try
-    if IsFileNameCaseSensitive(SSearchDir) then
+    lSensitive:=IsFileNameCaseSensitive(SSearchDir);
+    if lSensitive then
       begin
       CheckMask('*.txt','beta.txt,');
       CheckMask('a*','');
       CheckMask('G*a.DAT','');
       CheckMask('*A*','Alpha.TXT,GAMMA.dat,');
-      FileNameCaseSensitive:=False;
-      end;
+      end
+    else
+      CheckInsensitive;
+    FileNameCaseSensitive:=False;
     CheckInsensitive;
+    FileNameCaseSensitive:=True;
+    if lSensitive then
+      CheckMask('*.txt','beta.txt,');
   finally
     DeleteFiles(Names);
   end;
@@ -454,7 +465,7 @@ end;
 
 begin
   Case GetSysTestOS of
-    'linux','freebsd','openbsd','netbsd','win32','win64','darwin','haiku','morphos' :
+    'linux','freebsd','openbsd','netbsd','win32','win64','darwin','haiku','morphos','wasip1','wasip1threads' :
        begin
        SysutilsTest('TestFFirstUtf8',@tffirstutf8);
        SysutilsTest('TestFFirstUtf16',@tffirstutf16);

@@ -304,6 +304,13 @@ begin
    Check ('..', TestDir + TestDir1Name);
    Check ('.' + DirSep + '..', TestDir + TestDir1Name);
    Check ('..' + DirSep + '.', TestDir + TestDir1Name);
+   Check (TestDir + TestDir1Name + DirSep + DirSep + '..' + DirSep, TestDir);
+   Check (TestDir + TestDir1Name + DirSep + '/' + DirSep + '..' + DirSep, TestDir);
+   Check (TestDir + TestDir1Name + DirSep + DirSep + DirSep + '..' + DirSep, TestDir);
+   Check (TestDir + TestDir1Name + DirSep + DirSep + TestDir2Name + DirSep + DirSep + '..',
+                                                                    TestDir + TestDir1Name);
+   Check (TestDir + TestDir1Name + DirSep + DirSep + TestDir2Name + DirSep + DirSep + '..'
+                                                 + DirSep + DirSep, TestDir + TestDir1Name + DirSep);
    {$ENDIF NODOTS}
   {$ENDIF MACOS}
   {$IFDEF NETWARE}
@@ -481,7 +488,7 @@ end;
 
 begin
   case GetSysTestOS of
-    'linux','freebsd','openbsd','netbsd','win32','win64','darwin','haiku','morphos':
+    'linux','freebsd','openbsd','netbsd','win32','win64','darwin','haiku','morphos','os2':
       begin
       GetTestDir;
       SysUtilsTest('TestFexpand',@TestFexpand);

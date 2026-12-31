@@ -76,6 +76,7 @@ var
 begin
   AssertEquals('tw3235: StrIComp, lower and upper',0,StrIComp(PAnsiChar(LowerCaseLetters),PAnsiChar(UpperCaseLetters)));
   AssertEquals('tw3235: StrIComp, upper and lower',0,StrIComp(PAnsiChar(UpperCaseLetters),PAnsiChar(LowerCaseLetters)));
+  AssertEquals('tw3235: StrIComp with literals',0,StrIComp('abcdefghijklmnopqrstuvwxyz','ABCDEFGHIJKLMNOPQRSTUVWXYZ'));
   AssertEquals('tw3235: PWideChar StrIComp, lower and upper',0,StrIComp(PWideChar(LowerCaseLetters),PWideChar(UpperCaseLetters)));
   AssertEquals('tw3235: PWideChar StrIComp, upper and lower',0,StrIComp(PWideChar(UpperCaseLetters),PWideChar(LowerCaseLetters)));
   lUpper:='A';
@@ -273,6 +274,10 @@ begin
   lText[0]:=#0;
   AnsiStrLower(lStart);
   AssertTrue('AnsiStrLower of empty text',lText[0]=#0);
+{$IFDEF ANDROID}
+  AssertTrue('AnsiStrLower of nil',AnsiStrLower(PAnsiChar(Nil))=Nil);
+  AssertTrue('AnsiStrUpper of nil',AnsiStrUpper(PAnsiChar(Nil))=Nil);
+{$ENDIF}
 end;
 {$ENDIF WINCE}
 

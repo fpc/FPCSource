@@ -935,7 +935,7 @@ begin
   SysUtilsTest('StringReplaceMatchCounts',@TestReplaceMatchCounts);
   SysUtilsTest('StringReplaceLarge',@TestReplaceLarge);
   SysUtilsTest('StringReplaceRandom',@TestReplaceRandom);
-  SysUtilsTest('WrapText',@TestWrapFixed);
+  SysUtilsTest('WrapTextFixed',@TestWrapFixed);
   SysUtilsTest('WrapTextReference',@TestWrapReference);
   SysUtilsTest('WrapTextInvariants',@TestWrapInvariants);
   SysUtilsTest('UpperLowerCase',@TestCase);

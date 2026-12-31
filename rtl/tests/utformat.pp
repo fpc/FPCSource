@@ -200,6 +200,7 @@ const
 var
   lRaw : RawByteString;
   lText : UTF8String;
+  lOld : TStringDisplayWidthFunc;
 
 begin
   DefaultSystemCodePage:=CP_UTF8;
@@ -210,6 +211,13 @@ begin
   AssertTrue('Truncate',CompareStr(Format('[%.1t]',[lText]),'['+E1+']')=0);
   AssertTrue('Left align',CompareStr(Format('[%-3t|%2t]',[E1,lText]),'['+E1+'  |'+E1+E1+']')=0);
   AssertTrue('%s counts bytes',CompareStr(Format('[%4s]',[lText]),'['+E1+E1+']')=0);
+  lOld:=StringDisplayWidthFunc;
+  try
+    StringDisplayWidthFunc:=Nil;
+    AssertTrue('Truncate without callback',CompareStr(Format('[%.1t]',[lText]),'['+E1+']')=0);
+  finally
+    StringDisplayWidthFunc:=lOld;
+  end;
 end;
 {$ENDIF}
 

@@ -384,15 +384,17 @@ const
   Digits55 = '54999999999999998';
   DigitsPi = '31415926535897931';
 {$ENDIF}
-  PiDecimals : Array[1..4] of Integer = (0,5,15,25);
-  PiDigits : Array[0..1,1..4] of String = (
-    ('3','314159','314159265358979','314159265358979'),
-    ('3','314159','3141592653589793',DigitsPi));
+  PiDecimals : Array[1..6] of Integer = (0,5,15,25,50,60);
+  PiDigits : Array[0..1,1..6] of String = (
+    ('3','314159','314159265358979','314159265358979','314159265358979','314159265358979'),
+    ('3','314159','3141592653589793',DigitsPi,DigitsPi,DigitsPi));
 
 var
   lRec : TFloatRec;
   lPi : Double;
   lExtended : Extended;
+  lNegative : Boolean;
+  lName : String;
   I,J : Integer;
 
 begin
@@ -401,14 +403,17 @@ begin
   CheckDecimal(Pi,0,1,'');
   CheckDecimal(9057,0,5,'1');
   CheckDecimal(9194,0,5,'1');
+  CheckDecimal(9059,0,5,'1');
   CheckDecimal(1.1E256,15,257,'11');
   CheckDecimal(5.5E256,15,257,'55');
   CheckDecimal(9057,15,4,'9057');
   CheckDecimal(9194,15,4,'9194');
+  CheckDecimal(9059,15,4,'9059');
   CheckDecimal(1.1E256,50,257,Digits11);
   CheckDecimal(5.5E256,50,257,Digits55);
   CheckDecimal(9057,50,4,'9057');
   CheckDecimal(9194,50,4,'9194');
+  CheckDecimal(9059,50,4,'9059');
   for I:=0 to 2 do
     begin
     CheckDecimal(1.1E-256,I*25,-255,'');
@@ -418,11 +423,18 @@ begin
   lPi:=Pi;
   lExtended:=lPi;
   for I:=0 to 1 do
-    for J:=1 to 4 do
-      begin
-      FloatToDecimal(lRec,lExtended,15+35*I,PiDecimals[J]);
-      AssertEquals('tw7756: Digits of Pi, precision '+IntToStr(15+35*I)+', decimals '+IntToStr(PiDecimals[J]),PiDigits[I,J],GetDigits(lRec));
-      end;
+    for J:=1 to 6 do
+      for lNegative:=False to True do
+        begin
+        if lNegative then
+          FloatToDecimal(lRec,-lExtended,15+35*I,PiDecimals[J])
+        else
+          FloatToDecimal(lRec,lExtended,15+35*I,PiDecimals[J]);
+        lName:='tw7756: Pi, precision '+IntToStr(15+35*I)+', decimals '+IntToStr(PiDecimals[J]);
+        AssertEquals(lName+': digits',PiDigits[I,J],GetDigits(lRec));
+        AssertEquals(lName+': exponent',1,lRec.Exponent);
+        AssertEquals(lName+': negative',lNegative,lRec.Negative);
+        end;
 end;
 
 
