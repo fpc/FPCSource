@@ -1,6 +1,13 @@
-# Tests that were converted to unit tests in rtl/tests, input for dbdigest --rename.
+# Tests that were converted to unit tests in rtl/tests and in packages, input for dbdigest --rename.
 # Each line has the old and the new name of a test.
 
+test/units/character/tgetunicodecategoriesurro.pp ../rtl/tests/testcharacter.pp/Character/GetUnicodeCategory
+test/units/character/tispunctuation.pp ../rtl/tests/testcharacter.pp/Character/IsPunctuation
+test/units/character/tisseparator.pp ../rtl/tests/testcharacter.pp/Character/IsSeparator
+test/units/character/tissymbol.pp ../rtl/tests/testcharacter.pp/Character/IsSymbol
+test/units/character/tisupper.pp ../rtl/tests/testcharacter.pp/Character/IsUpper
+test/units/character/tiswhitespace.pp ../rtl/tests/testcharacter.pp/Character/IsWhiteSpace
+test/units/character/tutf32convert.pp ../rtl/tests/testcharacter.pp/Character/ConvertUtf32
 test/units/classes/tbytesstreamtest.pp ../rtl/tests/testclasses.pp/Classes/TestBytesStream
 test/units/classes/tmemstreamoverflow.pp ../rtl/tests/testclasses.pp/Classes/Streams/MemoryOverflow
 test/units/classes/tmemstreamsetsize.pp ../rtl/tests/testclasses.pp/Classes/Streams/SetSize
@@ -30,6 +37,7 @@ test/units/math/troundto.pp ../rtl/tests/testmath.pp/Math/RoundTo/RoundTo
 test/units/math/tsech.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/SecHCscH
 test/units/math/tsincos.pp ../rtl/tests/testmath.pp/Math/Trigonometry/SinCosTypes
 test/units/math/tsum1.pp ../rtl/tests/testmath.pp/Math/Statistics/Statistics
+test/units/strings/tstrcopy.pp ../rtl/tests/teststrings.pp/Strings/test_strcopy
 test/units/sysutils/tadjustlinebreaks.pp ../rtl/tests/testsysutils.pp/SysUtils/AdjustLineBreaks
 test/units/sysutils/tansicaseleak.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiCaseLeaks
 test/units/sysutils/tansistrcase.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiStrCase
@@ -81,6 +89,7 @@ test/units/sysutils/ttempdirwin.pp ../rtl/tests/testsysutils.pp/SysUtils/WinTemp
 test/units/sysutils/ttrim.pp ../rtl/tests/testsysutils.pp/SysUtils/Trim
 test/units/sysutils/tupcaseansi.pp ../rtl/tests/testsysutils.pp/SysUtils/UpperLowerCase
 test/units/sysutils/tw37374.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatFloatSections
+test/units/types/ttscoped.pp ../rtl/tests/testtypes.pp/Types/Scoped
 webtbs/tw0803.pp ../rtl/tests/testclasses.pp/Classes/Streams/OpenMissingFile
 webtbs/tw0877.pp ../rtl/tests/testclasses.pp/Classes/ListIndexError
 webtbs/tw1450.pp ../rtl/tests/testclasses.pp/Classes/ReadSimpleCommatext
@@ -98,6 +107,7 @@ webtbs/tw6980.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandDriveLetter
 webtbs/tw7756.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToDecimalPrecision
 webtbs/tw8187.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeToStr
 webtbs/tw9126.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatThousandSeparator
+webtbs/tw9672.pp ../rtl/tests/testfgl.pp/FGL/MapUnsortedCompare
 webtbs/tw10159.pp ../rtl/tests/testmath.pp/Math/RoundTo/SimpleRoundTo
 webtbs/tw10224.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameRelativePath
 webtbs/tw10717.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameTrailingDelimiter
@@ -109,6 +119,7 @@ webtbs/tw12942.pp ../rtl/tests/testclasses.pp/Classes/Threads/StackSize
 webtbs/tw13307.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatTextToFloat
 webtbs/tw13318.pp ../rtl/tests/testclasses.pp/Classes/Streams/NegativePosition
 webtbs/tw13813.pp ../rtl/tests/testclasses.pp/Classes/CollectionUpdate
+webtbs/tw13872.pp ../rtl/tests/testtypes.pp/Types/CenterPoint
 webtbs/tw13890.pp ../rtl/tests/testclasses.pp/Classes/Bits/OpenBit
 webtbs/tw14020a.pp ../rtl/tests/testsysutils.pp/SysUtils/FindFirstHidden
 webtbs/tw14143.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToDecimal
@@ -123,11 +134,14 @@ webtbs/tw16884.pp ../rtl/tests/testclasses.pp/Classes/Threads/ConstructorRace
 webtbs/tw17560.pp ../rtl/tests/testclasses.pp/Classes/Threads/FreeSuspended
 webtbs/tw19874.pp ../rtl/tests/testfgl.pp/FGL/TestObjectList
 webtbs/tw19960.pp ../rtl/tests/testfgl.pp/FGL/TestExtract
+webtbs/tw20005.pp ../rtl/tests/testfgl.pp/FGL/StringListDelete
+webtbs/tw21443.pp ../rtl/tests/teststrings.pp/Strings/teststrecopy
 webtbs/tw25170.pp ../rtl/tests/testclasses.pp/Classes/Streams/ReadDate
 webtbs/tw25398.pp ../rtl/tests/testclasses.pp/Classes/Bits/FindNextBit
 webtbs/tw26627.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandCodePage
 webtbs/tw35027.pp ../rtl/tests/testclasses.pp/Classes/Threads/SynchronizeException
 webtbs/tw38631.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeStamp
+webtbs/tw39846.pp ../rtl/tests/testfgl.pp/FGL/MapInterfaceData
 webtbs/tw39867.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/TanH
 webtbs/tw40682.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameConcatPaths
 webtbs/tw40834.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandWindows
@@ -257,6 +271,118 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 # test/units/math/trndcurr.pp ../rtl/tests/testmath.pp/Math/RoundMode/Round
 
 # webtbs/tw2452.pp ../rtl/tests/testmath.pp/Math/Trigonometry/ArcTan2
+
+# test/units/character/tgetnumericvalue.pp ../rtl/tests/testcharacter.pp/Character/GetNumericValue
+# test/units/character/tgetnumericvalue2.pp ../rtl/tests/testcharacter.pp/Character/GetNumericValue
+# test/units/character/tgetnumericvalue3.pp ../rtl/tests/testcharacter.pp/Character/GetNumericValue
+# test/units/character/tisdigit3.pp ../rtl/tests/testcharacter.pp/Character/GetNumericValue
+
+# test/units/character/tiscontrol.pp ../rtl/tests/testcharacter.pp/Character/IsControl
+# test/units/character/tiscontrol2.pp ../rtl/tests/testcharacter.pp/Character/IsControl
+
+# test/units/character/tiscontrol3.pp ../rtl/tests/testcharacter.pp/Character/IsDigit
+# test/units/character/tisdigit.pp ../rtl/tests/testcharacter.pp/Character/IsDigit
+# test/units/character/tisdigit2.pp ../rtl/tests/testcharacter.pp/Character/IsDigit
+
+# test/units/character/tisletter.pp ../rtl/tests/testcharacter.pp/Character/IsLetter
+# test/units/character/tisletter2.pp ../rtl/tests/testcharacter.pp/Character/IsLetter
+
+# test/units/character/tisletterordigit.pp ../rtl/tests/testcharacter.pp/Character/IsLetterOrDigit
+# test/units/character/tisletterordigit2.pp ../rtl/tests/testcharacter.pp/Character/IsLetterOrDigit
+
+# test/units/character/tislower2.pp ../rtl/tests/testcharacter.pp/Character/IsLower
+# test/units/character/tlowercase.pp ../rtl/tests/testcharacter.pp/Character/IsLower
+# test/units/character/tlowercase2.pp ../rtl/tests/testcharacter.pp/Character/IsLower
+
+# test/units/character/tisnumber.pp ../rtl/tests/testcharacter.pp/Character/IsNumber
+# test/units/character/tisnumber2.pp ../rtl/tests/testcharacter.pp/Character/IsNumber
+
+# test/units/character/tishighsurrogate.pp ../rtl/tests/testcharacter.pp/Character/IsSurrogate
+# test/units/character/tislowsurrogate.pp ../rtl/tests/testcharacter.pp/Character/IsSurrogate
+# test/units/character/tissurrogate.pp ../rtl/tests/testcharacter.pp/Character/IsSurrogate
+
+# test/units/character/tissurrogatepair.pp ../rtl/tests/testcharacter.pp/Character/IsSurrogatePair
+# test/units/character/tissurrogatepair2.pp ../rtl/tests/testcharacter.pp/Character/IsSurrogatePair
+
+# test/units/character/ttolower.pp ../rtl/tests/testcharacter.pp/Character/ToLower
+# test/units/character/ttolower2.pp ../rtl/tests/testcharacter.pp/Character/ToLower
+# test/units/character/ttolower3.pp ../rtl/tests/testcharacter.pp/Character/ToLower
+
+# test/units/character/ttoupper.pp ../rtl/tests/testcharacter.pp/Character/ToUpper
+# test/units/character/ttoupper2.pp ../rtl/tests/testcharacter.pp/Character/ToUpper
+# test/units/character/ttoupper3.pp ../rtl/tests/testcharacter.pp/Character/ToUpper
+
+# test/testv1.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/testv10.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/testv2.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/testv3.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/testv4.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/testv5.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/testv6.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/testv7.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/testv8.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/testv9.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tcustomvariant.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvararrayofintf.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvararrayorder.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvararrayref1.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvararraysize.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvararrbool.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvararrcopyvar.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvararrcreatemem.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarbooldiv.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarchangetmp.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarchangeustr.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarclearbyref.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarclearlocked.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarcmppromo.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarcopybyref.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarcopyinddecimal.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarcurrrange.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvardecimalcopy.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvardimbyref.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvaremptydiv.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvariants.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarnarrow.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarnilref.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarnullcast.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarole64.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarrawbytestr.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarredimbound.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarreflong.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarstream1.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvartodatecustom.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarustrdest.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tvarviaos.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tw24622.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# test/units/variants/tw26370.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw2763.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw3227a.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw3470.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw3494.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw3681.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw3700.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw3833.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw3898.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw3953a.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw3953b.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw4093.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw4487.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw4634.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw4678.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw4704.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw7803.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw7806.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw8055.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw9098.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw9161.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw11033.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw12151.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw13110.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw14536.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw26773.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw38429.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
+# webtbs/tw40624.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 
 # One old test in several new tests: at most one of the lines can be used.
 
@@ -464,3 +590,61 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 
 # webtbs/tw11392.pp ../rtl/tests/testmath.pp/Math/RoundMode/Constants
 # webtbs/tw11392.pp ../rtl/tests/testmath.pp/Math/RoundMode/Round
+
+# test/units/character/tunicodedata1.pp ../rtl/tests/testcharacter.pp/Character/UnicodeData/Properties
+# test/units/character/tunicodedata1.pp ../rtl/tests/testcharacter.pp/Character/UnicodeData/Digest
+
+# test/units/fgl/tfglderef.pp ../rtl/tests/testfgl.pp/FGL/Deref/SetCount
+# test/units/fgl/tfglderef.pp ../rtl/tests/testfgl.pp/FGL/Deref/ManagedList
+# test/units/fgl/tfglderef.pp ../rtl/tests/testfgl.pp/FGL/Deref/ObjectList
+# test/units/fgl/tfglderef.pp ../rtl/tests/testfgl.pp/FGL/Deref/InterfacedList
+# test/units/fgl/tfglderef.pp ../rtl/tests/testfgl.pp/FGL/Deref/Maps
+# test/units/fgl/tfglderef.pp ../rtl/tests/testfgl.pp/FGL/Deref/CustomSubclasses
+
+# test/units/fgl/tsortrange.pp ../rtl/tests/testfgl.pp/FGL/SortRange/Integers
+# test/units/fgl/tsortrange.pp ../rtl/tests/testfgl.pp/FGL/SortRange/Algorithm
+# test/units/fgl/tsortrange.pp ../rtl/tests/testfgl.pp/FGL/SortRange/Strings
+# test/units/fgl/tsortrange.pp ../rtl/tests/testfgl.pp/FGL/SortRange/Objects
+# test/units/fgl/tsortrange.pp ../rtl/tests/testfgl.pp/FGL/SortRange/Interfaces
+# test/units/fgl/tsortrange.pp ../rtl/tests/testfgl.pp/FGL/SortRange/Map
+
+# test/units/sortbase/tsortbase.pp ../rtl/tests/testsortbase.pp/SortBase/Variations
+# test/units/sortbase/tsortbase.pp ../rtl/tests/testsortbase.pp/SortBase/Permutations
+# test/units/sortbase/tsortbase.pp ../rtl/tests/testsortbase.pp/SortBase/LargerSizes
+
+# test/units/strings/tstrings1.pp ../rtl/tests/teststrings.pp/Strings/teststrlen
+# test/units/strings/tstrings1.pp ../rtl/tests/teststrings.pp/Strings/teststrcomp
+# test/units/strings/tstrings1.pp ../rtl/tests/teststrings.pp/Strings/teststrlcomp
+# test/units/strings/tstrings1.pp ../rtl/tests/teststrings.pp/Strings/teststrpas
+# test/units/strings/tstrings1.pp ../rtl/tests/teststrings.pp/Strings/teststrcopy
+# test/units/strings/tstrings1.pp ../rtl/tests/teststrings.pp/Strings/teststrpcopy
+# test/units/strings/tstrings1.pp ../rtl/tests/teststrings.pp/Strings/teststrend
+# test/units/strings/tstrings1.pp ../rtl/tests/teststrings.pp/Strings/teststrscanstrrscan
+# test/units/strings/tstrings1.pp ../rtl/tests/teststrings.pp/Strings/teststrupperstrlower
+
+# test/units/types/tnullptr.pp ../rtl/tests/testtypes.pp/Types/NullPtr/Assign
+# test/units/types/tnullptr.pp ../rtl/tests/testtypes.pp/Types/NullPtr/Compare
+
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestFromInteger
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestFromDouble
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestFromTMyRecord
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestFromTMyPackedRecord
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestFromAnsiChar
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestFromUnicodeChar
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestInToInteger
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestInToDouble
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestInToTMyRecord
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestInToTMyPackedRecord
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestInToAnsiChar
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestInToUnicodeChar
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestFromIntegerOffset
+# test/units/types/ttbitconverter.pp ../rtl/tests/testtypes.pp/Types/Bitconverter/TestInToIntegerOffset
+
+# test/units/types/ttpointf1.pp ../rtl/tests/testtypes.pp/Types/TPointF/Angle_AngleCosine
+# test/units/types/ttpointf1.pp ../rtl/tests/testtypes.pp/Types/TPointF/MidPoint
+# test/units/types/ttpointf1.pp ../rtl/tests/testtypes.pp/Types/TPointF/PointInCircle
+# test/units/types/ttpointf1.pp ../rtl/tests/testtypes.pp/Types/TPointF/Rotate
+# test/units/types/ttpointf1.pp ../rtl/tests/testtypes.pp/Types/TPointF/Reflect
+
+# webtbs/tw40253.pp ../rtl/tests/testfgl.pp/FGL/CapacityLimit
+# webtbs/tw40253.pp ../rtl/tests/testfgl.pp/FGL/GrowToMax
