@@ -40,9 +40,6 @@ uses
 {$IF DEFINED(TEST_TYPES) or DEFINED(TEST_ALL)}
   uttypes,
 {$ENDIF}
-{$IF DEFINED(TEST_TYPINFO) or DEFINED(TEST_ALL)}
-  uttypinfo, utattrs, utcrtti10, utcrtti11, utcrtti12, utcrtti13, utcrtti14,
-{$ENDIF}
 {$IF DEFINED(TEST_FGL) or DEFINED(TEST_ALL)}
   utfgl,
 {$ENDIF}

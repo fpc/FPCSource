@@ -1,28 +1,18 @@
-unit utattrs;
+{ Attributes of fields, properties and methods with each visibility, in classes and records }
+program tcustomattr53;
 
 {$mode objfpc}
 {$ModeSwitch prefixedattributes}
 {$modeswitch advancedrecords}
 
-interface
-
-{$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.PUnit, System.TypInfo;
-{$ELSE FPC_DOTTEDUNITS}
-uses
-  punit, TypInfo;
-{$ENDIF FPC_DOTTEDUNITS}
+  TypInfo, uexrttiutil;
 
 Type
    {$RTTI Explicit Fields[vcPrivate,vcPublic,vcProtected,vcPublished]
                    Properties[vcPrivate,vcPublic,vcProtected,vcPublished]
                    Methods[vcPrivate,vcPublic,vcProtected,vcPublished]
    }
-
-   { TIntAttribute }
-
-   { WeakAttribute }
 
    WeakAttribute = class(TCustomAttribute)
      Constructor Create;
@@ -42,7 +32,6 @@ Type
    My2Attribute = class(TIntAttribute);
    My3Attribute = class(TIntAttribute);
    My4Attribute = class(TIntAttribute);
-
 
    TFieldObject = Class(TObject)
    Private
@@ -97,8 +86,6 @@ Type
      A,B : Integer;
    end;
 
-   { TMethodObject }
-
    TMethodObject = Class(TObject)
    Private
      [my2(2)]
@@ -114,8 +101,6 @@ Type
      Procedure PublishedMethod;
    end;
 
-   { TMethodRecord }
-
    TMethodRecord = Record
    Private
      [my2(2)]
@@ -125,59 +110,41 @@ Type
      Procedure PublicMethod;
    end;
 
-
-implementation
-
-{ WeakAttribute }
-
 constructor WeakAttribute.Create;
 begin
-  // Do nothing
 end;
-
-{ TIntAttribute }
 
 constructor TIntAttribute.Create(aInt: Integer);
 begin
   Fint:=aInt;
 end;
 
-{ TMethodObject }
-
 procedure TMethodObject.PrivateMethod;
 begin
-
 end;
 
 procedure TMethodObject.ProtectedMethod;
 begin
-
 end;
 
 procedure TMethodObject.PublicMethod;
 begin
-
 end;
 
 procedure TMethodObject.PublishedMethod;
 begin
-
 end;
-
-{ TMethodRecord }
 
 procedure TMethodRecord.PrivateMethod;
 begin
-
 end;
 
 procedure TMethodRecord.PublicMethod;
 begin
-
 end;
 
 
-Function TestClassPrivateFieldAttributes: TTestString;
+procedure TestClassPrivateFieldAttributes;
 
 var
   info : PExtendedFieldInfoTable;
@@ -187,8 +154,6 @@ var
   M2 : My2Attribute absolute O;
 
 begin
-  Result:='';
-  // Private Field
   aCount:=GetFieldInfos(PTypeInfo(TFieldObject.ClassInfo),Nil,[vcPrivate]);
   AssertEquals('Field count',1,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -203,7 +168,7 @@ begin
     AssertEquals('Attribute 2 name','My2Attribute',Fld^.AttributeTable^.AttributesList[2].AttrType^^.Name);
     O:=GetAttribute(Fld^.AttributeTable,2);
     AssertNotNull('Attribute class ',O);
-    AssertEquals('Attribute class ',O.ClassType,My2Attribute);
+    AssertSame('Attribute class ',My2Attribute,O.ClassType);
     AssertEquals('Attribute value ',2,M2.FInt);
   Finally
     M2.Free;
@@ -211,7 +176,8 @@ begin
   end;
 end;
 
-Function TestClassProtectedFieldAttributes: TTestString;
+
+procedure TestClassProtectedFieldAttributes;
 
 var
   info : PExtendedFieldInfoTable;
@@ -221,8 +187,6 @@ var
   M2 : My2Attribute absolute O;
 
 begin
-  Result:='';
-  // Protected Field
   aCount:=GetFieldInfos(PTypeInfo(TFieldObject.ClassInfo),Nil,[vcProtected]);
   AssertEquals('Field count',1,aCount);
   M2:=Nil;
@@ -236,7 +200,7 @@ begin
     AssertEquals('Attribute 1 name','My2Attribute',Fld^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Fld^.AttributeTable,0);
     AssertNotNull('Attribute class ',O);
-    AssertEquals('Attribute class ',O.ClassType,My2Attribute);
+    AssertSame('Attribute class ',My2Attribute,O.ClassType);
     AssertEquals('Attribute value ',3,M2.FInt);
   Finally
     M2.Free;
@@ -244,7 +208,8 @@ begin
   end;
 end;
 
-Function TestClassPublicFieldAttributes: TTestString;
+
+procedure TestClassPublicFieldAttributes;
 
 var
   info : PExtendedFieldInfoTable;
@@ -254,8 +219,6 @@ var
   M3 : My3Attribute absolute O;
 
 begin
-  Result:='';
-  // Public Field
   aCount:=GetFieldInfos(PTypeInfo(TFieldObject.ClassInfo),Nil,[vcPublic]);
   AssertEquals('Field count',3,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -269,7 +232,7 @@ begin
     AssertEquals('Attribute 1 name','My3Attribute',Fld^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Fld^.AttributeTable,0);
     AssertNotNull('Attribute class ',O);
-    AssertEquals('Attribute class ',O.ClassType,My3Attribute);
+    AssertSame('Attribute class ',My3Attribute,O.ClassType);
     AssertEquals('Attribute value ',4,M3.FInt);
     // A
     Fld:=Info^[1];
@@ -280,7 +243,7 @@ begin
     AssertEquals('A: Attribute 1 name','My3Attribute',Fld^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Fld^.AttributeTable,0);
     AssertNotNull('A: Attribute class ',O);
-    AssertEquals('A: Attribute class ',O.ClassType,My3Attribute);
+    AssertSame('A: Attribute class ',My3Attribute,O.ClassType);
     AssertEquals('A: Attribute value ',4,M3.FInt);
     // B
     Fld:=Info^[2];
@@ -291,7 +254,7 @@ begin
     AssertEquals('B: Attribute 1 name','My3Attribute',Fld^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Fld^.AttributeTable,0);
     AssertNotNull('B: Attribute class ',O);
-    AssertEquals('B: Attribute class ',O.ClassType,My3Attribute);
+    AssertSame('B: Attribute class ',My3Attribute,O.ClassType);
     AssertEquals('B: Attribute value ',4,M3.FInt);
 
   finally
@@ -300,7 +263,8 @@ begin
   end;
 end;
 
-Function TestClassPrivatePropertyAttributes: TTestString;
+
+procedure TestClassPrivatePropertyAttributes;
 
 var
   info : PPropListEx;
@@ -311,8 +275,6 @@ var
   M2 : My2Attribute absolute O;
 
 begin
-  Result:='';
-  // Private Field
   aCount:=GetPropInfosEx(PTypeInfo(TPropertyObject.ClassInfo),Nil,[vcPrivate]);
   AssertEquals('Property count',1,aCount);
   M2:=Nil;
@@ -331,7 +293,7 @@ begin
     AssertEquals('Attribute 2 name','My2Attribute',Prop^.AttributeTable^.AttributesList[2].AttrType^^.Name);
     O:=GetAttribute(Prop^.AttributeTable,2);
     AssertNotNull('Attribute class ',O);
-    AssertEquals('Attribute class ',O.ClassType,My2Attribute);
+    AssertSame('Attribute class ',My2Attribute,O.ClassType);
     AssertEquals('Attribute value ',2,M2.FInt);
   Finally
     M2.Free;
@@ -339,7 +301,8 @@ begin
   end;
 end;
 
-Function TestClassProtectedPropertyAttributes: TTestString;
+
+procedure TestClassProtectedPropertyAttributes;
 
 var
   info : PPropListEx;
@@ -350,8 +313,6 @@ var
   M2 : My2Attribute absolute O;
 
 begin
-  Result:='';
-  // Protected Field
   aCount:=GetPropInfosEx(PTypeInfo(TPropertyObject.ClassInfo),nil,[vcProtected]);
   AssertEquals('Field count',1,aCount);
   M2:=Nil;
@@ -367,14 +328,15 @@ begin
     AssertEquals('Attribute 1 name','My2Attribute',Prop^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Prop^.AttributeTable,0);
     AssertNotNull('Attribute class ',O);
-    AssertEquals('Attribute class ',O.ClassType,My2Attribute);
+    AssertSame('Attribute class ',My2Attribute,O.ClassType);
     AssertEquals('Attribute value ',3,M2.FInt);
   Finally
     M2.Free;
   end;
 end;
 
-Function TestClassPublicPropertyAttributes: TTestString;
+
+procedure TestClassPublicPropertyAttributes;
 
 var
   info : PPropListEx;
@@ -385,8 +347,6 @@ var
   M3 : My3Attribute absolute O;
 
 begin
-  Result:='';
-  // Public Field
   aCount:=GetPropInfosEx(PTypeInfo(TPropertyObject.ClassInfo),Nil,[vcPublic]);
   AssertEquals('Field count',1,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -401,7 +361,7 @@ begin
     AssertEquals('Attribute 1 name','My3Attribute',Prop^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Prop^.AttributeTable,0);
     AssertNotNull('Attribute class ',O);
-    AssertEquals('Attribute class ',O.ClassType,My3Attribute);
+    AssertSame('Attribute class ',My3Attribute,O.ClassType);
     AssertEquals('Attribute value ',4,M3.FInt);
   Finally
     M3.Free;
@@ -409,7 +369,8 @@ begin
   end;
 end;
 
-Function TestClassPublishedPropertyAttributes: TTestString;
+
+procedure TestClassPublishedPropertyAttributes;
 
 var
   info : PPropListEx;
@@ -420,8 +381,6 @@ var
   M3 : My3Attribute absolute O;
 
 begin
-  Result:='';
-  // Public Field
   aCount:=GetPropInfosEx(PTypeInfo(TPropertyObject.ClassInfo),Nil,[vcPublished]);
   AssertEquals('Field count',1,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -436,7 +395,7 @@ begin
     AssertEquals('Attribute 1 name','My3Attribute',Prop^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Prop^.AttributeTable,0);
     AssertNotNull('Attribute class ',O);
-    AssertEquals('Attribute class ',O.ClassType,My3Attribute);
+    AssertSame('Attribute class ',My3Attribute,O.ClassType);
     AssertEquals('Attribute value ',5,M3.FInt);
   Finally
     M3.Free;
@@ -444,7 +403,8 @@ begin
   end;
 end;
 
-Function TestRecordPrivateFieldAttributes: TTestString;
+
+procedure TestRecordPrivateFieldAttributes;
 
 var
   info : PExtendedFieldInfoTable;
@@ -454,8 +414,6 @@ var
   M2 : My2Attribute absolute O;
 
 begin
-  Result:='';
-  // Private Field
   aCount:=GetFieldInfos(PTypeInfo(TypeInfo(TFieldRecord)),Nil,[vcPrivate]);
   AssertEquals('Field count',1,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -470,7 +428,7 @@ begin
     AssertEquals('Attribute 2 name','My2Attribute',Fld^.AttributeTable^.AttributesList[2].AttrType^^.Name);
     O:=GetAttribute(Fld^.AttributeTable,2);
     AssertNotNull('Attribute class ',O);
-    AssertEquals('Attribute class ',O.ClassType,My2Attribute);
+    AssertSame('Attribute class ',My2Attribute,O.ClassType);
     AssertEquals('Attribute value ',2,M2.FInt);
   Finally
     M2.Free;
@@ -478,7 +436,8 @@ begin
   end;
 end;
 
-Function TestRecordPublicFieldAttributes: TTestString;
+
+procedure TestRecordPublicFieldAttributes;
 
 var
   info : PExtendedFieldInfoTable;
@@ -488,8 +447,6 @@ var
   M3 : My3Attribute absolute O;
 
 begin
-  Result:='';
-  // Public Field
   aCount:=GetFieldInfos(PTypeInfo(TypeInfo(TFieldRecord)),Nil,[vcPublic]);
   AssertEquals('Field count',3,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -504,7 +461,7 @@ begin
     AssertEquals('PublicField: Attribute 1 name','My3Attribute',Fld^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Fld^.AttributeTable,0);
     AssertNotNull('PublicField: Attribute class ',O);
-    AssertEquals('PublicField: Attribute class ',O.ClassType,My3Attribute);
+    AssertSame('PublicField: Attribute class ',My3Attribute,O.ClassType);
     AssertEquals('PublicField: Attribute value ',3,M3.FInt);
     // A
     Fld:=Info^[1];
@@ -515,7 +472,7 @@ begin
     AssertEquals('A: Attribute 1 name','My3Attribute',Fld^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Fld^.AttributeTable,0);
     AssertNotNull('A: Attribute class ',O);
-    AssertEquals('A: Attribute class ',O.ClassType,My3Attribute);
+    AssertSame('A: Attribute class ',My3Attribute,O.ClassType);
     AssertEquals('A: Attribute value ',4,M3.FInt);
     // B
     Fld:=Info^[2];
@@ -526,7 +483,7 @@ begin
     AssertEquals('B: Attribute 1 name','My3Attribute',Fld^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Fld^.AttributeTable,0);
     AssertNotNull('B: Attribute class ',O);
-    AssertEquals('B: Attribute class ',O.ClassType,My3Attribute);
+    AssertSame('B: Attribute class ',My3Attribute,O.ClassType);
     AssertEquals('B: Attribute value ',4,M3.FInt);
   finally
     M3.Free;
@@ -534,7 +491,8 @@ begin
   end;
 end;
 
-Function TestClassPrivateMethodAttributes : TTestString;
+
+procedure TestClassPrivateMethodAttributes;
 
 var
   info : PExtendedMethodInfoTable;
@@ -544,8 +502,6 @@ var
   M2 : My2Attribute absolute O;
 
 begin
-  Result:='';
-  // Public Method
   aCount:=GetMethodInfos(PTypeInfo(TypeInfo(TMethodObject)),PExtendedMethodInfoTable(Nil),[vcPrivate]);
   AssertEquals('Method count',1,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -560,16 +516,16 @@ begin
     AssertEquals('PrivateMethod: Attribute 1 name','My2Attribute',Method^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Method^.AttributeTable,0);
     AssertNotNull('PrivateMethod: Attribute class ',O);
-    AssertEquals('PrivateMethod: Attribute class ',O.ClassType,My2Attribute);
+    AssertSame('PrivateMethod: Attribute class ',My2Attribute,O.ClassType);
     AssertEquals('PrivateMethod: Attribute value ',2,M2.Int);
-
-  Finally
+  finally
     FreeMem(Info);
     M2.Free;
   end;
 end;
 
-Function TestClassProtectedMethodAttributes : TTestString;
+
+procedure TestClassProtectedMethodAttributes;
 
 var
   info : PExtendedMethodInfoTable;
@@ -579,8 +535,6 @@ var
   M3 : MyAttribute absolute O;
 
 begin
-  Result:='';
-  // Public Method
   aCount:=GetMethodInfos(PTypeInfo(TypeInfo(TMethodObject)),PExtendedMethodInfoTable(Nil),[vcProtected]);
   AssertEquals('Method count',1,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -595,18 +549,16 @@ begin
     AssertEquals('ProtectedMethod: Attribute 1 name','My3Attribute',Method^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Method^.AttributeTable,0);
     AssertNotNull('ProtectedMethod: Attribute class ',O);
-    AssertEquals('ProtectedMethod: Attribute class ',O.ClassType,My3Attribute);
+    AssertSame('ProtectedMethod: Attribute class ',My3Attribute,O.ClassType);
     AssertEquals('ProtectedMethod: Attribute value ',3,M3.Int);
-
-  Finally
+  finally
     FreeMem(Info);
     M3.Free;
   end;
 end;
 
 
-
-Function TestClassPublicMethodAttributes : TTestString;
+procedure TestClassPublicMethodAttributes;
 
 var
   info : PExtendedMethodInfoTable;
@@ -616,8 +568,6 @@ var
   M : MyAttribute absolute O;
 
 begin
-  Result:='';
-  // Public Method
   aCount:=GetMethodInfos(PTypeInfo(TypeInfo(TMethodObject)),PExtendedMethodInfoTable(Nil),[vcPublic]);
   AssertEquals('Method count',1,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -632,16 +582,16 @@ begin
     AssertEquals('PublicMethod: Attribute 1 name','MyAttribute',Method^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Method^.AttributeTable,0);
     AssertNotNull('PublicMethod: Attribute class ',O);
-    AssertEquals('PublicMethod: Attribute class ',O.ClassType,MyAttribute);
+    AssertSame('PublicMethod: Attribute class ',MyAttribute,O.ClassType);
     AssertEquals('PublicMethod: Attribute value ',1,M.Int);
-
-  Finally
+  finally
     FreeMem(Info);
     M.Free;
   end;
 end;
 
-Function TestClassPublishedMethodAttributes : TTestString;
+
+procedure TestClassPublishedMethodAttributes;
 
 var
   info : PExtendedMethodInfoTable;
@@ -651,8 +601,6 @@ var
   M3 : MyAttribute absolute O;
 
 begin
-  Result:='';
-  // Public Method
   aCount:=GetMethodInfos(PTypeInfo(TypeInfo(TMethodObject)),PExtendedMethodInfoTable(Nil),[vcPublished]);
   AssertEquals('Method count',1,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -667,16 +615,16 @@ begin
     AssertEquals('PublishedMethod: Attribute 1 name','My3Attribute',Method^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Method^.AttributeTable,0);
     AssertNotNull('PublishedMethod: Attribute class ',O);
-    AssertEquals('PublishedMethod: Attribute class ',O.ClassType,My3Attribute);
+    AssertSame('PublishedMethod: Attribute class ',My3Attribute,O.ClassType);
     AssertEquals('PublishedMethod: Attribute value ',4,M3.Int);
-
-  Finally
+  finally
     FreeMem(Info);
     M3.Free;
   end;
 end;
 
-Function TestRecordPrivateMethodAttributes : TTestString;
+
+procedure TestRecordPrivateMethodAttributes;
 
 var
   info : PRecordMethodInfoTable;
@@ -686,8 +634,6 @@ var
   M2 : My2Attribute absolute O;
 
 begin
-  Result:='';
-  // Public Method
   aCount:=GetMethodInfos(PTypeInfo(TypeInfo(TMethodRecord)),PRecordMethodInfoTable(Nil),[vcPrivate]);
   AssertEquals('Method count',1,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -702,17 +648,16 @@ begin
     AssertEquals('PrivateMethod: Attribute 1 name','My2Attribute',Method^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Method^.AttributeTable,0);
     AssertNotNull('PrivateMethod: Attribute class ',O);
-    AssertEquals('PrivateMethod: Attribute class ',O.ClassType,My2Attribute);
+    AssertSame('PrivateMethod: Attribute class ',My2Attribute,O.ClassType);
     AssertEquals('PrivateMethod: Attribute value ',2,M2.Int);
-
-  Finally
+  finally
     FreeMem(Info);
     M2.Free;
   end;
 end;
 
 
-Function TestRecordPublicMethodAttributes : TTestString;
+procedure TestRecordPublicMethodAttributes;
 
 var
   info : PRecordMethodInfoTable;
@@ -722,8 +667,6 @@ var
   M : MyAttribute absolute O;
 
 begin
-  Result:='';
-  // Public Method
   aCount:=GetMethodInfos(PTypeInfo(TypeInfo(TMethodRecord)),PRecordMethodInfoTable(Nil),[vcPublic]);
   AssertEquals('Method count',1,aCount);
   GetMem(Info,aCount*SizeOf(Pointer));
@@ -738,46 +681,29 @@ begin
     AssertEquals('PublicMethod: Attribute 1 name','MyAttribute',Method^.AttributeTable^.AttributesList[0].AttrType^^.Name);
     O:=GetAttribute(Method^.AttributeTable,0);
     AssertNotNull('PublicMethod: Attribute class ',O);
-    AssertEquals('PublicMethod: Attribute class ',O.ClassType,MyAttribute);
+    AssertSame('PublicMethod: Attribute class ',MyAttribute,O.ClassType);
     AssertEquals('PublicMethod: Attribute value ',1,M.Int);
-
-  Finally
+  finally
     FreeMem(Info);
     M.Free;
   end;
 end;
 
 
-procedure registertests;
-
-var
-  P : PSuite;
-
-  Procedure Add(aName : TTestString; aRun : TTestRun);
-
-  begin
-    AddTest(aName,aRun,P);
-  end;
-
 begin
-  P:=AddSuite('Attributes',Psuite(Nil));
-  Add('TestClassPrivateFieldAttributes',@TestClassPrivateFieldAttributes);
-  Add('TestClassProtectedFieldAttributes',@TestClassProtectedFieldAttributes);
-  Add('TestClassPublicFieldAttributes',@TestClassPublicFieldAttributes);
-  Add('TestClassPrivatePropertyAttributes',@TestClassPrivatePropertyAttributes);
-  Add('TestClassProtectedPropertyAttributes',@TestClassProtectedPropertyAttributes);
-  Add('TestClassPublicPropertyAttributes',@TestClassPublicPropertyAttributes);
-  Add('TestClassPublishedPropertyAttributes',@TestClassPublishedPropertyAttributes);
-  Add('TestClassPrivateMethodAttributes',@TestClassPrivateMethodAttributes);
-  Add('TestClassProtectedMethodAttributes',@TestClassProtectedMethodAttributes);
-  Add('TestClassPublicMethodAttributes',@TestClassPublicMethodAttributes);
-  Add('TestClassPublishedMethodAttributes',@TestClassPublishedMethodAttributes);
-  Add('TestRecordPrivateFieldAttributes',@TestRecordPrivateFieldAttributes);
-  Add('TestRecordPublicFieldAttributes',@TestRecordPublicFieldAttributes);
-  Add('TestRecordPrivateMethodAttributes',@TestRecordPrivateMethodAttributes);
-  Add('TestRecordPublicMethodAttributes',@TestRecordPublicMethodAttributes);
-end;
-
-initialization
-  RegisterTests;
+  TestClassPrivateFieldAttributes;
+  TestClassProtectedFieldAttributes;
+  TestClassPublicFieldAttributes;
+  TestClassPrivatePropertyAttributes;
+  TestClassProtectedPropertyAttributes;
+  TestClassPublicPropertyAttributes;
+  TestClassPublishedPropertyAttributes;
+  TestRecordPrivateFieldAttributes;
+  TestRecordPublicFieldAttributes;
+  TestClassPrivateMethodAttributes;
+  TestClassProtectedMethodAttributes;
+  TestClassPublicMethodAttributes;
+  TestClassPublishedMethodAttributes;
+  TestRecordPrivateMethodAttributes;
+  TestRecordPublicMethodAttributes;
 end.

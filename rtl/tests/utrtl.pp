@@ -21,9 +21,6 @@ Function SysUtilsTest(Const ATestName : ShortString; ARun : TTestRun) : PTest;
 Function SysUtilsTest(Const ATestName : ShortString; ARun : TTestRunProc) : PTest;
 // Adds a test to the Dos suite
 Function DosTest(Const ATestName : ShortString; ARun : TTestRun) : PTest;
-// Adds a test to the RTTI suite
-Function RTTITest(Const ATestName : ShortString; ARun : TTestRun) : PTest;
-Function RTTITest(Const ATestName : ShortString; ARun : TTestRunProc) : PTest;
 // Value of the debug setting in punit.cfg
 Function ShowDebugOutput : Boolean;
 
@@ -122,20 +119,6 @@ Function DosTest(Const ATestName : ShortString; ARun : TTestRun) : PTest;
 
 begin
   Result:=AddTest(ATestName,ARun,EnsureSuite('Dos'));
-end;
-
-
-Function RTTITest(Const ATestName : ShortString; ARun : TTestRun) : PTest;
-
-begin
-  Result:=AddTest(ATestName,ARun,EnsureSuite('RTTI'));
-end;
-
-
-Function RTTITest(Const ATestName : ShortString; ARun : TTestRunProc) : PTest;
-
-begin
-  Result:=AddTest(ATestName,ARun,EnsureSuite('RTTI'));
 end;
 
 

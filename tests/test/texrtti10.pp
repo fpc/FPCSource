@@ -67,6 +67,15 @@ Type
     Procedure PublishedMethodC; virtual; abstract;
   end;
 
+  { TSingleMethodClassRTTI }
+  TSingleMethod = Procedure of object;
+
+  TSingleMethodClassRTTI = Class (TObject)
+  public
+    Called : Boolean;
+    Procedure SingleMethodA;
+  end;
+
 (*
   // No published section
 
@@ -340,10 +349,43 @@ begin
 end;
 *)
 
+procedure TSingleMethodClassRTTI.SingleMethodA;
+begin
+  Called:=True;
+end;
+
+
+Procedure TestClassMethodAddress;
+
+Var
+  A : PExtendedMethodInfoTable;
+  aCount : Integer;
+  PMethod : CodePointer;
+  Instance :TSingleMethodClassRTTI;
+  cMethod,aMethod : TMethod;
+  M : TSingleMethod;
+
+begin
+  aCount:=GetMethodList(TSingleMethodClassRTTI,A,[]);
+  AssertEquals('Count',1, aCount);
+  CheckMethod('Method info',0, A^[0],'SingleMethodA',vcPublic);
+  PMethod:=A^[0]^.CodeAddress;
+  Instance:=TSingleMethodClassRTTI.Create;
+  aMethod:=TMethod(@Instance.SingleMethodA);
+  AssertSame('Correct pointer',aMethod.Code,PMethod);
+  cMethod.Code:=PMethod;
+  cMethod.Data:=Instance;
+  M:=TSingleMethod(cMethod);
+  M();
+  AssertEquals('Method called correctly',True,Instance.Called);
+end;
+
+
 begin
   TestProperties;
   TestClassFields;
   TestClassMethods;
+  TestClassMethodAddress;
   // TestClassMethods2;
 end.
 
