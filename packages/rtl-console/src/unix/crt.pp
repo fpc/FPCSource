@@ -589,8 +589,10 @@ Procedure GotoXy(X: tcrtcoord; Y: tcrtcoord);
   Go to coordinates X,Y in the current window.
 }
 Begin
-  If (X>0) and (X<=WindMaxX- WindMinX+1) and
-     (Y>0) and (Y<=WindMaxY-WindMinY+1) Then
+  { X and Y are 1..255, so X>0 would be folded to true; compare them as
+    bytes, so that a 0 passed without range checking is ignored }
+  If (Byte(X)>0) and (X<=WindMaxX- WindMinX+1) and
+     (Byte(Y)>0) and (Y<=WindMaxY-WindMinY+1) Then
    Begin
      Inc(X,WindMinX-1);
      Inc(Y,WindMinY-1);
