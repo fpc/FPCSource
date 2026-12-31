@@ -22,6 +22,13 @@ test/units/classes/tstrlonchange.pp ../rtl/tests/testclasses.pp/Classes/OnChange
 test/units/classes/tthreadfinished.pp ../rtl/tests/testclasses.pp/Classes/Threads/Finished
 test/units/classes/ttlist.pp ../rtl/tests/testclasses.pp/Classes/ListSort
 test/units/classes/tvclcomobject.pp ../rtl/tests/testclasses.pp/Classes/Testvclcomobject
+test/units/dos/tbreak.pp ../rtl/tests/testdos.pp/Dos/CBreak
+test/units/dos/tdisk.pp ../rtl/tests/testdos.pp/Dos/Disk
+test/units/dos/tenv.pp ../rtl/tests/testdos.pp/Dos/TestEnvCount
+test/units/dos/tfsearch.pp ../rtl/tests/testdos.pp/Dos/TestFSearch
+test/units/dos/tfsrch2.pp ../rtl/tests/testdos.pp/Dos/TestFSearchMask
+test/units/dos/tverify.pp ../rtl/tests/testdos.pp/Dos/TestVerify
+test/units/dos/tversion.pp ../rtl/tests/testdos.pp/Dos/DosVersion
 test/units/math/tarithexceptaddr.pp ../rtl/tests/testmath.pp/Math/Exceptions/Address
 test/units/math/tarsinh.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArSinHArCosH
 test/units/math/tartanh.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArTanHLnXP1
@@ -92,6 +99,7 @@ test/units/sysutils/tw37374.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatFloat
 test/units/types/ttscoped.pp ../rtl/tests/testtypes.pp/Types/Scoped
 webtbs/tw0803.pp ../rtl/tests/testclasses.pp/Classes/Streams/OpenMissingFile
 webtbs/tw0877.pp ../rtl/tests/testclasses.pp/Classes/ListIndexError
+webtbs/tw1081.pp ../rtl/tests/testdos.pp/Dos/Files/FindAll
 webtbs/tw1450.pp ../rtl/tests/testclasses.pp/Classes/ReadSimpleCommatext
 webtbs/tw1479.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameFileSearch
 webtbs/tw1489.pp ../rtl/tests/testclasses.pp/Classes/WriteSimpleCommatext
@@ -396,6 +404,12 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 # webtbs/tw41074.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 # webtbs/tw41526.pp ../packages/rtl-objpas/tests/testrunner.rtlobjpas.pp
 
+# test/units/dos/tfexpand.pp ../rtl/tests/testdos.pp/Dos/DosFExpand
+# webtbs/tw1964.pp ../rtl/tests/testdos.pp/Dos/DosFExpand
+
+# webtbs/tw0902.pp ../rtl/tests/testdos.pp/Dos/TestFSearchCurrentDir
+# webtbs/tw1092.pp ../rtl/tests/testdos.pp/Dos/TestFSearchCurrentDir
+
 # One old test in several new tests: at most one of the lines can be used.
 
 # test/units/sysutils/tastrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/testAnsiCompareStr
@@ -660,3 +674,44 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 
 # webtbs/tw40253.pp ../rtl/tests/testfgl.pp/FGL/CapacityLimit
 # webtbs/tw40253.pp ../rtl/tests/testfgl.pp/FGL/GrowToMax
+
+# test/units/dos/tdos.pp ../rtl/tests/testdos.pp/Dos/DosVersion
+# test/units/dos/tdos.pp ../rtl/tests/testdos.pp/Dos/GetDate
+# test/units/dos/tdos.pp ../rtl/tests/testdos.pp/Dos/GetTime
+# test/units/dos/tdos.pp ../rtl/tests/testdos.pp/Dos/PackTime
+# test/units/dos/tdos.pp ../rtl/tests/testdos.pp/Dos/TestGetEnv
+# test/units/dos/tdos.pp ../rtl/tests/testdos.pp/Dos/Exec
+# test/units/dos/tdos.pp ../rtl/tests/testdos.pp/Dos/Disk
+# test/units/dos/tdos.pp ../rtl/tests/testdos.pp/Dos/FSplit
+# test/units/dos/tdos.pp ../rtl/tests/testdos.pp/Dos/DosFExpand
+# test/units/dos/tdos.pp ../rtl/tests/testdos.pp/Dos/Files/FindAll
+
+# test/units/dos/tdos2.pp ../rtl/tests/testdos.pp/Dos/GetDate
+# test/units/dos/tdos2.pp ../rtl/tests/testdos.pp/Dos/GetTime
+# test/units/dos/tdos2.pp ../rtl/tests/testdos.pp/Dos/Files/FTime
+# test/units/dos/tdos2.pp ../rtl/tests/testdos.pp/Dos/Files/FindMissing
+# test/units/dos/tdos2.pp ../rtl/tests/testdos.pp/Dos/Files/FindFile
+# test/units/dos/tdos2.pp ../rtl/tests/testdos.pp/Dos/Files/FindAll
+# test/units/dos/tdos2.pp ../rtl/tests/testdos.pp/Dos/FSplit
+
+# test/units/dos/tfattr.pp ../rtl/tests/testdos.pp/Dos/Fattr/testfattr1
+# test/units/dos/tfattr.pp ../rtl/tests/testdos.pp/Dos/Fattr/testfattr
+
+# test/units/dos/tidos.pp ../rtl/tests/testdos.pp/Dos/DosVersion
+# test/units/dos/tidos.pp ../rtl/tests/testdos.pp/Dos/GetDate
+# test/units/dos/tidos.pp ../rtl/tests/testdos.pp/Dos/GetTime
+# test/units/dos/tidos.pp ../rtl/tests/testdos.pp/Dos/PackTime
+# test/units/dos/tidos.pp ../rtl/tests/testdos.pp/Dos/TestGetEnv
+# test/units/dos/tidos.pp ../rtl/tests/testdos.pp/Dos/Exec
+# test/units/dos/tidos.pp ../rtl/tests/testdos.pp/Dos/Disk
+# test/units/dos/tidos.pp ../rtl/tests/testdos.pp/Dos/FSplit
+# test/units/dos/tidos.pp ../rtl/tests/testdos.pp/Dos/DosFExpand
+# test/units/dos/tidos.pp ../rtl/tests/testdos.pp/Dos/Files/FindAll
+
+# test/units/dos/tidos2.pp ../rtl/tests/testdos.pp/Dos/GetDate
+# test/units/dos/tidos2.pp ../rtl/tests/testdos.pp/Dos/GetTime
+# test/units/dos/tidos2.pp ../rtl/tests/testdos.pp/Dos/Files/FTime
+# test/units/dos/tidos2.pp ../rtl/tests/testdos.pp/Dos/Files/FindMissing
+# test/units/dos/tidos2.pp ../rtl/tests/testdos.pp/Dos/Files/FindFile
+# test/units/dos/tidos2.pp ../rtl/tests/testdos.pp/Dos/Files/FindAll
+# test/units/dos/tidos2.pp ../rtl/tests/testdos.pp/Dos/FSplit
