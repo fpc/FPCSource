@@ -468,31 +468,67 @@ begin
 end;
 
 
-// InitFormatSettingsHook: the format settings of a libc locale, the thread locale is restored afterwards.
+// The format settings of a libc locale, which is freed; the thread locale is restored afterwards.
+procedure GetFormatSettingsOf(aLocale: TLocale_t; out aSettings: TFormatSettings);
+
+var
+  lOldLocale: TLocale_t;
+
+begin
+  lOldLocale:=uselocale(aLocale);
+  try
+    GetFormatSettings(aSettings);
+  finally
+    uselocale(lOldLocale);
+    freelocale(aLocale);
+  end;
+end;
+
+
+// InitFormatSettingsHook: the format settings of a libc locale.
 procedure CInitFormatSettings(const aLocale: RTLString; var aSettings: TFormatSettings);
 
 var
-  lLocale, lOldLocale: TLocale_t;
+  lLocale: TLocale_t;
 
 begin
   lLocale:=NewLocaleForName(aLocale);
   if lLocale=nil then
     raise EArgumentException.CreateFmt(SUnknownLocaleName,[aLocale]);
   aSettings:=TFormatSettings.Invariant;
-  lOldLocale:=uselocale(lLocale);
-  try
-    GetFormatSettings(aSettings);
-  finally
-    uselocale(lOldLocale);
-    freelocale(lLocale);
-  end;
+  GetFormatSettingsOf(lLocale,aSettings);
 end;
 {$endif HAS_NEWLOCALE}
 
 
-initialization
-  setlocale(__LC_ALL,'');
+procedure InitDefaultFormatSettings;
+
+{$ifdef HAS_NEWLOCALE}
+var
+  lLocale: TLocale_t;
+{$endif HAS_NEWLOCALE}
+
+begin
+{$ifdef HAS_NEWLOCALE}
+  { a library does not change the locale of the program that loads it }
+  if IsLibrary then
+    begin
+    lLocale:=newlocale(LC_ALL_MASK,'',nil);
+    if assigned(lLocale) then
+      begin
+      GetFormatSettingsOf(lLocale,DefaultFormatSettings);
+      exit;
+      end;
+    end
+  else
+{$endif HAS_NEWLOCALE}
+    setlocale(__LC_ALL,'');
   GetFormatSettings(DefaultFormatSettings);
+end;
+
+
+initialization
+  InitDefaultFormatSettings;
 {$ifdef HAS_NEWLOCALE}
   InitFormatSettingsHook:=@CInitFormatSettings;
 {$endif HAS_NEWLOCALE}

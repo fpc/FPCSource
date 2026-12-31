@@ -128,6 +128,12 @@ function setlocale(category: cint; locale: PAnsiChar): PAnsiChar; cdecl; externa
 {$else}
 function setlocale(category: cint; locale: PAnsiChar): PAnsiChar; cdecl; external clib name 'setlocale';
 {$endif}
+{$if defined(linux) or defined(darwin) or defined(freebsd)}
+  {$define HAS_USELOCALE}
+function newlocale(category_mask: cint; locale: PAnsiChar; base: pointer): pointer; cdecl; external clib name 'newlocale';
+function uselocale(newloc: pointer): pointer; cdecl; external clib name 'uselocale';
+procedure freelocale(locobj: pointer); cdecl; external clib name 'freelocale';
+{$endif}
 {$if not(defined(beos) and not defined(haiku))}
 function mbrtowc(pwc: pwchar_t; const s: PAnsiChar; n: size_t; ps: pmbstate_t): size_t; cdecl; external clib name 'mbrtowc';
 function wcrtomb(s: PAnsiChar; wc: wchar_t; ps: pmbstate_t): size_t; cdecl; external clib name 'wcrtomb';
@@ -190,6 +196,11 @@ const
 {$error lookup the value of CODESET in /usr/include/langinfo.h, and the value of LC_ALL in /usr/include/locale.h for your OS }
 // and while doing it, check if iconv is in libc, and if the symbols are prefixed with iconv_ or libiconv_
 {$endif}
+
+{$ifdef HAS_USELOCALE}
+  { LC_CTYPE_MASK and LC_COLLATE_MASK }
+  LC_TEXT_MASK = {$ifdef linux}1 or 8{$else}2 or 1{$endif};
+{$endif HAS_USELOCALE}
 
 { unicode encoding name }
 {$ifdef FPC_LITTLE_ENDIAN}
@@ -267,6 +278,30 @@ threadvar
     is not a threadvar and we can't automatically change this in all
     threads }
   current_DefaultSystemCodePage: TSystemCodePage;
+
+
+{ the locale of the user, if the locale of the process has to stay as it is }
+var
+  userlocale: pointer;
+
+{ Makes userlocale the locale of this thread for the following calls of the C library }
+function enterlocale: pointer; inline;
+begin
+  enterlocale:=nil;
+{$ifdef HAS_USELOCALE}
+  if assigned(userlocale) then
+    enterlocale:=uselocale(userlocale);
+{$endif HAS_USELOCALE}
+end;
+
+
+procedure leavelocale(oldlocale: pointer); inline;
+begin
+{$ifdef HAS_USELOCALE}
+  if assigned(oldlocale) then
+    uselocale(oldlocale);
+{$endif HAS_USELOCALE}
+end;
 
 
 procedure InitThread;
@@ -452,6 +487,19 @@ procedure Wide2AnsiMove(source:pwidechar; var dest:RawByteString; cp:TSystemCode
     intermediate: rawbytestring;
 {$endif aix}
 
+  { the transliteration of the C library depends on the locale }
+  function convert(inbuf: PPAnsiChar; inleft: psize_t; out error: longint): boolean;
+    var
+      oldlocale: pointer;
+    begin
+      oldlocale:=enterlocale;
+      convert:=iconv(use_iconv,inbuf,inleft,@destpos,@outleft)<>size_t(-1);
+      error:=0;
+      if not convert then
+        error:=fpgetCerrno;
+      leavelocale(oldlocale);
+    end;
+
   procedure extend;
     begin
       outoffset:=destpos-PAnsiChar(dest);
@@ -466,9 +514,11 @@ procedure Wide2AnsiMove(source:pwidechar; var dest:RawByteString; cp:TSystemCode
   { writes the shift sequence that returns a stateful encoding to its initial
     state }
   procedure finishstate;
+    var
+      error: longint;
     begin
-      while iconv(use_iconv,nil,nil,@destpos,@outleft)=size_t(-1) do
-        if fpgetCerrno=ESysE2BIG then
+      while not convert(nil,nil,error) do
+        if error=ESysE2BIG then
           extend
         else
           runerror(231);
@@ -524,9 +574,8 @@ procedure Wide2AnsiMove(source:pwidechar; var dest:RawByteString; cp:TSystemCode
     srcpos:=source;
     destpos:=PAnsiChar(dest);
     outleft:=outlength;
-    while iconv(use_iconv,PPAnsiChar(@srcpos),@srclen,@destpos,@outleft)=size_t(-1) do
+    while not convert(PPAnsiChar(@srcpos),@srclen,err) do
       begin
-        err:=fpgetCerrno;
         case err of
           { last character is incomplete sequence }
           ESysEINVAL,
@@ -964,10 +1013,12 @@ function CaseWideString(const s : WideString; casefunc : TWideCaseFunc) : WideSt
   var
     i, len : SizeInt;
     c : wint_t;
+    oldlocale : pointer;
   begin
     len:=length(s);
     SetLength(result,len);
     i:=0;
+    oldlocale:=enterlocale;
     while i<len do
       begin
         c:=wint_t(s[i+1]);
@@ -998,6 +1049,7 @@ function CaseWideString(const s : WideString; casefunc : TWideCaseFunc) : WideSt
             inc(i);
           end;
       end;
+    leavelocale(oldlocale);
   end;
 
 
@@ -1075,6 +1127,7 @@ function LowerAnsiString(const s : AnsiString) : AnsiString;
     nmbstate : mbstate_t;
 {$endif beos}
     wc       : wchar_t;
+    oldlocale : pointer;
   begin
 {$if not(defined(beos) and not defined(haiku))}
     fillchar(ombstate,sizeof(ombstate),0);
@@ -1084,6 +1137,7 @@ function LowerAnsiString(const s : AnsiString) : AnsiString;
     SetLength(result,slen+10);
     i:=1;
     resindex:=1;
+    oldlocale:=enterlocale;
     while (i<=slen) do
       begin
         if (s[i]<=#127) then
@@ -1128,6 +1182,7 @@ function LowerAnsiString(const s : AnsiString) : AnsiString;
             end;
           end;
       end;
+    leavelocale(oldlocale);
     SetLength(result,resindex-1);
   end;
 
@@ -1142,6 +1197,7 @@ function UpperAnsiString(const s : AnsiString) : AnsiString;
     nmbstate : mbstate_t;
 {$endif beos}
     wc       : wchar_t;
+    oldlocale : pointer;
   begin
 {$if not(defined(beos) and not defined(haiku))}
     fillchar(ombstate,sizeof(ombstate),0);
@@ -1151,6 +1207,7 @@ function UpperAnsiString(const s : AnsiString) : AnsiString;
     SetLength(result,slen+10);
     i:=1;
     resindex:=1;
+    oldlocale:=enterlocale;
     while (i<=slen) do
       begin
         if (s[i]<=#127) then
@@ -1195,6 +1252,7 @@ function UpperAnsiString(const s : AnsiString) : AnsiString;
             end;
           end;
       end;
+    leavelocale(oldlocale);
     SetLength(result,resindex-1);
   end;
 
@@ -1293,6 +1351,7 @@ var
   i, lLen : SizeInt;
   lChar : Word;
   lIgnoreNonSpace : Boolean;
+  lOldLocale : Pointer;
 
 begin
   if aOptions*[coIgnoreWidth,coIgnoreKanaType,coIgnoreNonSpace,coLingIgnoreDiacritic,coIgnoreSymbols]=[] then
@@ -1300,6 +1359,7 @@ begin
   lIgnoreNonSpace:=aOptions*[coIgnoreNonSpace,coLingIgnoreDiacritic]<>[];
   SetLength(Result,Length(aText));
   lLen:=0;
+  lOldLocale:=enterlocale;
   for i:=1 to Length(aText) do
     begin
     lChar:=Word(aText[i]);
@@ -1318,6 +1378,7 @@ begin
     Inc(lLen);
     Result[lLen]:=WideChar(lChar);
     end;
+  leavelocale(lOldLocale);
   SetLength(Result,lLen);
 end;
 
@@ -1327,12 +1388,15 @@ function CollateWideString(const s1, s2 : WideString) : PtrInt;
 {$if not(defined (aix) and defined(cpupowerpc32))}
   var
     hs1,hs2 : UCS4String;
+    oldlocale : pointer;
 
   begin
     { wcscoll interprets null chars as end-of-string -> filter out }
     hs1:=WideStringToUCS4StringNoNulls(s1);
     hs2:=WideStringToUCS4StringNoNulls(s2);
+    oldlocale:=enterlocale;
     result:=wcscoll(pwchar_t(hs1),pwchar_t(hs2));
+    leavelocale(oldlocale);
   end;
 {$else}
   { AIX/PPC32 has a 16 bit wchar_t }
@@ -1396,12 +1460,14 @@ function CharLengthPChar(const Str: PAnsiChar): PtrInt;
   var
     nextlen: ptrint;
     s: PAnsiChar;
+    oldlocale: pointer;
 {$if not(defined(beos) and not defined(haiku))}
     mbstate: mbstate_t;
 {$endif not beos}
   begin
     result:=0;
     s:=str;
+    oldlocale:=enterlocale;
 {$if not(defined(beos) and not defined(haiku))}
     fillchar(mbstate,sizeof(mbstate),0);
 {$endif not beos}
@@ -1417,6 +1483,7 @@ function CharLengthPChar(const Str: PAnsiChar): PtrInt;
       inc(result,1);
       inc(s,nextlen);
     until (nextlen=0);
+    leavelocale(oldlocale);
   end;
 
 
@@ -1424,18 +1491,31 @@ function CodePointLength(const Str: PAnsiChar; maxlookahead: ptrint): PtrInt;
 {$if not(defined(beos) and not defined(haiku))}
   var
     mbstate: mbstate_t;
+    oldlocale: pointer;
 {$endif not beos}
   begin
 {$if defined(beos) and not defined(haiku)}
     result:=ptrint(mblen(str,maxlookahead));
 {$else beos}
     fillchar(mbstate,sizeof(mbstate),0);
+    oldlocale:=enterlocale;
     result:=ptrint(mbrlen(str,maxlookahead,@mbstate));
+    leavelocale(oldlocale);
     { mbrlen can also return -2 for "incomplete but potentially valid character
       and data has been processed" }
     if result<0 then
       result:=-1;
 {$endif beos}
+  end;
+
+
+function StrCompAnsi(s1,s2 : PAnsiChar): PtrInt;
+  var
+    oldlocale: pointer;
+  begin
+    oldlocale:=enterlocale;
+    result:=strcoll(s1,s2);
+    leavelocale(oldlocale);
   end;
 
 
@@ -1465,7 +1545,7 @@ function StrCompAnsiIntern(s1,s2 : PAnsiChar; len1, len2: PtrInt; canmodifys1, c
       else
         b[i]:=#32;
     b[len2]:=#0;
-    result:=strcoll(a,b);
+    result:=StrCompAnsi(a,b);
     if not(canmodifys1) then
       freemem(a);
     if not(canmodifys2) then
@@ -1476,12 +1556,6 @@ function StrCompAnsiIntern(s1,s2 : PAnsiChar; len1, len2: PtrInt; canmodifys1, c
 function CompareStrAnsiString(const s1, s2: ansistring): PtrInt;
   begin
     result:=StrCompAnsiIntern(PAnsiChar(s1),PAnsiChar(s2),length(s1),length(s2),false,false);
-  end;
-
-
-function StrCompAnsi(s1,s2 : PAnsiChar): PtrInt;
-  begin
-    result:=strcoll(s1,s2);
   end;
 
 
@@ -1591,6 +1665,7 @@ end;
 function GetStandardCodePage(const stdcp: TStandardCodePageEnum): TSystemCodePage;
 var
   langinfo: PAnsiChar;
+  oldlocale: pointer;
 begin
 {$ifdef FPCRTL_FILESYSTEM_UTF8}
   if stdcp=scpFileSystemSingleByte then
@@ -1610,7 +1685,9 @@ begin
      envvarset('LC_CTYPE') or
      envvarset('LANG') then
     begin
+      oldlocale:=enterlocale;
       langinfo:=nl_langinfo(CODESET);
+      leavelocale(oldlocale);
       { there's a bug in the Mac OS X 10.5 libc (based on FreeBSD's)
         that causes it to return an empty string of UTF-8 locales
         -> patch up (and in general, UTF-8 is a good default on
@@ -1700,7 +1777,13 @@ initialization
   { you have to call setlocale(LC_ALL,'') to initialise the langinfo stuff  }
   { with the information from the environment variables according to POSIX  }
   { (some OSes do this automatically, but e.g. Darwin and Solaris don't)    }
-  setlocale(LC_ALL,'');
+{$ifdef HAS_USELOCALE}
+  { a library does not change the locale of the program that loads it }
+  if IsLibrary then
+    userlocale:=newlocale(LC_TEXT_MASK,'',nil)
+  else
+{$endif HAS_USELOCALE}
+    setlocale(LC_ALL,'');
 
   { load iconv library and iconvctl function }
   iconvlib:=LoadLibrary(libprefix+libiconvname+'.'+SharedSuffix);
@@ -1727,4 +1810,8 @@ finalization
   { restore previous (probably default) widestring manager so that subsequent calls
     into the widestring manager won't trigger the finalized functionality }
   SetWideStringManager(OrgWideStringManager);
+{$ifdef HAS_USELOCALE}
+  if assigned(userlocale) then
+    freelocale(userlocale);
+{$endif HAS_USELOCALE}
 end.
