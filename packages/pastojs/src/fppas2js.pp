@@ -13300,6 +13300,31 @@ var
       Result:=false;
     end;
 
+    function IsDynArrayElement(Expr: TPasExpr): boolean;
+    // true if the path of brackets at the end of Expr goes through a dynamic array
+    var
+      ArrResolved: TPasResolverResult;
+      TypeEl: TPasType;
+      Cnt: Integer;
+    begin
+      Result:=true;
+      while (Expr is TParamsExpr) and (TParamsExpr(Expr).Kind=pekArrayParams) do
+        begin
+        Cnt:=length(TParamsExpr(Expr).Params);
+        Expr:=TParamsExpr(Expr).Value;
+        AContext.Resolver.ComputeElement(Expr,ArrResolved,[]);
+        TypeEl:=ArrResolved.LoTypeEl;
+        if ArrResolved.BaseType<>btContext then break;
+        while (Cnt>0) and (TypeEl is TPasArrayType) do
+          begin
+          if AContext.Resolver.IsDynArray(TypeEl) then exit;
+          dec(Cnt,Max(length(TPasArrayType(TypeEl).Ranges),1));
+          TypeEl:=AContext.Resolver.ResolveAliasType(TPasArrayType(TypeEl).ElType);
+          end;
+        end;
+      Result:=false;
+    end;
+
     function CreateSetMemberCharAt(AssignJS: TJSElement; SetCall: TJSCallExpression;
       IsRangeCheck: boolean): TJSElement;
     // o[key] = rtl.setCharAt(o[key],index,value)  ->  rtl.setMemberCharAt(o,key,index,value)
@@ -13391,7 +13416,7 @@ var
       if AssignContext.RightSide=nil then
         RaiseInconsistency(20180123192020,El);
 
-      if ResolvedValue.IdentEl is TPasProperty then
+      if (ResolvedValue.IdentEl is TPasProperty) and not IsDynArrayElement(El.Value) then
         RaiseNotSupported(El,AContext,20180124115924);
 
       CallEx:=nil;

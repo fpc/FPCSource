@@ -342,6 +342,9 @@ type
     Procedure TestString_CharAt;
     Procedure TestSetLength_EvalOnce;
     Procedure TestSet_IncludeExclude_EvalOnce;
+    Procedure TestArray_PropertyStringCharIndex;
+    Procedure TestProperty_SetCharAtFail;
+    Procedure TestProperty_IndexedSetCharAtFail;
     Procedure TestString_SetCharAt_EvalOnce;
     Procedure TestStringHMinusFail;
     Procedure TestStr;
@@ -10992,6 +10995,146 @@ begin
     '$mod.Obj.SetItem($path7, rtl.excludeSet($mod.Obj.GetItem($path7), $mod.TEnum.Blue));',
     '$mod.Obj.SetSet(rtl.includeSet($mod.Obj.GetSet(), $mod.TEnum.Blue));',
     '']));
+end;
+
+procedure TTestModule.TestArray_PropertyStringCharIndex;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TNames = array of string;',
+  '  TMatrix = array of TNames;',
+  '  TStat = array[1..2] of string;',
+  '  TStats = array of TStat;',
+  '  TObject = class',
+  '    FNames: TNames;',
+  '    FMatrix: TMatrix;',
+  '    FStats: TStats;',
+  '    function GetNames: TNames;',
+  '    property Names: TNames read FNames write FNames;',
+  '    property List: TNames read GetNames;',
+  '    property Matrix: TMatrix read FMatrix;',
+  '    property Stats: TStats read FStats;',
+  '  end;',
+  'function TObject.GetNames: TNames;',
+  'begin',
+  'end;',
+  'function GetInt: longint;',
+  'begin',
+  'end;',
+  '{$R+}',
+  'procedure DoIt(Obj: TObject; i: longint);',
+  'begin',
+  '  Obj.Names[i][2]:=''a'';',
+  '  Obj.List[GetInt][3]:=''b'';',
+  'end;',
+  '{$R-}',
+  'var',
+  '  Obj: TObject;',
+  '  c: char;',
+  'begin',
+  '  Obj.Names[2][1]:=c;',
+  '  Obj.Names[GetInt][GetInt]:=c;',
+  '  Obj.List[2][1]:=c;',
+  '  Obj.Matrix[3][4][1]:=c;',
+  '  Obj.Matrix[3,4][1]:=c;',
+  '  Obj.Stats[5][2][1]:=c;',
+  '  Obj.Stats[5,2][1]:=c;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_PropertyStringCharIndex',
+    LinesToStr([
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.FNames = [];',
+    '    this.FMatrix = [];',
+    '    this.FStats = [];',
+    '  };',
+    '  this.$final = function () {',
+    '    this.FNames = undefined;',
+    '    this.FMatrix = undefined;',
+    '    this.FStats = undefined;',
+    '  };',
+    '  this.GetNames = function () {',
+    '    var Result = [];',
+    '    return Result;',
+    '  };',
+    '});',
+    'this.GetInt = function () {',
+    '  var Result = 0;',
+    '  return Result;',
+    '};',
+    'this.DoIt = function (Obj, i) {',
+    '  rtl.rc(i, -2147483648, 2147483647);',
+    '  rtl.rcArrW(Obj.FNames, i, rtl.rcSetCharAt(rtl.rcArrR(Obj.FNames, i), 1, "a"));',
+    '  rtl.rcSetMemberCharAt(Obj.GetNames(), $mod.GetInt(), 2, "b");',
+    '};',
+    'this.Obj = null;',
+    'this.c = "\x00";',
+    '']),
+    LinesToStr([
+    '$mod.Obj.FNames[2] = rtl.setCharAt($mod.Obj.FNames[2], 0, $mod.c);',
+    'rtl.setMemberCharAt($mod.Obj.FNames, $mod.GetInt(), $mod.GetInt() - 1, $mod.c);',
+    'rtl.setMemberCharAt($mod.Obj.GetNames(), 2, 0, $mod.c);',
+    '$mod.Obj.FMatrix[3][4] = rtl.setCharAt($mod.Obj.FMatrix[3][4], 0, $mod.c);',
+    '$mod.Obj.FMatrix[3][4] = rtl.setCharAt($mod.Obj.FMatrix[3][4], 0, $mod.c);',
+    '$mod.Obj.FStats[5][1] = rtl.setCharAt($mod.Obj.FStats[5][1], 0, $mod.c);',
+    '$mod.Obj.FStats[5][1] = rtl.setCharAt($mod.Obj.FStats[5][1], 0, $mod.c);',
+    '']));
+end;
+
+procedure TTestModule.TestProperty_SetCharAtFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class',
+  '    FName: string;',
+  '    function GetItem(Index: longint): string;',
+  '    procedure SetItem(Index: longint; const Value: string);',
+  '    property Name: string read FName write FName;',
+  '    property Items[Index: longint]: string read GetItem write SetItem;',
+  '  end;',
+  'function TObject.GetItem(Index: longint): string;',
+  'begin',
+  'end;',
+  'procedure TObject.SetItem(Index: longint; const Value: string);',
+  'begin',
+  'end;',
+  'var Obj: TObject;',
+  'begin',
+  '  Obj.Name[1]:=''a'';',
+  '']);
+  SetExpectedConverterError('Pascal element not supported: :TParamsExpr [20180124115924]',
+    nPasElementNotSupported);
+  ConvertProgram;
+end;
+
+procedure TTestModule.TestProperty_IndexedSetCharAtFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class',
+  '    FName: string;',
+  '    function GetItem(Index: longint): string;',
+  '    procedure SetItem(Index: longint; const Value: string);',
+  '    property Name: string read FName write FName;',
+  '    property Items[Index: longint]: string read GetItem write SetItem;',
+  '  end;',
+  'function TObject.GetItem(Index: longint): string;',
+  'begin',
+  'end;',
+  'procedure TObject.SetItem(Index: longint; const Value: string);',
+  'begin',
+  'end;',
+  'var Obj: TObject;',
+  'begin',
+  '  Obj.Items[2][1]:=''a'';',
+  '']);
+  SetExpectedConverterError('Pascal element not supported: :TParamsExpr [20180124115924]',
+    nPasElementNotSupported);
+  ConvertProgram;
 end;
 
 procedure TTestModule.TestString_SetCharAt_EvalOnce;
