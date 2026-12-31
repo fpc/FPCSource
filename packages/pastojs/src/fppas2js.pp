@@ -18247,6 +18247,39 @@ Var
     Add(RetSt,El);
   end;
 
+  procedure CreateClearOutArgs(out First, Last: TJSStatementList);
+  // for every out argument with a dynamic array of COM interfaces: "Arg.set(null);"
+  var
+    Proc: TPasProcedure;
+    ProcScope: TPas2JSProcedureScope;
+    Arg: TPasArgument;
+    ArgResolved: TPasResolverResult;
+    Call: TJSCallExpression;
+    i: Integer;
+  begin
+    First:=nil;
+    Last:=nil;
+    if AContext.Resolver=nil then exit;
+    Proc:=TPasProcedure(El.Parent);
+    ProcScope:=Proc.CustomData as TPas2JSProcedureScope;
+    if ProcScope.DeclarationProc<>nil then
+      Proc:=ProcScope.DeclarationProc;
+    for i:=0 to Proc.ProcType.Args.Count-1 do
+      begin
+      Arg:=TPasArgument(Proc.ProcType.Args[i]);
+      if (Arg.Access<>argOut) or (Arg.ArgType=nil) then continue;
+      AContext.Resolver.ComputeElement(Arg,ArgResolved,[rcType]);
+      if not (ArgResolved.LoTypeEl is TPasArrayType)
+          or AContext.Resolver.IsOpenArray(ArgResolved.LoTypeEl)
+          or not AContext.Resolver.IsManagedJSType(ArgResolved.LoTypeEl) then continue;
+      Call:=CreateCallExpression(Arg);
+      Call.Expr:=CreateDotNameExpr(Arg,
+        CreatePrimitiveDotExpr(TransformArgName(Arg,AContext),Arg),TempRefObjSetterName);
+      Call.AddArg(CreateLiteralNull(Arg));
+      AddToStatementList(First,Last,Call,Arg);
+      end;
+  end;
+
   procedure AddResourceString(ResStr: TPasResString);
   // $mod.$resourcestrings = {
   //  name1 : { org: "value" },
@@ -18375,6 +18408,7 @@ var
   P: TPasElement;
   C: TClass;
   FuncContext: TFunctionContext;
+  ClearFirst, ClearLast: TJSStatementList;
 begin
   Result:=nil;
   {
@@ -18463,7 +18497,8 @@ begin
     if IsProcBody then
       begin
       ProcBody:=TProcedureBody(El).Body;
-      if (ProcBody.Elements.Count>0) or IsAssembler then
+      CreateClearOutArgs(ClearFirst,ClearLast);
+      if (ProcBody.Elements.Count>0) or IsAssembler or (ClearFirst<>nil) then
         begin
         // convert body  (creates a TJSStatementList)
         if InitVars<>nil then
@@ -18484,6 +18519,14 @@ begin
           FuncContext:=TFunctionContext(AContext);
           if FuncContext.ExitLabelNeeded then
             BodySt:=CreateExitLabelBlock(BodySt,ProcBody);
+          if ClearFirst<>nil then
+            begin
+            if BodySt is TJSEmptyBlockStatement then
+              BodySt.Free
+            else
+              AddToStatementList(ClearFirst,ClearLast,BodySt,ProcBody);
+            BodySt:=ClearFirst;
+            end;
           FuncContext.BodySt:=BodySt;
           // if needed add try..finally for COM interfaces
           AddInterfaceReleases(FuncContext,ProcBody);

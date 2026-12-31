@@ -827,6 +827,7 @@ type
     Procedure TestClassInterface_Corba_ArrayOfIntf_LitObject;
     Procedure TestClassInterface_COM_ArrayOfIntf_BIFuncsRelease;
     Procedure TestClassInterface_COM_ArrayOfIntf_VarParamElement;
+    Procedure TestClassInterface_COM_ArrayOfIntf_OutParam;
     Procedure TestClassInterface_COM_ArrayOfIntf_ForIn;
     Procedure TestClassInterface_COM_StaticArrayOfIntfFail;
     Procedure TestClassInterface_COM_RecordIntfFail;
@@ -27155,6 +27156,7 @@ begin
     '  a.set(null);',
     '};',
     'this.ArgOut = function (a) {',
+    '  a.set(null);',
     '};',
     'this.Run = function () {',
     '  var i = null;',
@@ -27978,6 +27980,63 @@ begin
     '  rtl.setIntfP(a.get(), 0, i);',
     '  rtl.setIntfP(g.get(), 1, a.get());',
     '  rtl.setIntfP(g.get()[2], 3, i);',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_ArrayOfIntf_OutParam;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  'type',
+  '  IUnknown = interface end;',
+  '  TIntfArray = array of IUnknown;',
+  '  TIntArray = array of longint;',
+  'procedure Copy(a: TIntfArray; out b, c: TIntfArray);',
+  'begin',
+  '  b:=a;',
+  'end;',
+  'function Fly(out a: TIntfArray): longint;',
+  'begin',
+  '  exit(3);',
+  'end;',
+  'procedure Run(out a: TIntfArray); assembler;',
+  'asm',
+  '  a.get();',
+  'end;',
+  'procedure Keep(var a: TIntfArray; out b: TIntArray; out c: array of IUnknown);',
+  'begin',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_ArrayOfIntf_OutParam',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'this.Copy = function (a, b, c) {',
+    '  rtl._AddRef(a);',
+    '  try {',
+    '    b.set(null);',
+    '    c.set(null);',
+    '    b.set(a);',
+    '  } finally {',
+    '    rtl._Release(a);',
+    '  };',
+    '};',
+    'this.Fly = function (a) {',
+    '  var Result = 0;',
+    '  a.set(null);',
+    '  return 3;',
+    '  return Result;',
+    '};',
+    'this.Run = function (a) {',
+    '  a.set(null);',
+    '  a.get();',
+    '};',
+    'this.Keep = function (a, b, c) {',
     '};',
     '']),
     LinesToStr([ // $mod.$main
