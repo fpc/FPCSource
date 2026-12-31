@@ -2376,7 +2376,7 @@ type
     Function CreateDelayedInitMembersFunction(PosEl: TPasElement; Src: TJSSourceElements;
       FuncContext: TFunctionContext; out DelaySrc: TJSSourceElements): TFunctionContext; virtual;
     // array
-    Function CreateStaticArrayCloneType(ArrayType: TPasArrayType; PosEl: TPasElement;
+    Function CreateArrayElCloneType(ArrayType: TPasArrayType; PosEl: TPasElement;
       AContext: TConvertContext): TJSElement; virtual;
     Function CreateArrayConcat(ElTypeResolved: TPasResolverResult; PosEl: TPasElement;
       AContext: TConvertContext; IsAppend: boolean = false): TJSCallExpression; overload; virtual;
@@ -16976,7 +16976,7 @@ begin
     try
       for i:=0 to length(Params)-1 do
         begin
-        JS:=CreateArrayEl(Params[i],AContext);
+        JS:=ConvertExpression(Params[i],AContext);
         Call.AddArg(JS);
         end;
       Result:=Call;
@@ -17063,9 +17063,9 @@ begin
       if C=TPasRecordType then
         // copy array of record
         TypeParam:=CreateReferencePathExpr(TPasRecordType(LoElType),AContext)
-      else if (C=TPasArrayType) and (length(TPasArrayType(LoElType).Ranges)>0) then
-        // copy array of static array
-        TypeParam:=CreateStaticArrayCloneType(TPasArrayType(LoElType),El,AContext)
+      else if C=TPasArrayType then
+        // copy array of array
+        TypeParam:=CreateArrayElCloneType(TPasArrayType(LoElType),El,AContext)
       else if (C=TPasClassType)
           and (TPasClassType(LoElType).ObjKind=okInterface)
           and (TPasClassType(LoElType).InterfaceType=citCom) then
@@ -17111,17 +17111,20 @@ function TPasToJSConverter.ConvertBuiltIn_InsertArray(El: TParamsExpr;
 // procedure insert(item,var AnArray,const position)
 // ->  AnArray=rtl.arrayInsert(item,AnArray,position);
 //   for array of COM interface: rtl.arrayInsert(item,AnArray,position,"R");
+//   for array of dynamic array: rtl.arrayInsert(item,AnArray,position,rtl.arrayRef);
 //   if AnArray is a var parameter: AnArray.set(rtl.arrayInsert(item,AnArray.get(),position));
 var
   Call: TJSCallExpression;
   AssignContext: TAssignContext;
   aResolver: TPas2JSResolver;
   Param, ArrParam: TPasExpr;
-  ParamJS: TJSElement;
+  ParamJS, CloneType: TJSElement;
   ParamResolved: TPasResolverResult;
+  ElType: TPasType;
   aManaged: Boolean;
 begin
   Result:=nil;
+  CloneType:=nil;
   aResolver:=AContext.Resolver;
   ArrParam:=El.Params[1];
   AssignContext:=TAssignContext.Create(El,nil,AContext);
@@ -17147,6 +17150,10 @@ begin
       aResolver.ComputeElement(aResolver.GetArrayElType(
         TPasArrayType(AssignContext.LeftResolved.LoTypeEl)),ParamResolved,[rcType]);
       ParamJS:=ConvertInitCurrency(ParamResolved,Param,ParamJS,AContext);
+      ElType:=ParamResolved.LoTypeEl;
+      if (ParamResolved.BaseType=btContext) and (ElType is TPasArrayType)
+          and (length(TPasArrayType(ElType).Ranges)=0) then
+        CloneType:=CreateArrayElCloneType(TPasArrayType(ElType),El,AContext);
       end;
     Call.AddArg(ParamJS);
     // param: AnArray
@@ -17155,11 +17162,17 @@ begin
     Call.AddArg(ConvertExpression(El.Params[2],AContext));
     // optional param: type
     if aManaged then
-      Call.AddArg(CreateLiteralJSString(El,TJSString(GetBIName(pbivnIntfRefCnt))));
+      Call.AddArg(CreateLiteralJSString(El,TJSString(GetBIName(pbivnIntfRefCnt))))
+    else if CloneType<>nil then
+      begin
+      Call.AddArg(CloneType);
+      CloneType:=nil;
+      end;
 
     // create left side:  AnArray =
     Result:=CreateAssignStatement(ArrParam,AssignContext);
   finally
+    CloneType.Free;
     AssignContext.RightSide.Free;
     AssignContext.Free;
   end;
@@ -21751,11 +21764,19 @@ begin
   Result.ThisVar.Kind:=cvkCurType;
 end;
 
-function TPasToJSConverter.CreateStaticArrayCloneType(ArrayType: TPasArrayType;
+function TPasToJSConverter.CreateArrayElCloneType(ArrayType: TPasArrayType;
   PosEl: TPasElement; AContext: TConvertContext): TJSElement;
-// create the type parameter of rtl.arrayClone for elements of a static array type
+// create the type parameter of rtl.arrayClone for elements of an array type
+// returns nil for dynamic arrays of COM interfaces
 begin
-  if AContext.Resolver.HasStaticArrayCloneFunc(ArrayType) then
+  if length(ArrayType.Ranges)=0 then
+    begin
+    if AContext.Resolver.IsManagedJSType(ArrayType) then
+      exit(nil);
+    // rtl.arrayRef
+    Result:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnArray_Reference)]);
+    end
+  else if AContext.Resolver.HasStaticArrayCloneFunc(ArrayType) then
     // TArrayType$clone
     Result:=CreatePrimitiveDotExpr(CreateReferencePath(ArrayType,AContext,rpkPathAndName)
       +GetBIName(pbifnArray_Static_Clone),PosEl)
@@ -21774,7 +21795,7 @@ var
   Call: TJSCallExpression;
   Func: TPas2JSBuiltInName;
   TypeEl: TPasType;
-  ArrayType: TPasArrayType;
+  CloneType: TJSElement;
   C: TClass;
 begin
   Result:=nil;
@@ -21794,13 +21815,12 @@ begin
       if TypeEl.ClassType=TPasArrayType then
         begin
         // array of array
-        ArrayType:=TPasArrayType(TypeEl);
-        if length(ArrayType.Ranges)>0 then
+        CloneType:=CreateArrayElCloneType(TPasArrayType(TypeEl),PosEl,AContext);
+        if CloneType<>nil then
           begin
-          // array of static array
-          Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(Func)]);
           // rtl.arrayConcat(type,array1,array2,...)
-          Call.AddArg(CreateStaticArrayCloneType(ArrayType,PosEl,AContext));
+          Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(Func)]);
+          Call.AddArg(CloneType);
           end
         end
       else if C=TPasRecordType then
@@ -31482,6 +31502,20 @@ function TPasToJSConverter.CreateArrayEl(El: TPasExpr; JS: TJSElement;
     Result:=TResolvedReference(RefEl.CustomData);
   end;
 
+  function IsDynArrayVar(const Resolved: TPasResolverResult): boolean;
+  // returns true for a variable, field or element with a dynamic array without COM interfaces
+  var
+    ArrType: TPasArrayType;
+  begin
+    Result:=false;
+    if (Resolved.BaseType<>btContext) or not (Resolved.LoTypeEl is TPasArrayType)
+        or not (rrfReadable in Resolved.Flags) then exit;
+    ArrType:=TPasArrayType(Resolved.LoTypeEl);
+    if (length(ArrType.Ranges)>0) or (ArrType.Parent is TPasArgument)
+        or AContext.Resolver.IsManagedJSType(ArrType) then exit;
+    Result:=not (JS is TJSArrayLiteral) and not IsExprTemporaryVar(El,AContext);
+  end;
+
   function IsNewRecord: boolean;
   // returns true for RecordType.Create(...)
   var
@@ -31516,7 +31550,10 @@ var
 begin
   Result:=JS;
   AContext.Resolver.ComputeElement(El,ResolvedEl,[rcNoImplicitProcType]);
-  if ResolvedEl.IdentEl<>nil then
+  if IsDynArrayVar(ResolvedEl) then
+    // add dynamic array variable  ->  rtl.arrayRef(Expr)
+    Result:=CreateArrayRef(El,Result)
+  else if ResolvedEl.IdentEl<>nil then
     begin
     // add a variable
     if ResolvedEl.BaseType=btSet then

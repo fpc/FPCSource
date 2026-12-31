@@ -564,6 +564,8 @@ type
     Procedure TestArray_Concat_Append_Var;
     Procedure TestArray_Copy;
     Procedure TestArray_CopyStaticArray;
+    Procedure TestArray_CopyDynArray;
+    Procedure TestArray_LitDynArray;
     Procedure TestArray_InsertDelete;
     Procedure TestArray_InsertDelete_VarParam;
     Procedure TestArray_Add_Append;
@@ -14785,6 +14787,106 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestArray_CopyDynArray;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch arrayoperators}',
+  'type',
+  '  TNames = array of string;',
+  '  TMatrix = array of TNames;',
+  '  TCube = array of TMatrix;',
+  'var',
+  '  N: TNames;',
+  '  X, Y, Z: TMatrix;',
+  '  C: TCube;',
+  'begin',
+  '  Y:=Copy(X);',
+  '  Y:=Copy(X,1,2);',
+  '  C:=Copy(C);',
+  '  Z:=Concat(X,Y);',
+  '  Z:=X+Y;',
+  '  X:=Concat(X,[N]);',
+  '  X:=X+[N];',
+  '  Insert(N,X,1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_CopyDynArray',
+    LinesToStr([
+    'this.N = [];',
+    'this.X = [];',
+    'this.Y = [];',
+    'this.Z = [];',
+    'this.C = [];',
+    '']),
+    LinesToStr([
+    '$mod.Y = rtl.arrayCopy(rtl.arrayRef, $mod.X, 0);',
+    '$mod.Y = rtl.arrayCopy(rtl.arrayRef, $mod.X, 1, 2);',
+    '$mod.C = rtl.arrayCopy(rtl.arrayRef, $mod.C, 0);',
+    '$mod.Z = rtl.arrayConcat(rtl.arrayRef, $mod.X, $mod.Y);',
+    '$mod.Z = rtl.arrayConcat(rtl.arrayRef, $mod.X, $mod.Y);',
+    '$mod.X = rtl.arrayPush(rtl.arrayRef, $mod.X, $mod.N);',
+    '$mod.X = rtl.arrayPush(rtl.arrayRef, $mod.X, $mod.N);',
+    '$mod.X = rtl.arrayInsert(rtl.arrayRef($mod.N), $mod.X, 1, rtl.arrayRef);',
+    '']));
+end;
+
+procedure TTestModule.TestArray_LitDynArray;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TNames = array of string;',
+  '  TMatrix = array of TNames;',
+  '  TRec = record',
+  '    N: TNames;',
+  '  end;',
+  'var',
+  '  N: TNames;',
+  '  X: TMatrix;',
+  '  R: TRec;',
+  'function Get: TNames;',
+  'begin',
+  '  Result:=N;',
+  'end;',
+  'begin',
+  '  X:=[N,R.N,X[0]];',
+  '  X:=TMatrix.Create(N);',
+  '  X:=[Get,Copy(N),nil];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_LitDynArray',
+    LinesToStr([
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.$new = function () {',
+    '    var r = Object.create(this);',
+    '    r.N = [];',
+    '    return r;',
+    '  };',
+    '  this.$eq = function (b) {',
+    '    return this.N === b.N;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.N = rtl.arrayRef(s.N);',
+    '    return this;',
+    '  };',
+    '});',
+    'this.N = [];',
+    'this.X = [];',
+    'this.R = this.TRec.$new();',
+    'this.Get = function () {',
+    '  var Result = [];',
+    '  Result = rtl.arrayRef($mod.N);',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.X = [rtl.arrayRef($mod.N), rtl.arrayRef($mod.R.N), rtl.arrayRef($mod.X[0])];',
+    '$mod.X = [rtl.arrayRef($mod.N)];',
+    '$mod.X = [$mod.Get(), rtl.arrayCopy(0, $mod.N, 0), null];',
+    '']));
+end;
+
 procedure TTestModule.TestArray_Copy;
 begin
   StartProgram(false);
@@ -14927,7 +15029,7 @@ begin
     '$mod.ArrSet = rtl.arrayInsert(rtl.refSet($mod.ArrSet[7]), $mod.ArrSet, 7);',
     '$mod.ArrJSValue = rtl.arrayInsert($mod.ArrJSValue[8], $mod.ArrJSValue, 9);',
     '$mod.ArrJSValue = rtl.arrayInsert(10, $mod.ArrJSValue, 11);',
-    '$mod.ArrArrInt = rtl.arrayInsert([23], $mod.ArrArrInt, 22);',
+    '$mod.ArrArrInt = rtl.arrayInsert([23], $mod.ArrArrInt, 22, rtl.arrayRef);',
     '$mod.ArrInt.splice(12, 13);',
     '$mod.ArrRec.splice(14, 15);',
     '$mod.ArrSet.splice(17, 18);',
@@ -15146,7 +15248,7 @@ begin
     '$mod.s = [rtl.createSet(1, 2), rtl.createSet(3)];',
     '$mod.a = [1];',
     '$mod.a = [1, $mod.i, $mod.Fly()];',
-    '$mod.aa = [[1, 2], [3], $mod.a];',
+    '$mod.aa = [[1, 2], [3], rtl.arrayRef($mod.a)];',
     '$mod.aa = [[1, 2]];',
     '$mod.c = [15000];',
     '$mod.rs = [$mod.TRec.$clone($mod.r)];',
@@ -15391,8 +15493,8 @@ begin
   CheckSource('TestArray_ArrayLitMultiDimAsParam',
     LinesToStr([ // statements
     'this.DoInt = function (a) {',
-    '  $mod.DoInt(rtl.arrayConcatN(a, [[1]]));',
-    '  $mod.DoInt(rtl.arrayConcatN([[1]], a));',
+    '  $mod.DoInt(rtl.arrayConcat(rtl.arrayRef, a, [[1]]));',
+    '  $mod.DoInt(rtl.arrayConcat(rtl.arrayRef, [[1]], a));',
     '  $mod.DoInt(a);',
     '};',
     'this.i = [];',
@@ -15400,16 +15502,16 @@ begin
     '']),
     LinesToStr([ // $mod.$main
     '$mod.a = [[1]];',
-    '$mod.a = [$mod.i];',
-    '$mod.a = rtl.arrayPushN($mod.a, $mod.i);',
-    '$mod.a = rtl.arrayConcatN([$mod.i], $mod.a);',
+    '$mod.a = [rtl.arrayRef($mod.i)];',
+    '$mod.a = rtl.arrayPush(rtl.arrayRef, $mod.a, $mod.i);',
+    '$mod.a = rtl.arrayConcat(rtl.arrayRef, [rtl.arrayRef($mod.i)], $mod.a);',
     '$mod.a = [rtl.arrayConcatN([1], $mod.i)];',
     '$mod.a = [rtl.arrayConcatN([1], [2])];',
     '$mod.a = [rtl.arrayConcatN($mod.i, [2])];',
     '$mod.DoInt([[1]]);',
     '$mod.DoInt([rtl.arrayConcatN([1], [2]), [3, 4], [5]]);',
-    '$mod.DoInt(rtl.arrayConcatN([rtl.arrayConcatN($mod.i, [1])], $mod.a));',
-    '$mod.DoInt(rtl.arrayConcatN([$mod.i], $mod.a));',
+    '$mod.DoInt(rtl.arrayConcat(rtl.arrayRef, [rtl.arrayConcatN($mod.i, [1])], $mod.a));',
+    '$mod.DoInt(rtl.arrayConcat(rtl.arrayRef, [rtl.arrayRef($mod.i)], $mod.a));',
     '']));
 end;
 

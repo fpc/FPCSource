@@ -1157,8 +1157,8 @@ var rtl = {
       } else if (a.$pas2jsrefcnt>1){
         a=a.concat(src); // clone a and append src
       } else {
-        for (var i=0; i<src.length; i++){
-          a.push(src[i]);
+        for (var j=0; j<src.length; j++){
+          a.push(src[j]);
         }
       }
     };
@@ -1217,6 +1217,7 @@ var rtl = {
   },
 
   arrayInsert: function(item, a, index, type){
+    // type: missing, "R" or a clone function, see rtl.arrayClone
     var m = (type === 'R');
     if (m) rtl._AddRef(item);
     if (a){
@@ -1226,7 +1227,7 @@ var rtl = {
           a.$pas2jsrefcnt--;
           a=rtl.arrayManaged(1,2,a.concat());
         } else {
-          a=a.concat();
+          a=type ? rtl.arrayCopy(type,a,0) : a.concat();
         }
       }
       a.splice(index,0,item);
