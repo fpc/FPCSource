@@ -143,8 +143,11 @@ unit optconstprop;
                     CalcDefSum(tfornode(n).t2);
                     { the constant can propagate if is is not the counter variable ... }
                     if not(tassignmentnode(arg).left.isequal(actualtargetnode(@tfornode(n).left)^)) and
-                    { if it is a temprefn or its address is not taken in case of loadn }
-                      ((tassignmentnode(arg).left.nodetype=temprefn) or not(tabstractvarsym(tloadnode(tassignmentnode(arg).left).symtableentry).addr_taken)) and
+                    { if it is a temprefn, or a variable that nothing outside of this routine can change
+                      in case of loadn }
+                      ((tassignmentnode(arg).left.nodetype=temprefn) or
+                       ((tloadnode(tassignmentnode(arg).left).symtableentry.typ<>staticvarsym) and
+                        (tabstractvarsym(tloadnode(tassignmentnode(arg).left).symtableentry).varsymaccess*[vsa_addr_taken,vsa_different_scope]=[]))) and
                       { and no definition in the loop? }
                       not(tassignmentnode(arg).left.optinfo^.index in tfornode(n).t2.optinfo^.defsum) then
                       begin
