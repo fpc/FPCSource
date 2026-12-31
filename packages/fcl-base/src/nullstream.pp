@@ -96,6 +96,7 @@ begin
   // Emulate a memorystream: increase size if needed
   If FPos>Fsize then
     FSize:=FPos;
+  Result:=Count;
 end;
 
 
@@ -115,6 +116,7 @@ begin
     if (DesiredPos<0) or (DesiredPos>FSize) then
       InvalidSeek;
     FPos:=DesiredPos;
+    Result:=FPos;
     end;
 end;
 

@@ -48,7 +48,8 @@ uses
   utcSingleInstance,
   utcURIParser,
   utcFPHashList,
-  utcBucketList
+  utcBucketList,
+  utcNullStream
   ;
 
 var
@@ -97,6 +98,7 @@ begin
   utcURIParser.RegisterTests;
   utcFPHashList.RegisterTests;
   utcBucketList.RegisterTests;
+  utcNullStream.RegisterTests;
   RunAllSysTests;
 end.
 
