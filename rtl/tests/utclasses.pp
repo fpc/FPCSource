@@ -73,6 +73,7 @@ var
 begin
   Result:='';
   str1:='';
+ testclass3:= nil;
  testclass2:= ttestclass2.create(nil);
  testclass2.prop1:= [eenb,eend,eene,eenh,eeni];
  stream1:= tmemorystream.create;
@@ -91,9 +92,11 @@ begin
    if not AssertTrue('Property set',testclass3.prop1=[eenb,eend,eene,eenh,eeni]) then
      Exit;
   finally
+   testclass3.free;
    stream2.free;
   end;
  finally
+  testclass2.free;
   stream1.free;
  end;
 end;

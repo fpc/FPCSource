@@ -25,6 +25,28 @@ uses
 Const
   TBI = 'To be implemented';
 
+Var
+  SavedDecimalSeparator : Char;
+
+// Use a decimal point, whatever the locale of the system
+Function SetupStringHelper : TTestString;
+
+begin
+  Result:='';
+  SavedDecimalSeparator:=DefaultFormatSettings.DecimalSeparator;
+  DefaultFormatSettings.DecimalSeparator:='.';
+end;
+
+
+// Restore the decimal separator of the system
+Function TearDownStringHelper : TTestString;
+
+begin
+  Result:='';
+  DefaultFormatSettings.DecimalSeparator:=SavedDecimalSeparator;
+end;
+
+
 Function TestCompare : TTestString;
 
 Var
@@ -1347,6 +1369,8 @@ Var
 
 begin
   P:=AddSuite('StringHelper',EnsureSuite('SysUtils'));
+  P^.Setup:=@SetupStringHelper;
+  P^.Teardown:=@TearDownStringHelper;
   AddTest('TestSplitOptions',@TestSplitOptions,P);
   AddTest('TestJoinRange',@TestJoinRange,P);
   AddTest('TestIndexOfUnquotedLast',@TestIndexOfUnquotedLast,P);

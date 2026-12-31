@@ -66,6 +66,7 @@ begin
     findclose(rsr);
     exit;
     end;
+  findclose(rsr);
   fsearch:=fnamecmp;
   fsearch[2]:='?';
   if (findfirst(fsearch,faAnyFile and not(faDirectory),rsr)<>0) or

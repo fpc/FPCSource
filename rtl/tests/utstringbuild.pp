@@ -792,6 +792,7 @@ begin
     FreeAndNil(B);
     B:=TStringBuilder.Create('abc');
     AssertTrue('Equal length, equal chars is equal',SB.Equals(B));
+    FreeAndNil(B);
     B:=TStringBuilder.Create(3,6);
     B.Append('abc');
     AssertFalse('Equal length, equal chars, unequal maxcapacity is unequal',SB.Equals(B));
