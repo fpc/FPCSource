@@ -636,6 +636,7 @@ type
     pbifnIntfStrToGUIDR,
     pbifnIntfQueryIntfIsT,
     pbifnIntfQueryIntfT,
+    pbifnIntfRefOut,
     pbifnIs,
     pbifnIsExt,
     pbifnFloatToStr,
@@ -842,6 +843,7 @@ const
     'strToGUIDR', // pbifnIntfStrToGUIDR rtl.strToGUIDR
     'queryIntfIsT', // pbifnIntfQueryIntfIsT rtl.queryIntfIsT
     'queryIntfT', // pbifnIntfQueryIntfT rtl.queryIntfT
+    'refIntfOut', // pbifnIntfRefOut rtl.refIntfOut
     'is', // pbifnIs  rtl.is
     'isExt', // pbifnIsExt  rtl.isExt
     'floatToStr', // pbifnFloatToStr  rtl.floatToStr
@@ -2452,7 +2454,8 @@ type
     Function CreateGUIDObjLit(aTGUIDRecord: TPasRecordType; const GUID: TGUID;
       PosEl: TPasElement; AContext: TConvertContext): TJSObjectLiteral;
     Function CreateAssignManagedVar(const LeftResolved: TPasResolverResult;
-      var LHS, RHS: TJSElement; AContext: TConvertContext; PosEl: TPasElement): TJSElement; virtual;
+      var LHS, RHS: TJSElement; AContext: TConvertContext; PosEl: TPasElement;
+      SkipAddRef: boolean = false): TJSElement; virtual;
     Function IsInterfaceRef(Expr: TJSElement): boolean;
     Function CreateAddRef(Expr: TJSElement; PosEl: TPasElement): TJSCallExpression;
     Function CreateIntfRef(Expr: TJSElement; aContext: TConvertContext;
@@ -24636,12 +24639,13 @@ end;
 
 function TPasToJSConverter.CreateAssignManagedVar(
   const LeftResolved: TPasResolverResult; var LHS, RHS: TJSElement;
-  AContext: TConvertContext; PosEl: TPasElement): TJSElement;
+  AContext: TConvertContext; PosEl: TPasElement; SkipAddRef: boolean): TJSElement;
+// SkipAddRef: RHS already has a reference for the variable
 var
   Call: TJSCallExpression;
   AssignSt: TJSSimpleAssignStatement;
   Prim: TJSPrimaryExpressionIdent;
-  ok, SkipAddRef: Boolean;
+  ok: Boolean;
 begin
   {$IFDEF VerbosePas2JS}
   writeln('TPasToJSConverter.CreateAssignManagedVar LeftResolved=',GetResolverResultDbg(LeftResolved),' LHS=',LHS.ClassName,' RHS=',RHS.ClassName);
@@ -24650,7 +24654,6 @@ begin
   Result:=nil;
   ok:=false;
   try
-    SkipAddRef:=false;
     if IsInterfaceRef(RHS) then
       begin
       // simplify RHS: $ir.ref(id,expr)  ->  expr
@@ -31302,7 +31305,6 @@ var
   DotExpr: TJSDotMemberExpression;
   SetterArgName: String;
   TypeEl: TPasType;
-  FuncContext: TFunctionContext;
   aManaged, HasCustomSetter, IsLocalVar: Boolean;
   Call: TJSCallExpression;
   StList: TJSStatementList;
@@ -31330,6 +31332,15 @@ begin
       begin
       // result is already a reference
       Result:=FullGetter;
+      if (TargetArg.ArgType=nil) and (TargetArg.Access=argOut)
+          and AContext.Resolver.IsManagedJSType(ResolvedEl.LoTypeEl) then
+        begin
+        // the setter of a typed parameter calls AddRef  ->  rtl.refIntfOut(Ref)
+        Call:=CreateCallExpression(El);
+        Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnIntfRefOut)]);
+        Call.AddArg(Result);
+        Result:=Call;
+        end;
       exit;
       end;
 
@@ -31525,6 +31536,13 @@ begin
         // create   rtl.setIntfP(path,"IntfVar",v)
         SetExpr:=CreateAssignManagedVar(ResolvedEl,SetExpr,RHS,AContext,El);
         end
+      else if aManaged and (TargetArg.Access=argOut)
+          and not (TypeEl is TPasRecordType) then
+        begin
+        // IntfVar is passed to an untyped out parameter, v has an AddRef
+        // create   rtl.setIntfP(path,"IntfVar",v,true)
+        SetExpr:=CreateAssignManagedVar(ResolvedEl,SetExpr,RHS,AContext,El,true);
+        end
       else if (TypeEl is TPasRecordType) then
         begin
         // create  SetExpr.$assign(v)
@@ -31542,16 +31560,10 @@ begin
         AssignSt.Expr:=RHS;
         SetExpr:=AssignSt;
         if aManaged and (TargetArg.ArgType=nil) then
-          begin
-          // IntfVar is passed to an untyped parameter
+          // IntfVar is passed to an untyped var parameter
           // This must not call AddRef, but the IntfVar must still be
           // released at the end of the function
-          FuncContext:=AContext.GetFunctionContext;
-          if ResolvedEl.IdentEl is TPasResultElement then
-            FuncContext.ResultNeedsIntfRelease:=true
-          else if not TPasResolver.IsInlineVar(ResolvedEl.IdentEl) then
-            FuncContext.Add_InterfaceRelease(ResolvedEl.IdentEl);
-          end
+          AddManagedVarRelease(ResolvedEl,AContext,El)
         else if (SetExpr is TJSSimpleAssignStatement)
             and (SetterArgName<>'')
             and (bsRangeChecks in AContext.ScannerBoolSwitches) then

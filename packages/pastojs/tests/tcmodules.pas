@@ -803,6 +803,7 @@ type
     Procedure TestClassInterface_COM_OutParam;
     Procedure TestClassInterface_Corba_OutParam;
     Procedure TestClassInterface_COM_PassToUntypedParam;
+    Procedure TestClassInterface_COM_PassToUntypedParam_NonLocal;
     Procedure TestClassInterface_COM_FunctionInExpr;
     Procedure TestClassInterface_COM_Property;
     Procedure TestClassInterface_COM_IntfProperty;
@@ -26424,7 +26425,7 @@ begin
     '          return v;',
     '        },',
     '      set: function (w) {',
-    '          v = w;',
+    '          v = rtl.setIntfL(v, w, true);',
     '        }',
     '    });',
     '  } finally {',
@@ -26440,7 +26441,7 @@ begin
     '          return Result;',
     '        },',
     '      set: function (v) {',
-    '          Result = v;',
+    '          Result = rtl.setIntfL(Result, v, true);',
     '        }',
     '    });',
     '    $ok = true;',
@@ -26452,19 +26453,94 @@ begin
     'this.i = null;',
     '']),
     LinesToStr([ // $mod.$main
-    'try {',
-    '  $mod.DoIt({',
-    '    p: $mod,',
-    '    get: function () {',
-    '        return this.p.i;',
-    '      },',
-    '    set: function (v) {',
-    '        this.p.i = v;',
-    '      }',
-    '  });',
-    '} finally {',
-    '  rtl._Release($mod.i);',
+    '$mod.DoIt({',
+    '  p: $mod,',
+    '  get: function () {',
+    '      return this.p.i;',
+    '    },',
+    '  set: function (v) {',
+    '      rtl.setIntfP(this.p, "i", v, true);',
+    '    }',
+    '});',
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_PassToUntypedParam_NonLocal;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  'type',
+  '  IUnknown = interface end;',
+  '  TIntfArray = array of IUnknown;',
+  '  TObject = class',
+  '    F: IUnknown;',
+  '    procedure Run(var v: IUnknown; var a: TIntfArray);',
+  '  end;',
+  'procedure DoOut(out i);',
+  'begin end;',
+  'procedure DoVar(var i);',
+  'begin end;',
+  'procedure TObject.Run(var v: IUnknown; var a: TIntfArray);',
+  'begin',
+  '  DoOut(F);',
+  '  DoOut(v);',
+  '  DoOut(a[2]);',
+  '  DoVar(F);',
+  '  DoVar(v);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_PassToUntypedParam_NonLocal',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.F = null;',
+    '  };',
+    '  this.$final = function () {',
+    '    rtl.setIntfP(this, "F", null);',
+    '  };',
+    '  this.Run = function (v, a) {',
+    '    $mod.DoOut({',
+    '      p: this,',
+    '      get: function () {',
+    '          return this.p.F;',
+    '        },',
+    '      set: function (v) {',
+    '          rtl.setIntfP(this.p, "F", v, true);',
+    '        }',
+    '    });',
+    '    $mod.DoOut(rtl.refIntfOut(v));',
+    '    $mod.DoOut({',
+    '      a: 2,',
+    '      p: a.get(),',
+    '      get: function () {',
+    '          return this.p[this.a];',
+    '        },',
+    '      set: function (v) {',
+    '          rtl.setIntfP(this.p, this.a, v, true);',
+    '        }',
+    '    });',
+    '    $mod.DoVar({',
+    '      p: this,',
+    '      get: function () {',
+    '          return this.p.F;',
+    '        },',
+    '      set: function (v) {',
+    '          this.p.F = v;',
+    '        }',
+    '    });',
+    '    $mod.DoVar(v);',
+    '  };',
+    '});',
+    'this.DoOut = function (i) {',
     '};',
+    'this.DoVar = function (i) {',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
     '']));
 end;
 

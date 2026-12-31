@@ -827,6 +827,15 @@ var rtl = {
     return value;
   },
 
+  refIntfOut: function(ref){
+    // ref: typed reference to a COM interface, its setter calls _AddRef
+    // returns a reference for an untyped out parameter, its value has an AddRef
+    return {
+      get: function(){ return ref.get(); },
+      set: function(v){ ref.set(v); rtl._Release(v); }
+    };
+  },
+
   _AddRef: function(intf){
     //if (intf) console.log('rtl._AddRef intf="'+(intf?intf.$name:'null')+'"');
     if (intf) intf._AddRef();
