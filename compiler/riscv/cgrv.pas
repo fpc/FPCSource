@@ -567,7 +567,18 @@ unit cgrv;
     procedure tcgrv.a_cmp_const_reg_label(list: TAsmList; size: tcgsize; cmp_op: topcmp; a: tcgint; reg: tregister; l: tasmlabel);
       begin
         if a=0 then
-          a_cmp_reg_reg_label(list,size,cmp_op,NR_X0,reg,l)
+          begin
+            { the assembler can compress a comparison with x0 for equality }
+            case cmp_op of
+              OC_A:
+                cmp_op:=OC_NE;
+              OC_BE:
+                cmp_op:=OC_EQ;
+              else
+                ;
+            end;
+            a_cmp_reg_reg_label(list,size,cmp_op,NR_X0,reg,l);
+          end
         else
           inherited;
       end;

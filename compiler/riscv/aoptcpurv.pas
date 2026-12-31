@@ -485,10 +485,10 @@ implementation
       {
         Changes
           addi x, z, #w
-          ld/sd y, 0(x)
+          ld/sd y, #v(x)
           dealloc x
         To
-          ld/sd y, #w(z)
+          ld/sd y, #w+v(z)
       }
       else if (taicpu(p).ops=3) and
          (taicpu(p).oper[2]^.typ=top_const) and
@@ -499,15 +499,15 @@ implementation
          (taicpu(hp1).ops=2) and
          (taicpu(hp1).oper[1]^.typ=top_ref) and
          (taicpu(hp1).oper[1]^.ref^.base=taicpu(p).oper[0]^.reg) and
-         (taicpu(hp1).oper[1]^.ref^.offset=0) and
+         (taicpu(hp1).oper[1]^.ref^.refaddr=addr_no) and
+         is_imm12(taicpu(p).oper[2]^.val+taicpu(hp1).oper[1]^.ref^.offset) and
          { a store can also have x as its value }
          not(MatchInstruction(hp1,[A_SB,A_SH,A_SW{$ifdef riscv64},A_SD{$endif}]) and
              MatchOperand(taicpu(hp1).oper[0]^,taicpu(p).oper[0]^)) and
          (not RegModifiedBetween(taicpu(p).oper[1]^.reg, p,hp1)) and
          RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) then
         begin
-          //taicpu(hp1).loadconst(1,taicpu(p).oper[2]^.ref^);
-          taicpu(hp1).oper[1]^.ref^.offset:=taicpu(p).oper[2]^.val;
+          inc(taicpu(hp1).oper[1]^.ref^.offset,taicpu(p).oper[2]^.val);
           taicpu(hp1).oper[1]^.ref^.base:=taicpu(p).oper[1]^.reg;
 
           AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
@@ -578,29 +578,28 @@ implementation
       {
         Turn
           sub x,y,z
-          bgeu X0,x,...
+          beq/bne x,X0,...
           dealloc x
         Into
-          bne y,x,...
+          beq/bne y,z,...
       }
       if (taicpu(p).ops=3) and
          GetNextInstructionUsingReg(p, hp1, taicpu(p).oper[0]^.reg) and
-         MatchInstruction(hp1,A_Bxx,[C_GEU,C_EQ]) and
+         MatchInstruction(hp1,A_Bxx,[C_EQ,C_NE]) and
          (taicpu(hp1).ops=3) and
-         MatchOperand(taicpu(hp1).oper[0]^,NR_X0) and
-         MatchOperand(taicpu(hp1).oper[1]^,taicpu(p).oper[0]^) and
+         MatchOperand(taicpu(hp1).oper[0]^,taicpu(p).oper[0]^) and
+         MatchOperand(taicpu(hp1).oper[1]^,NR_X0) and
          (not RegModifiedBetween(taicpu(p).oper[1]^.reg, p,hp1)) and
          (not RegModifiedBetween(taicpu(p).oper[2]^.reg, p,hp1)) and
          RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) then
         begin
           taicpu(hp1).loadreg(0,taicpu(p).oper[1]^.reg);
           taicpu(hp1).loadreg(1,taicpu(p).oper[2]^.reg);
-          taicpu(hp1).condition:=C_EQ;
 
           AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
           AllocRegBetween(taicpu(p).oper[2]^.reg,p,hp1,UsedRegs);
 
-          DebugMsg('Peephole SubBxx2Beq performed', hp1);
+          DebugMsg('Peephole SubBxx2Bxx performed', hp1);
 
           RemoveInstr(p);
 
@@ -618,11 +617,12 @@ implementation
       result:=false;
       {
         Turn
-          sltu x,X0,y
+          slt/sltu x,X0,y
           beq/bne x, X0, ...
           dealloc x
         Into
-          bltu/geu X0, y, ...
+          blt/bge X0, y, ... or
+          bne/beq y, X0, ...
       }
       if (taicpu(p).ops=3) and
          MatchOperand(taicpu(p).oper[1]^,NR_X0) and
@@ -634,18 +634,13 @@ implementation
          (not RegModifiedBetween(taicpu(p).oper[2]^.reg, p,hp1)) and
          RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) then
         begin
-          taicpu(hp1).loadreg(0,NR_X0);
-          taicpu(hp1).loadreg(1,taicpu(p).oper[2]^.reg);
-
+          { 0<y is y<>0 for an unsigned y, the assembler can compress beq/bne y, X0 }
           if taicpu(p).opcode=A_SLTU then
-            begin
-              if taicpu(hp1).condition=C_NE then
-                taicpu(hp1).condition:=C_LTU
-              else
-                taicpu(hp1).condition:=C_GEU;
-            end
+            taicpu(hp1).loadreg(0,taicpu(p).oper[2]^.reg)
           else
             begin
+              taicpu(hp1).loadreg(0,NR_X0);
+              taicpu(hp1).loadreg(1,taicpu(p).oper[2]^.reg);
               if taicpu(hp1).condition=C_NE then
                 taicpu(hp1).condition:=C_LT
               else
