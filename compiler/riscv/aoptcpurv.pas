@@ -728,9 +728,6 @@ implementation
          (taicpu(p).oper[2]^.val=0) and
          GetNextInstructionUsingReg(p, hp1, taicpu(p).oper[0]^.reg) then
         begin
-{
-           we cannot do this optimization yet as we don't know if taicpu(p).oper[0]^.reg isn't used after taking the branch
-
           if MatchInstruction(hp1,A_Bxx) and
             (taicpu(hp1).ops=3) and
             (taicpu(hp1).oper[0]^.typ=top_reg) and
@@ -749,6 +746,8 @@ implementation
               else
                 taicpu(hp1).condition:=C_GE;
 
+              AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+
               DebugMsg('Peephole Slti0B2B performed', hp1);
 
               RemoveInstr(p);
@@ -756,7 +755,7 @@ implementation
               result:=true;
               exit;
             end
-          else } if MatchInstruction(hp1,A_ANDI) and
+          else if MatchInstruction(hp1,A_ANDI) and
             (taicpu(hp1).ops=3) and
             (taicpu(hp1).oper[2]^.typ=top_const) and
             odd(taicpu(hp1).oper[2]^.val) and
@@ -897,9 +896,6 @@ implementation
          (taicpu(p).oper[2]^.val=1) and
          GetNextInstructionUsingReg(p, hp1, taicpu(p).oper[0]^.reg) then
          begin
-{
-           we cannot do this optimization yet as we don't know if taicpu(p).oper[0]^.reg isn't used after taking the branch
-
            if MatchInstruction(hp1,A_Bxx,[C_NE,C_EQ]) and
              (taicpu(hp1).ops=3) and
              MatchOperand(taicpu(hp1).oper[0]^,taicpu(p).oper[0]^) and
@@ -910,6 +906,8 @@ implementation
                taicpu(hp1).loadreg(0,taicpu(p).oper[1]^.reg);
                taicpu(hp1).condition:=inverse_cond(taicpu(hp1).condition);
 
+               AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+
                DebugMsg('Peephole Sltiu0B2B performed', hp1);
 
                RemoveInstr(p);
@@ -917,7 +915,7 @@ implementation
                result:=true;
                exit;
              end
-           else } if MatchInstruction(hp1,A_ANDI) and
+           else if MatchInstruction(hp1,A_ANDI) and
              (taicpu(hp1).ops=3) and
              (taicpu(hp1).oper[2]^.typ=top_const) and
              odd(taicpu(hp1).oper[2]^.val) and
