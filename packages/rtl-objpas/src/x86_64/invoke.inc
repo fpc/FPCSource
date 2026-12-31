@@ -276,11 +276,21 @@ begin
   val := InvokeKernelWin64(stackidx * SizeOf(PtrUInt), stackptr, @regs[0], aCodeAddress);
 
   if Assigned(aResultType) and not retinparam then begin
-    PPtrUInt(aResultValue)^ := val;
-    if aResultType^.Kind = tkFloat then begin
-      td := GetTypeData(aResultType);
-      if td^.FloatType in [ftSingle, ftDouble] then
-        PPtrUInt(aResultValue)^ := regs[0];
+    td := GetTypeData(aResultType);
+    case aResultType^.Kind of
+      tkArray:
+        Move(val, aResultValue^, td^.ArrayData.Size);
+      tkRecord:
+        Move(val, aResultValue^, td^.RecSize);
+      tkSet:
+        Move(val, aResultValue^, td^.SetSize);
+      tkFloat:
+        if td^.FloatType in [ftSingle, ftDouble] then
+          PPtrUInt(aResultValue)^ := regs[0]
+        else
+          PPtrUInt(aResultValue)^ := val;
+      else
+        PPtrUInt(aResultValue)^ := val;
     end;
   end;
 {$else}

@@ -422,8 +422,8 @@ begin
   InvokeKernelRegister(aCodeAddress, @regstack[0], 3 + stackidx);
 
   if Assigned(aResultType) and not retinparam then begin
+    td := GetTypeData(aResultType);
     if aResultType^.Kind = tkFloat then begin
-      td := GetTypeData(aResultType);
       asm
         lea floatres, %eax
         fstpt (%eax)
@@ -442,6 +442,12 @@ begin
       end;
     end else if aResultType^.Kind in [tkQWord, tkInt64] then
       PQWord(aResultValue)^ := regstack[0] or (QWord(regstack[1]) shl 32)
+    else if aResultType^.Kind = tkArray then
+      Move(regstack[0], aResultValue^, td^.ArrayData.Size)
+    else if aResultType^.Kind = tkRecord then
+      Move(regstack[0], aResultValue^, td^.RecSize)
+    else if aResultType^.Kind = tkSet then
+      Move(regstack[0], aResultValue^, td^.SetSize)
     else
       PPtrUInt(aResultValue)^ := regstack[0];
   end;
