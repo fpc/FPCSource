@@ -542,6 +542,8 @@ type
     Procedure TestArray_StringCharIndex;
     Procedure TestArray_StaticMultiDimEqualNotImplemented;
     Procedure TestArrayOfRecord;
+    Procedure TestArray_StaticOfDynArray;
+    Procedure TestArray_StaticOfDynArray_ConcatCopy;
     Procedure TestArray_StaticRecord;
     Procedure TestArrayOfSet;
     Procedure TestArray_DynAsParam;
@@ -561,6 +563,7 @@ type
     Procedure TestArray_Concat_Append;
     Procedure TestArray_Concat_Append_Var;
     Procedure TestArray_Copy;
+    Procedure TestArray_CopyStaticArray;
     Procedure TestArray_InsertDelete;
     Procedure TestArray_InsertDelete_VarParam;
     Procedure TestArray_Add_Append;
@@ -13727,6 +13730,112 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestArray_StaticOfDynArray;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TNames = array of string;',
+  '  TPair = array[0..1] of TNames;',
+  '  TGrid = array[0..1] of TPair;',
+  '  TRec = record',
+  '    Pair: TPair;',
+  '  end;',
+  'var',
+  '  A, B: TPair;',
+  '  G, H: TGrid;',
+  '  R: TRec;',
+  'function Get(P: TPair): TPair;',
+  'begin',
+  '  Result:=A;',
+  '  Result:=P;',
+  'end;',
+  'begin',
+  '  B:=A;',
+  '  H:=G;',
+  '  H[0]:=G[1];',
+  '  R.Pair:=A;',
+  '  B:=Get(A);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticOfDynArray',
+    LinesToStr([
+    'this.TGrid$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = rtl.arrayCloneRefs(a[c]);',
+    '  return b;',
+    '};',
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.$new = function () {',
+    '    var r = Object.create(this);',
+    '    r.Pair = rtl.arraySetLength(null, [], 2);',
+    '    return r;',
+    '  };',
+    '  this.$eq = function (b) {',
+    '    return rtl.arrayEq(this.Pair, b.Pair);',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.Pair = rtl.arrayCloneRefs(s.Pair);',
+    '    return this;',
+    '  };',
+    '});',
+    'this.A = rtl.arraySetLength(null, [], 2);',
+    'this.B = rtl.arraySetLength(null, [], 2);',
+    'this.G = rtl.arraySetLength(null, [], 2, 2);',
+    'this.H = rtl.arraySetLength(null, [], 2, 2);',
+    'this.R = this.TRec.$new();',
+    'this.Get = function (P) {',
+    '  var Result = rtl.arraySetLength(null, [], 2);',
+    '  Result = rtl.arrayCloneRefs($mod.A);',
+    '  Result = rtl.arrayCloneRefs(P);',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.B = rtl.arrayCloneRefs($mod.A);',
+    '$mod.H = $mod.TGrid$clone($mod.G);',
+    '$mod.H[0] = rtl.arrayCloneRefs($mod.G[1]);',
+    '$mod.R.Pair = rtl.arrayCloneRefs($mod.A);',
+    '$mod.B = $mod.Get(rtl.arrayCloneRefs($mod.A));',
+    '']));
+end;
+
+procedure TTestModule.TestArray_StaticOfDynArray_ConcatCopy;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch arrayoperators}',
+  'type',
+  '  TNames = array of string;',
+  '  TPair = array[0..1] of TNames;',
+  '  TPairs = array of TPair;',
+  'var',
+  '  A: TPair;',
+  '  X, Y: TPairs;',
+  'begin',
+  '  Y:=Copy(X);',
+  '  Y:=Copy(X,1,2);',
+  '  Y:=Concat(X,X);',
+  '  Y:=X+[A];',
+  '  Insert(A,Y,0);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticOfDynArray_ConcatCopy',
+    LinesToStr([
+    'this.A = rtl.arraySetLength(null, [], 2);',
+    'this.X = [];',
+    'this.Y = [];',
+    '']),
+    LinesToStr([
+    '$mod.Y = rtl.arrayCopy(rtl.arrayCloneRefs, $mod.X, 0);',
+    '$mod.Y = rtl.arrayCopy(rtl.arrayCloneRefs, $mod.X, 1, 2);',
+    '$mod.Y = rtl.arrayConcat(rtl.arrayCloneRefs, $mod.X, $mod.X);',
+    '$mod.Y = rtl.arrayConcat(rtl.arrayCloneRefs, $mod.X, [rtl.arrayCloneRefs($mod.A)]);',
+    '$mod.Y = rtl.arrayInsert(rtl.arrayCloneRefs($mod.A), $mod.Y, 0);',
+    '']));
+end;
+
 procedure TTestModule.TestArray_StaticRecord;
 begin
   StartProgram(false);
@@ -14639,6 +14748,40 @@ begin
     '      this.p.ArrInt = v;',
     '    }',
     '});',
+    '']));
+end;
+
+procedure TTestModule.TestArray_CopyStaticArray;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TInts = array[0..1] of longint;',
+  '  TGrid = array[0..1,0..1] of longint;',
+  'var',
+  '  X, Y: array of TInts;',
+  '  G, H: array of TGrid;',
+  'begin',
+  '  Y:=Copy(X);',
+  '  H:=Copy(G,1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_CopyStaticArray',
+    LinesToStr([
+    'this.TGrid$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.X = [];',
+    'this.Y = [];',
+    'this.G = [];',
+    'this.H = [];',
+    '']),
+    LinesToStr([
+    '$mod.Y = rtl.arrayCopy("slice", $mod.X, 0);',
+    '$mod.H = rtl.arrayCopy($mod.TGrid$clone, $mod.G, 1);',
     '']));
 end;
 
@@ -36182,7 +36325,7 @@ begin
     'this.TGrid$clone = function (a) {',
     '  var b = [];',
     '  b.length = 2;',
-    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  for (var c = 0; c < 2; c++) b[c] = rtl.arrayCloneRefs(a[c]);',
     '  return b;',
     '};',
     'this.$rtti.$StaticArray("TGrid", {',

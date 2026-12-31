@@ -929,6 +929,13 @@ var rtl = {
     return a;
   },
 
+  arrayCloneRefs: function(a){
+    // clone static array of dynamic arrays
+    var b = a.slice(0);
+    for (var i=0; i<b.length; i++) rtl.arrayRef(b[i]);
+    return b;
+  },
+
   arrayManaged: function(refCnt,mode,a){
     // mode: 0: don't touch elements, 1: null elements, 2: _AddRef elements
     if(!a) a = [];
@@ -1059,7 +1066,7 @@ var rtl = {
             for (var i=oldlen; i<newlen; i++) a[i]=defaultvalue;
           } else if (type == 1){
             // array of dyn array
-            for (var i=0; i<srclen; i++) a[i]=src[i];
+            for (var i=0; i<srclen; i++) a[i]=rtl.arrayRef(src[i]);
             for (var i=oldlen; i<newlen; i++) a[i]=[];
           } else if (type == 2) {
             // array of record

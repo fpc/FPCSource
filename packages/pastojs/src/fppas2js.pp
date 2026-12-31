@@ -591,6 +591,7 @@ type
     pbifnArray_Reference,
     pbifnArray_SetLength,
     pbifnArray_Static_Clone,
+    pbifnArray_Static_CloneRefs,
     pbifnAs,
     pbifnAsExt,
     pbifnBitwiseLongwordFix,
@@ -794,6 +795,7 @@ const
     'arrayRef', // rtl.arrayRef  pbifnArray_Reference
     'arraySetLength', // rtl.arraySetLength  pbifnArray_SetLength
     '$clone', // pbifnArray_Static_Clone
+    'arrayCloneRefs', // rtl.arrayCloneRefs  pbifnArray_Static_CloneRefs
     'as', // rtl.as  pbifnAs
     'asExt', // rtl.asExt  pbifnAsExt
     'lw', // pbifnBitwiseLongwordFix
@@ -1800,6 +1802,7 @@ type
     function CheckAssignCompatibilityClasses(LType, RType: TPasClassType
       ): integer; override;
     function HasStaticArrayCloneFunc(Arr: TPasArrayType): boolean;
+    function IsStaticArrayOfDynArray(Arr: TPasArrayType): boolean;
     function IsTGUID(TypeEl: TPasRecordType): boolean; override;
     function GetAssignGUIDString(TypeEl: TPasRecordType; Expr: TPasExpr; out GUID: TGuid): boolean;
     procedure CheckDispatchField(Proc: TPasProcedure; Switch: TValueSwitch);
@@ -2373,6 +2376,8 @@ type
     Function CreateDelayedInitMembersFunction(PosEl: TPasElement; Src: TJSSourceElements;
       FuncContext: TFunctionContext; out DelaySrc: TJSSourceElements): TFunctionContext; virtual;
     // array
+    Function CreateStaticArrayCloneType(ArrayType: TPasArrayType; PosEl: TPasElement;
+      AContext: TConvertContext): TJSElement; virtual;
     Function CreateArrayConcat(ElTypeResolved: TPasResolverResult; PosEl: TPasElement;
       AContext: TConvertContext; IsAppend: boolean = false): TJSCallExpression; overload; virtual;
     Function CreateArrayConcat(ArrayType: TPasArrayType; PosEl: TPasElement;
@@ -2382,6 +2387,8 @@ type
     Function CreateArrayRef(El: TPasElement; ArrayExpr: TJSElement): TJSElement; virtual;
     Function CreateCmpArrayWithNil(El: TPasElement; JSArray: TJSElement;
       OpCode: TExprOpCode): TJSElement; virtual;
+    Function CreateCloneArrayShallow(El: TPasElement; ArrTypeEl: TPasArrayType;
+      ArrayExpr: TJSElement; AContext: TConvertContext): TJSElement; virtual;
     Function CreateCloneStaticArray(El: TPasElement; ArrTypeEl: TPasArrayType;
       ArrayExpr: TJSElement; AContext: TConvertContext): TJSElement; virtual;
     Function CreateArrayManaged(El: TPasElement; RefCnt, aMode: integer; Arg: TJSElement): TJSCallExpression; virtual;
@@ -7692,11 +7699,22 @@ begin
     else if ElType is TPasSetType then
       Result:=true
     else
-      Result:=false; // can use  arr.slice(0)
+      Result:=false; // can use  arr.slice(0) or rtl.arrayCloneRefs(arr)
     end
   else
     Result:=true; // multi dim static array
   end;
+end;
+
+function TPas2JSResolver.IsStaticArrayOfDynArray(Arr: TPasArrayType): boolean;
+// true if Arr is a static array and its elements are dynamic arrays
+var
+  ElType: TPasType;
+begin
+  Result:=false;
+  if length(Arr.Ranges)=0 then exit;
+  ElType:=ResolveAliasType(Arr.ElType);
+  Result:=(ElType is TPasArrayType) and (length(TPasArrayType(ElType).Ranges)=0);
 end;
 
 function TPas2JSResolver.IsTGUID(TypeEl: TPasRecordType): boolean;
@@ -17045,6 +17063,9 @@ begin
       if C=TPasRecordType then
         // copy array of record
         TypeParam:=CreateReferencePathExpr(TPasRecordType(LoElType),AContext)
+      else if (C=TPasArrayType) and (length(TPasArrayType(LoElType).Ranges)>0) then
+        // copy array of static array
+        TypeParam:=CreateStaticArrayCloneType(TPasArrayType(LoElType),El,AContext)
       else if (C=TPasClassType)
           and (TPasClassType(LoElType).ObjKind=okInterface)
           and (TPasClassType(LoElType).InterfaceType=citCom) then
@@ -19717,11 +19738,8 @@ begin
             CloneEl:=nil;
             if UseSlice then
               begin
-              // SrcArr[LoopVar].slice(0)
-              Call:=CreateCallExpression(El);
-              CloneEl:=Call;
-              Call.Expr:=CreateDotNameExpr(El,BracketRightEx,'slice');
-              Call.AddArg(CreateLiteralNumber(El,0));
+              // SrcArr[LoopVar].slice(0)  or  rtl.arrayCloneRefs(SrcArr[LoopVar])
+              CloneEl:=CreateCloneArrayShallow(El,El,BracketRightEx,FuncContext);
               end
             else if ElTypeLo is TPasArrayType then
               CloneEl:=CreateCloneStaticArray(El,TPasArrayType(ElTypeLo),BracketRightEx,FuncContext)
@@ -21733,6 +21751,22 @@ begin
   Result.ThisVar.Kind:=cvkCurType;
 end;
 
+function TPasToJSConverter.CreateStaticArrayCloneType(ArrayType: TPasArrayType;
+  PosEl: TPasElement; AContext: TConvertContext): TJSElement;
+// create the type parameter of rtl.arrayClone for elements of a static array type
+begin
+  if AContext.Resolver.HasStaticArrayCloneFunc(ArrayType) then
+    // TArrayType$clone
+    Result:=CreatePrimitiveDotExpr(CreateReferencePath(ArrayType,AContext,rpkPathAndName)
+      +GetBIName(pbifnArray_Static_Clone),PosEl)
+  else if AContext.Resolver.IsStaticArrayOfDynArray(ArrayType) then
+    // rtl.arrayCloneRefs
+    Result:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnArray_Static_CloneRefs)])
+  else
+    // static array of simple type
+    Result:=CreateLiteralString(PosEl,'slice');
+end;
+
 function TPasToJSConverter.CreateArrayConcat(
   ElTypeResolved: TPasResolverResult; PosEl: TPasElement;
   AContext: TConvertContext; IsAppend: boolean): TJSCallExpression;
@@ -21765,12 +21799,8 @@ begin
           begin
           // array of static array
           Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(Func)]);
-          if AContext.Resolver.HasStaticArrayCloneFunc(ArrayType) then
-            // static array with $clone: rtl.arrayConcat(TArrayOfStaticRec$clone,array1,array2,...)
-            Call.AddArg(CreatePrimitiveDotExpr(CreateReferencePath(TypeEl,AContext,rpkPathAndName)+GetBIName(pbifnArray_Static_Clone),PosEl))
-          else
-            // static array of simple type: rtl.arrayConcat("slice",array1,array2,...)
-            Call.AddArg(CreateLiteralString(PosEl,'slice'));
+          // rtl.arrayConcat(type,array1,array2,...)
+          Call.AddArg(CreateStaticArrayCloneType(ArrayType,PosEl,AContext));
           end
         end
       else if C=TPasRecordType then
@@ -22254,13 +22284,15 @@ begin
     end
   else
     begin
-    // ArrayExpr.slice(0)
+    // ArrayExpr.slice(0)  or  rtl.arrayCloneRefs(ArrayExpr)
     if ArrayExpr is TJSCallExpression then
       begin
       Call:=TJSCallExpression(ArrayExpr);
       if Call.Expr is TJSDotMemberExpression then
         begin
         DotExpr:=TJSDotMemberExpression(Call.Expr);
+        if String(DotExpr.Name)=GetBIName(pbifnArray_Static_CloneRefs) then
+          exit(Call); // is already "rtl.arrayCloneRefs()"
         if (DotExpr.Name='slice') and (Call.Args<>nil)
             and (Call.Args.Elements.Count=1) then
           begin
@@ -22271,10 +22303,30 @@ begin
         end;
       end;
 
-    Call:=CreateCallExpression(El);
+    Result:=CreateCloneArrayShallow(El,ArrTypeEl,ArrayExpr,AContext);
+    end;
+end;
+
+function TPasToJSConverter.CreateCloneArrayShallow(El: TPasElement;
+  ArrTypeEl: TPasArrayType; ArrayExpr: TJSElement; AContext: TConvertContext
+  ): TJSElement;
+// clone the last dimension of a static array
+var
+  Call: TJSCallExpression;
+begin
+  Call:=CreateCallExpression(El);
+  Result:=Call;
+  if AContext.Resolver.IsStaticArrayOfDynArray(ArrTypeEl) then
+    begin
+    // rtl.arrayCloneRefs(ArrayExpr)
+    Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnArray_Static_CloneRefs)]);
+    Call.AddArg(ArrayExpr);
+    end
+  else
+    begin
+    // ArrayExpr.slice(0)
     Call.Expr:=CreateDotNameExpr(El,ArrayExpr,'slice');
     Call.AddArg(CreateLiteralNumber(El,0));
-    Result:=Call;
     end;
 end;
 
