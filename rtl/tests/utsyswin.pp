@@ -302,6 +302,7 @@ procedure TestSymbolicLinks;
 
 var
   lDir,lTargetDir,lTargetFile,lName : UnicodeString;
+  lInfo : TDateTimeInfoRec;
 
 begin
   lDir:=SystemTempDir+'utsyswin_link'+UnicodeString(IntToStr(GetCurrentProcessId));
@@ -326,6 +327,10 @@ begin
     AssertTrue('FileExists on file link with unreadable reparse data',FileExists(lDir+'\lockedlink'));
     SetLinkSecurity(lDir+'\lockedlink',cOpenSD);
     CheckLinkDate(lDir+'\filelink',lTargetFile);
+    CheckLinkDate(lDir+'\rellink',lTargetFile);
+    AssertTrue('FileGetDateTimeInfo follows directory link',FileGetDateTimeInfo(String(lDir+'\dirlink'),lInfo,True));
+    AssertTrue('FileGetDateTimeInfo on dangling file link',not FileGetDateTimeInfo(String(lDir+'\deadlink'),lInfo,True));
+    AssertTrue('FileGetDateTimeInfo on dangling file link itself',FileGetDateTimeInfo(String(lDir+'\deadlink'),lInfo,False));
   finally
     for lName in cLinkNames do
       DeleteFileW(PWideChar(lDir+lName));
@@ -397,7 +402,7 @@ const
 var
   lU, lLong, lSys, lCopy, lName : UnicodeString;
   lA : AnsiString;
-  lVer : Cardinal;
+  lVer,lCopyVer : Cardinal;
 
 begin
   try
@@ -435,8 +440,10 @@ begin
       if CopyFileW(PWideChar(lSys+'\kernel32.dll'),PWideChar(lCopy),False) then
         begin
         lVer:=GetFileVersion(lCopy);
+        lCopyVer:=ApiFileVersion(lCopy);
         DeleteFileW(PWideChar(lCopy));
-        AssertTrue('GetFileVersion unicode with non-ansi file name',lVer=ApiFileVersion(lSys+'\kernel32.dll'));
+        AssertTrue('API version of non-ansi file name',lCopyVer<>0);
+        AssertTrue('GetFileVersion unicode with non-ansi file name',lVer=lCopyVer);
         end;
       end;
     DefaultSystemCodePage:=CP_UTF8;

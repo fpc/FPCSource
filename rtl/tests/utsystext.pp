@@ -855,6 +855,7 @@ begin
   CheckOptions(cResumeAccented,'resume',[],2);
   CheckOptions(cResumeAccented,'resume',[coIgnoreNonSpace],0);
   CheckOptions(cResumeAccented,'resume',[coLingIgnoreDiacritic],0);
+  CheckOptions(cResumeAccented,'resume',[coIgnoreNonSpace,coLingIgnoreDiacritic],0);
   CheckOptions(cResumeDecomposed,'resume',[coIgnoreNonSpace],0);
   CheckOptions(cResumeDecomposed,cResumeAccented,[coIgnoreNonSpace],0);
   CheckOptions(cResumeUpper,'resume',[coIgnoreCase,coIgnoreNonSpace],0);
