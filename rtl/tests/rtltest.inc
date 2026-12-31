@@ -35,7 +35,7 @@ uses
   utsyshelpers, utstringhelp, utstringbuild, utustringbuild,
 {$ENDIF}
 {$IF DEFINED(TEST_DOS) or DEFINED(TEST_ALL)}
-  utfattr, utenv, utdfexp, utfsearch, utverify,
+  utdos, utfattr, utenv, utdfexp, utfsearch, utverify,
 {$ENDIF}
 {$IF DEFINED(TEST_CLASSES) or DEFINED(TEST_ALL)}
   {$IF DEFINED(WIN32) or DEFINED(WIN64)}utallochwnd, {$ENDIF}

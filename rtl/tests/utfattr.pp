@@ -182,7 +182,7 @@ Begin
   if not CheckDosError(S,0) then exit;
   if not AssertTrue(S+'Read-only attribute set.',Attr and ReadOnly<> 0) then exit;
   if ShowDebugOutput then
-    WriteLn(s+'Success.')
+    WriteLn(s+'Success.');
   { file should no longer be read only }
   s:='Removing read-only attribute...';
   SetFAttr(f,Archive);
@@ -198,7 +198,7 @@ Begin
   CheckDosError(S,0);
 {$IFDEF EXTATTR}
   GetFAttr(f,Attr);
-  CheckDosError(0);
+  CheckDosError(S,0);
   if not AssertTrue(S+'Hidden attribute set.',Attr and Hidden<> 0) then exit;
   if ShowDebugOutput then
     WriteLn(s+'Success.');
@@ -222,13 +222,13 @@ Begin
  CheckDosError(S,0);
  if not AssertTrue(S+'System attribute set.',Attr and SysFile<> 0) then exit;
  if ShowDebugOutput then
-   WriteLn(s+'Success.')
+   WriteLn(s+'Success.');
  { file should no longer be read only }
  s:='Removing Sysfile attribute...';
  SetFAttr(f,0);
- CheckDosError(0);
+ CheckDosError(S,0);
  GetFAttr(f,Attr);
- CheckDosError(0);
+ CheckDosError(S,0);
  if not AssertTrue(S+'System attribute set.',Attr and SysFile= 0) then exit;
  if ShowDebugOutput then
    WriteLn(s+'Success.');

@@ -448,6 +448,8 @@ begin
    if not Check (76,'\\server\share\directory', '\\server\share\directory') then exit;
    if not Check (77,'\\server\share\directory1\directory2\..',
                                                     '\\server\share\directory1') then exit;
+   if not Check (201,'C:\Windows1\System', 'C:\Windows1\System') then exit;
+   if not Check (202,'\\.\C\Windows1\System', '\\.\C\Windows1\System') then exit;
    if not Check (78,'\\', '\\') then exit;
    if not Check (79,'\\.', '\\.\') then exit;
    if not Check (80,'\\.\', '\\.\') then exit;

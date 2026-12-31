@@ -89,6 +89,26 @@ Begin
    end;
 end;
 
+Function TestGetEnv : TTestString;
+
+Var
+  I,P : Integer;
+  E : String;
+
+begin
+  Result:='';
+  For I:=1 to EnvCount do
+    begin
+    E:=EnvStr(I);
+    P:=Pos('=',E);
+    if (P>1) and (Length(E)<255) then
+      if not AssertEquals('Value of '+Copy(E,1,P-1),Copy(E,P+1,255),GetEnv(Copy(E,1,P-1))) then exit;
+    end;
+  AssertEquals('Variable that does not exist','',GetEnv('NO_SUCH_VARIABLE'));
+end;
+
+
 Begin
+  AddTest('TestGetEnv',@TestGetEnv,EnsureSuite('Dos'));
   AddTest('TestEnvCount',@TestEnvCount,EnsureSuite('Dos'));
 end.
