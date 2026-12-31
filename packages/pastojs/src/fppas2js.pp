@@ -653,6 +653,7 @@ type
     pbifnRangeCheckInt,
     pbifnRangeCheckGetCharAt,
     pbifnRangeCheckSetCharAt,
+    pbifnRangeCheckSetMemberCharAt,
     pbifnRecordAssign,
     pbifnRecordClone,
     pbifnRecordCreateType,
@@ -679,6 +680,7 @@ type
     pbifnRTTINewSet,// typeinfo of tkSet $Set
     pbifnRTTINewStaticArray,// typeinfo of tkArray $StaticArray
     pbifnSetCharAt,
+    pbifnSetMemberCharAt,
     pbifnSet_Clone,
     pbifnSet_Create,
     pbifnSet_Difference,
@@ -853,6 +855,7 @@ const
     'rc',  // pbifnRangeCheckInt  rtl.rc
     'rcCharAt',  // pbifnRangeCheckGetCharAt  rtl.rcCharAt
     'rcSetCharAt',  // pbifnRangeCheckSetCharAt  rtl.rcSetCharAt
+    'rcSetMemberCharAt',  // pbifnRangeCheckSetMemberCharAt  rtl.rcSetMemberCharAt
     '$assign', // pbifnRecordAssign
     '$clone', // pbifnRecordClone
     'recNewT', // pbifnRecordCreateType
@@ -879,6 +882,7 @@ const
     '$Set', // pbifnRTTINewSet
     '$StaticArray', // pbifnRTTINewStaticArray
     'setCharAt', // pbifnSetCharAt  rtl.setCharAt
+    'setMemberCharAt', // pbifnSetMemberCharAt  rtl.setMemberCharAt
     'cloneSet', // pbifnSet_Clone  rtl.cloneSet
     'createSet', // pbifnSet_Create  rtl.createSet [...]
     'diffSet', // pbifnSet_Difference  rtl.diffSet -
@@ -2256,6 +2260,8 @@ type
     Procedure PrependToStatementList(var St: TJSElement; Add: TJSElement; PosEl: TPasElement);
     // js var
     Procedure CombineVarStatements(St: TJSElement; PosEl: TPasElement); virtual;
+    Function IsSamePath(A, B: TJSElement): boolean; virtual;
+    Function HasExprCall(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
     Function CreateCompoundAssign(El: TPasImplAssign; AssignSt: TJSSimpleAssignStatement;
       const LeftResolved: TPasResolverResult; AContext: TConvertContext): TJSElement; virtual;
     Function ConvertInitVar(El: TPasImplElement; St: TJSElement; AContext: TConvertContext;
@@ -13279,6 +13285,87 @@ var
         Result:=ConvertExpression(El.Value,ValueContext);
     end;
 
+    function HasValueCall: boolean;
+    var
+      i: Integer;
+    begin
+      Result:=true;
+      if HasExprCall(El.Value,AContext) then exit;
+      for i:=0 to length(El.Params)-2 do
+        if HasExprCall(El.Params[i],AContext) then exit;
+      Result:=false;
+    end;
+
+    function CreateSetMemberCharAt(AssignJS: TJSElement; SetCall: TJSCallExpression;
+      IsRangeCheck: boolean): TJSElement;
+    // o[key] = rtl.setCharAt(o[key],index,value)  ->  rtl.setMemberCharAt(o,key,index,value)
+    // rtl.rcArrW(a,i,j,rtl.rcSetCharAt(...))  ->  rtl.rcSetMemberCharAt(rtl.rcArrR(a,i),j,index,value)
+    var
+      LHS, Obj, Key: TJSElement;
+      Args: TJSArrayLiteralElements;
+
+      function PopArg: TJSElement;
+      var
+        i: Integer;
+      begin
+        i:=Args.Count-1;
+        Result:=Args[i].Expr;
+        Args[i].Expr:=nil;
+        Args.Delete(i);
+      end;
+
+    begin
+      Result:=AssignJS;
+      if AssignJS is TJSSimpleAssignStatement then
+        begin
+        LHS:=TJSSimpleAssignStatement(AssignJS).LHS;
+        if IsSamePath(LHS,LHS) then exit;
+        if LHS is TJSBracketMemberExpression then
+          begin
+          Key:=TJSBracketMemberExpression(LHS).Name;
+          TJSBracketMemberExpression(LHS).Name:=nil;
+          end
+        else if LHS is TJSDotMemberExpression then
+          Key:=CreateLiteralString(El,String(TJSDotMemberExpression(LHS).Name))
+        else
+          exit;
+        Obj:=TJSMemberExpression(LHS).MExpr;
+        TJSMemberExpression(LHS).MExpr:=nil;
+        TJSSimpleAssignStatement(AssignJS).Expr:=nil;
+        end
+      else if (AssignJS is TJSCallExpression) and (AssignJS<>SetCall)
+          and (TJSCallExpression(AssignJS).Args.Count>2) then
+        begin
+        Args:=TJSCallExpression(AssignJS).Args.Elements;
+        if Args[Args.Count-1].Expr<>SetCall then exit;
+        PopArg;
+        Key:=PopArg;
+        if Args.Count=1 then
+          Obj:=PopArg
+        else
+          begin
+          Obj:=AssignJS;
+          AssignJS:=nil;
+          TJSCallExpression(Obj).Expr.Free;
+          TJSCallExpression(Obj).Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnRangeCheckArrayRead)]);
+          end;
+        end
+      else
+        exit;
+      AssignJS.Free;
+
+      SetCall.Expr.Free;
+      if IsRangeCheck then
+        SetCall.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnRangeCheckSetMemberCharAt)])
+      else
+        SetCall.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnSetMemberCharAt)]);
+      Args:=SetCall.Args.Elements;
+      Args[0].Expr.Free;
+      Args[0].Expr:=Obj;
+      SetCall.InsertArg(1,Key);
+      Result:=SetCall;
+    end;
+
   var
     CallEx: TJSCallExpression;
     Param: TPasExpr;
@@ -13338,6 +13425,8 @@ var
         AssignContext.Call:=CallEx;
         CallEx:=nil;
         Result:=CreateAssignStatement(El.Value,ConvertValue(SubContext),SubContext);
+        if HasValueCall then
+          Result:=CreateSetMemberCharAt(Result,TJSCallExpression(AssignContext.Call),IsRangeCheck);
       finally
         CallEx.Free;
         SubContext.RightSide.Free;
@@ -28358,51 +28447,115 @@ begin
     end;
 end;
 
+function TPasToJSConverter.IsSamePath(A, B: TJSElement): boolean;
+// true if A and B are the same expression without calls
+var
+  C: TClass;
+  ValA, ValB: TJSValue;
+begin
+  Result:=false;
+  if (A=nil) or (B=nil) then exit;
+  C:=A.ClassType;
+  if C<>B.ClassType then exit;
+  if C=TJSPrimaryExpressionIdent then
+    Result:=(TJSPrimaryExpressionIdent(A).Name=TJSPrimaryExpressionIdent(B).Name)
+      and (Pos('(',String(TJSPrimaryExpressionIdent(A).Name))<1)
+  else if C=TJSPrimaryExpressionThis then
+    Result:=true
+  else if C=TJSDotMemberExpression then
+    Result:=(TJSDotMemberExpression(A).Name=TJSDotMemberExpression(B).Name)
+      and (Pos('(',String(TJSDotMemberExpression(A).Name))<1)
+      and IsSamePath(TJSDotMemberExpression(A).MExpr,TJSDotMemberExpression(B).MExpr)
+  else if C=TJSBracketMemberExpression then
+    Result:=IsSamePath(TJSBracketMemberExpression(A).MExpr,TJSBracketMemberExpression(B).MExpr)
+      and IsSamePath(TJSBracketMemberExpression(A).Name,TJSBracketMemberExpression(B).Name)
+  else if C=TJSLiteral then
+    begin
+    ValA:=TJSLiteral(A).Value;
+    ValB:=TJSLiteral(B).Value;
+    if (ValA.ValueType<>ValB.ValueType) or (ValA.CustomValue<>ValB.CustomValue) then exit;
+    case ValA.ValueType of
+    jstNumber: Result:=ValA.AsNumber=ValB.AsNumber;
+    jstString: Result:=ValA.AsString=ValB.AsString;
+    end;
+    end
+  else if C.InheritsFrom(TJSAdditiveExpression)
+      or C.InheritsFrom(TJSMultiplicativeExpression) then
+    Result:=IsSamePath(TJSBinary(A).A,TJSBinary(B).A)
+      and IsSamePath(TJSBinary(A).B,TJSBinary(B).B)
+  else if C=TJSUnaryMinusExpression then
+    Result:=IsSamePath(TJSUnary(A).A,TJSUnary(B).A);
+end;
+
+function TPasToJSConverter.HasExprCall(Expr: TPasExpr;
+  AContext: TConvertContext): boolean;
+// true if evaluating Expr calls a function, except for built-in functions without side effects
+const
+  PureBuiltIns = [bfLength,bfOrd,bfChr,bfLow,bfHigh,bfPred,bfSucc];
+
+  function IsPureFunc(Value: TPasExpr): boolean;
+  // typecast or built-in function without side effects
+  var
+    Decl: TPasElement;
+  begin
+    Result:=false;
+    while (Value is TBinaryExpr) and (TBinaryExpr(Value).OpCode=eopSubIdent) do
+      Value:=TBinaryExpr(Value).Right;
+    if not (Value.CustomData is TResolvedReference) then exit;
+    Decl:=TResolvedReference(Value.CustomData).Declaration;
+    if Decl.CustomData is TResElDataBuiltInProc then
+      Result:=TResElDataBuiltInProc(Decl.CustomData).BuiltIn in PureBuiltIns
+    else
+      Result:=Decl is TPasType;
+  end;
+
+var
+  Ref: TResolvedReference;
+  Params: TParamsExpr;
+  i: Integer;
+begin
+  Result:=true;
+  if Expr=nil then exit(false);
+  if Expr.CustomData is TResolvedReference then
+    begin
+    Ref:=TResolvedReference(Expr.CustomData);
+    if [rrfNewInstance,rrfImplicitCallWithoutParams]*Ref.Flags<>[] then exit;
+    if Ref.Declaration is TPasProcedure then exit;
+    if (Ref.Declaration is TPasProperty)
+        and (AContext.Resolver.GetPasPropertyGetter(TPasProperty(Ref.Declaration)) is TPasProcedure) then
+      exit;
+    end;
+  if Expr is TParamsExpr then
+    begin
+    Params:=TParamsExpr(Expr);
+    if Params.Kind=pekFuncParams then
+      begin
+      if not IsPureFunc(Params.Value) then exit;
+      end
+    else if HasExprCall(Params.Value,AContext) then
+      exit;
+    for i:=0 to length(Params.Params)-1 do
+      if HasExprCall(Params.Params[i],AContext) then exit;
+    end
+  else if Expr is TBinaryExpr then
+    begin
+    if HasExprCall(TBinaryExpr(Expr).Left,AContext) or HasExprCall(TBinaryExpr(Expr).Right,AContext) then exit;
+    end
+  else if Expr is TUnaryExpr then
+    begin
+    if HasExprCall(TUnaryExpr(Expr).Operand,AContext) then exit;
+    end
+  else if not ((Expr is TPrimitiveExpr) or (Expr is TBoolConstExpr)
+      or (Expr is TNilExpr) or (Expr is TSelfExpr)) then
+    exit;
+  Result:=false;
+end;
+
 function TPasToJSConverter.CreateCompoundAssign(El: TPasImplAssign;
   AssignSt: TJSSimpleAssignStatement; const LeftResolved: TPasResolverResult;
   AContext: TConvertContext): TJSElement;
 // convert "a = a + b" to "a += b", if evaluating a has no side effects
 // convert "a = 2 * a" to "a *= 2", if a is a number
-
-  function IsSamePath(A, B: TJSElement): boolean;
-  // true if A and B are the same expression without calls
-  var
-    C: TClass;
-    ValA, ValB: TJSValue;
-  begin
-    Result:=false;
-    if (A=nil) or (B=nil) then exit;
-    C:=A.ClassType;
-    if C<>B.ClassType then exit;
-    if C=TJSPrimaryExpressionIdent then
-      Result:=(TJSPrimaryExpressionIdent(A).Name=TJSPrimaryExpressionIdent(B).Name)
-        and (Pos('(',String(TJSPrimaryExpressionIdent(A).Name))<1)
-    else if C=TJSPrimaryExpressionThis then
-      Result:=true
-    else if C=TJSDotMemberExpression then
-      Result:=(TJSDotMemberExpression(A).Name=TJSDotMemberExpression(B).Name)
-        and (Pos('(',String(TJSDotMemberExpression(A).Name))<1)
-        and IsSamePath(TJSDotMemberExpression(A).MExpr,TJSDotMemberExpression(B).MExpr)
-    else if C=TJSBracketMemberExpression then
-      Result:=IsSamePath(TJSBracketMemberExpression(A).MExpr,TJSBracketMemberExpression(B).MExpr)
-        and IsSamePath(TJSBracketMemberExpression(A).Name,TJSBracketMemberExpression(B).Name)
-    else if C=TJSLiteral then
-      begin
-      ValA:=TJSLiteral(A).Value;
-      ValB:=TJSLiteral(B).Value;
-      if (ValA.ValueType<>ValB.ValueType) or (ValA.CustomValue<>ValB.CustomValue) then exit;
-      case ValA.ValueType of
-      jstNumber: Result:=ValA.AsNumber=ValB.AsNumber;
-      jstString: Result:=ValA.AsString=ValB.AsString;
-      end;
-      end
-    else if C.InheritsFrom(TJSAdditiveExpression)
-        or C.InheritsFrom(TJSMultiplicativeExpression) then
-      Result:=IsSamePath(TJSBinary(A).A,TJSBinary(B).A)
-        and IsSamePath(TJSBinary(A).B,TJSBinary(B).B)
-    else if C=TJSUnaryMinusExpression then
-      Result:=IsSamePath(TJSUnary(A).A,TJSUnary(B).A);
-  end;
 
   function ReadsExternalMember(Expr: TPasExpr; IsTarget: boolean): boolean;
   // true if Expr reads a member of an external class, except the assigned one

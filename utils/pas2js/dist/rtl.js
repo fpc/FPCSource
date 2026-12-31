@@ -881,6 +881,11 @@ var rtl = {
     return rtl.setCharAt(s,index,c);
   },
 
+  rcSetMemberCharAt: function(o,name,index,c){
+    // range check setMemberCharAt
+    o[name] = rtl.rcSetCharAt(o[name],index,c);
+  },
+
   rcCharAt: function(s,index){
     // range check charAt
     if ((typeof(s)!=='string') || (index<0) || (index>=s.length)) rtl.raiseE('ERangeError');
@@ -1241,6 +1246,11 @@ var rtl = {
 
   setCharAt: function(s,index,c){
     return s.substr(0,index)+c+s.substr(index+1);
+  },
+
+  setMemberCharAt: function(o,name,index,c){
+    // o[name][index]=c for a string o[name]
+    o[name] = rtl.setCharAt(o[name],index,c);
   },
 
   getResStr: function(mod,name){

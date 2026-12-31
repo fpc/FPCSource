@@ -340,6 +340,7 @@ type
     Procedure TestString_Compare;
     Procedure TestString_SetLength;
     Procedure TestString_CharAt;
+    Procedure TestString_SetCharAt_EvalOnce;
     Procedure TestStringHMinusFail;
     Procedure TestStr;
     Procedure TestBaseType_AnsiStringFail;
@@ -1036,6 +1037,7 @@ type
     Procedure TestRangeChecks_ArrayIndex;
     Procedure TestRangeChecks_ArrayOfRecIndex;
     Procedure TestRangeChecks_StringIndex;
+    Procedure TestRangeChecks_StringIndex_EvalOnce;
     Procedure TestRangeChecks_ArrayOfStringIndex;
     Procedure TestRangeChecks_ArrayOfStringCharIndex;
     Procedure TestRangeChecks_TypecastInt;
@@ -10738,6 +10740,107 @@ begin
     '$mod.b = $mod.c <= $mod.s.charAt(0);',
     '$mod.s = rtl.setCharAt($mod.s, 0, $mod.c);',
     '$mod.s = rtl.setCharAt($mod.s, (2 + 3) - 1, $mod.c);',
+    '']));
+end;
+
+procedure TTestModule.TestString_SetCharAt_EvalOnce;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TNames = array of string;',
+  '  TObject = class',
+  '    Name: string;',
+  '    FNames: TNames;',
+  '    class var Title: string;',
+  '    function GetNames: TNames;',
+  '    property Names: TNames read GetNames;',
+  '  end;',
+  'var',
+  '  Dyn: TNames;',
+  '  Matrix: array of TNames;',
+  '  Obj: TObject;',
+  '  Func: function: longint;',
+  '  c: char;',
+  'function TObject.GetNames: TNames;',
+  'begin',
+  'end;',
+  'function GetInt: longint;',
+  'begin',
+  'end;',
+  'function GetObj: TObject;',
+  'begin',
+  'end;',
+  'procedure DoIt(var Arr: TNames);',
+  'begin',
+  '  Arr[GetInt][1]:=c;',
+  '  Arr[2][1]:=c;',
+  'end;',
+  'begin',
+  '  Dyn[GetInt()][1]:=c;',
+  '  Dyn[GetInt,2]:=c;',
+  '  Dyn[Func()][GetInt]:=Dyn[GetInt][2];',
+  '  Matrix[GetInt][GetInt+1][1]:=c;',
+  '  Matrix[GetInt,1,2]:=c;',
+  '  GetObj.Name[1]:=c;',
+  '  GetObj().FNames[2,1]:=c;',
+  '  GetObj.Title[1]:=c;',
+  '  Obj.Names[2,1]:=c;',
+  '  Obj.Name[GetInt]:=c;',
+  '  Dyn[length(Dyn)-1][1]:=c;',
+  '  Dyn[ord(c)][GetInt]:=c;',
+  '  with GetObj do Name[1]:=c;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestString_SetCharAt_EvalOnce',
+    LinesToStr([
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.Title = "";',
+    '  this.$init = function () {',
+    '    this.Name = "";',
+    '    this.FNames = [];',
+    '  };',
+    '  this.$final = function () {',
+    '    this.FNames = undefined;',
+    '  };',
+    '  this.GetNames = function () {',
+    '    var Result = [];',
+    '    return Result;',
+    '  };',
+    '});',
+    'this.Dyn = [];',
+    'this.Matrix = [];',
+    'this.Obj = null;',
+    'this.Func = null;',
+    'this.c = "\x00";',
+    'this.GetInt = function () {',
+    '  var Result = 0;',
+    '  return Result;',
+    '};',
+    'this.GetObj = function () {',
+    '  var Result = null;',
+    '  return Result;',
+    '};',
+    'this.DoIt = function (Arr) {',
+    '  rtl.setMemberCharAt(Arr.get(), $mod.GetInt(), 0, $mod.c);',
+    '  Arr.get()[2] = rtl.setCharAt(Arr.get()[2], 0, $mod.c);',
+    '};',
+    '']),
+    LinesToStr([
+    'rtl.setMemberCharAt($mod.Dyn, $mod.GetInt(), 0, $mod.c);',
+    'rtl.setMemberCharAt($mod.Dyn, $mod.GetInt(), 1, $mod.c);',
+    'rtl.setMemberCharAt($mod.Dyn, $mod.Func(), $mod.GetInt() - 1, $mod.Dyn[$mod.GetInt()].charAt(1));',
+    'rtl.setMemberCharAt($mod.Matrix[$mod.GetInt()], $mod.GetInt() + 1, 0, $mod.c);',
+    'rtl.setMemberCharAt($mod.Matrix[$mod.GetInt()], 1, 1, $mod.c);',
+    'rtl.setMemberCharAt($mod.GetObj(), "Name", 0, $mod.c);',
+    'rtl.setMemberCharAt($mod.GetObj().FNames, 2, 0, $mod.c);',
+    '$mod.TObject.Title = rtl.setCharAt($mod.GetObj().Title, 0, $mod.c);',
+    'rtl.setMemberCharAt($mod.Obj.GetNames(), 2, 0, $mod.c);',
+    '$mod.Obj.Name = rtl.setCharAt($mod.Obj.Name, $mod.GetInt() - 1, $mod.c);',
+    '$mod.Dyn[rtl.length($mod.Dyn) - 1] = rtl.setCharAt($mod.Dyn[rtl.length($mod.Dyn) - 1], 0, $mod.c);',
+    '$mod.Dyn[$mod.c.charCodeAt()] = rtl.setCharAt($mod.Dyn[$mod.c.charCodeAt()], $mod.GetInt() - 1, $mod.c);',
+    'var $with = $mod.GetObj();',
+    '$with.Name = rtl.setCharAt($with.Name, 0, $mod.c);',
     '']));
 end;
 
@@ -38877,6 +38980,72 @@ begin
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestRangeChecks_StringIndex_EvalOnce;
+begin
+  StartProgram(false);
+  Add([
+  '{$R+}',
+  'type',
+  '  TObject = class',
+  '    Name: string;',
+  '  end;',
+  'function GetInt: longint;',
+  'begin',
+  'end;',
+  'function GetObj: TObject;',
+  'begin',
+  'end;',
+  'procedure DoIt(var h: array of string);',
+  'var',
+  '  Dyn: array of string;',
+  '  Matrix: array of array of string;',
+  '  c: char;',
+  'begin',
+  '  Dyn[GetInt][1]:=c;',
+  '  Dyn[GetInt,2]:=c;',
+  '  Matrix[GetInt][2][1]:=c;',
+  '  Matrix[GetInt,GetInt,1]:=c;',
+  '  h[GetInt][1]:=c;',
+  '  GetObj.Name[1]:=c;',
+  '  Dyn[1][GetInt]:=c;',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRangeChecks_StringIndex_EvalOnce',
+    LinesToStr([
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.Name = "";',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'this.GetInt = function () {',
+    '  var Result = 0;',
+    '  return Result;',
+    '};',
+    'this.GetObj = function () {',
+    '  var Result = null;',
+    '  return Result;',
+    '};',
+    'this.DoIt = function (h) {',
+    '  var Dyn = [];',
+    '  var Matrix = [];',
+    '  var c = "\x00";',
+    '  rtl.rcSetMemberCharAt(Dyn, $mod.GetInt(), 0, c);',
+    '  rtl.rcSetMemberCharAt(Dyn, $mod.GetInt(), 1, c);',
+    '  rtl.rcSetMemberCharAt(rtl.rcArrR(Matrix, $mod.GetInt()), 2, 0, c);',
+    '  rtl.rcSetMemberCharAt(rtl.rcArrR(Matrix, $mod.GetInt()), $mod.GetInt(), 0, c);',
+    '  rtl.rcSetMemberCharAt(h.get(), $mod.GetInt(), 0, c);',
+    '  rtl.rcSetMemberCharAt($mod.GetObj(), "Name", 0, c);',
+    '  Dyn[1] = rtl.rcSetCharAt(Dyn[1], $mod.GetInt() - 1, c);',
+    '};',
+    '']),
+    LinesToStr([
     '']));
 end;
 
