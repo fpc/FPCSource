@@ -410,16 +410,6 @@ const
       TUnicodeCategory.ucModifierSymbol, TUnicodeCategory.ucOtherSymbol
     ];
 
-Function GetProps(aChar: UCS4Char) : PUC_Prop; inline; overload;
-
-var
-  aHigh,aLow : UnicodeChar;
-
-begin
-  FromUCS4(aChar,aHigh,aLow);
-  Result:=GetProps(aHigh,aLow);
-end;
-
 function IsDefined(aChar: UnicodeChar): Boolean; overload; inline;
 
 begin
@@ -1147,7 +1137,7 @@ end;
 
 class function TCharacter.IsSeparator(aChar: UCS4Char): Boolean;
 begin
- Result := (TUnicodeCategory(GetProps(Word(aChar))^.Category) in SEPARATOR_CATEGORIES);
+ Result := (TUnicodeCategory(GetProps(aChar)^.Category) in SEPARATOR_CATEGORIES);
 end;
 
 
@@ -1186,7 +1176,7 @@ end;
 
 class function TCharacter.IsUpper(aChar: UCS4Char): Boolean;
 begin
-  Result := (TUnicodeCategory(GetProps(Word(aChar))^.Category) = TUnicodeCategory.ucUppercaseLetter);
+  Result := (TUnicodeCategory(GetProps(aChar)^.Category) = TUnicodeCategory.ucUppercaseLetter);
 end;
 
 class function TCharacter.IsWhiteSpace(AChar : UnicodeChar) : Boolean;
@@ -1214,7 +1204,7 @@ end;
 
 class function TCharacter.IsWhiteSpace(aChar: UCS4Char): Boolean;
 begin
-  Result := GetProps(Word(aChar))^.WhiteSpace;
+  Result := GetProps(aChar)^.WhiteSpace;
 end;
 
 class function TCharacter.ToLower(AChar : UnicodeChar) : UnicodeChar;
