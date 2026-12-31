@@ -245,7 +245,7 @@ begin
     except on E: EListError do Temp.Free; end;
     try
       Temp := TInteger.Create(1);
-      OL.Last := TInteger.Create(1);
+      OL.Last := Temp;
       Fail('Assigning last on empty list should fail');
       exit;
     except on E: EListError do Temp.Free; end;

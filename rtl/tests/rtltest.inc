@@ -51,7 +51,13 @@ uses
   uttypes,
 {$ENDIF}
 {$IF DEFINED(TEST_FGL) or DEFINED(TEST_ALL)}
-  utfgl,
+  utfgl, utfgllists,
+{$ENDIF}
+{$IF DEFINED(TEST_CHARACTER) or DEFINED(TEST_ALL)}
+  utcharacter,
+{$ENDIF}
+{$IF DEFINED(TEST_SORTBASE) or DEFINED(TEST_ALL)}
+  utsortbase,
 {$ENDIF}
 {$IF DEFINED(TEST_SYSTEM) or DEFINED(TEST_ALL)}
   utcmonitor,

@@ -478,6 +478,182 @@ begin
   if not AssertEquals('Right',55,R.Right) then exit;
 end;
 
+function TestCenterPoint: TTestString;
+
+var
+  lPoint: TPoint;
+
+begin
+  Result:='';
+  lPoint:=CenterPoint(Rect(1,3,3,1));
+  if not AssertEquals('tw13872: small X',2,lPoint.X) then exit;
+  if not AssertEquals('tw13872: small Y',2,lPoint.Y) then exit;
+  lPoint:=CenterPoint(Rect(2000000000,-2000000000,2000000002,-2000000002));
+  if not AssertEquals('tw13872: large X',2000000001,lPoint.X) then exit;
+  if not AssertEquals('tw13872: large Y',-2000000001,lPoint.Y) then exit;
+  lPoint:=CenterPoint(Rect(-2000000000,2000000000,2000000002,-2000000002));
+  if not AssertEquals('tw13872: X with different signs',1,lPoint.X) then exit;
+  if not AssertEquals('tw13872: Y with different signs',-1,lPoint.Y) then exit;
+end;
+
+
+function TestNullPtrAssign: TTestString;
+
+var
+  lObject: TObject;
+  lPointer: Pointer;
+
+begin
+  Result:='';
+  lObject:=TObject(1);
+  lObject:=nullptr;
+  if not AssertTrue('nullptr sets an object to nil',Pointer(lObject)=nil) then exit;
+  lPointer:=Pointer(1);
+  lPointer:=nullptr;
+  if not AssertTrue('nullptr sets a pointer to nil',lPointer=nil) then exit;
+end;
+
+
+function TestNullPtrCompare: TTestString;
+
+begin
+  Result:='';
+  if not AssertTrue('nullptr = nil',nullptr=nil) then exit;
+  if not AssertTrue('nullptr = object',nullptr=TObject(nil)) then exit;
+  if not AssertTrue('nil = nullptr',nil=nullptr) then exit;
+  if not AssertTrue('object = nullptr',TObject(nil)=nullptr) then exit;
+  if not AssertFalse('nullptr <> nil',nullptr<>nil) then exit;
+  if not AssertFalse('nullptr <> object',nullptr<>TObject(nil)) then exit;
+  if not AssertFalse('nil <> nullptr',nil<>nullptr) then exit;
+  if not AssertFalse('object <> nullptr',TObject(nil)<>nullptr) then exit;
+end;
+
+
+type
+  TChildObject = class
+  public
+    class var InstanceCount: Integer;
+    // Counts the instance
+    constructor Create;
+    destructor Destroy; override;
+  end;
+
+  TParentObject = class
+  private
+    FChild: TScoped<TChildObject>;
+  public
+    class var InstanceCount: Integer;
+    // Counts the instance and creates a scoped child
+    constructor Create;
+    destructor Destroy; override;
+    // Returns the scoped child
+    function Child: TChildObject;
+  end;
+
+constructor TChildObject.Create;
+
+begin
+  Inc(InstanceCount);
+end;
+
+
+destructor TChildObject.Destroy;
+
+begin
+  Dec(InstanceCount);
+  inherited Destroy;
+end;
+
+
+constructor TParentObject.Create;
+
+begin
+  Inc(InstanceCount);
+  FChild.Assign(TChildObject.Create);
+end;
+
+
+destructor TParentObject.Destroy;
+
+begin
+  Dec(InstanceCount);
+  inherited Destroy;
+end;
+
+
+function TParentObject.Child: TChildObject;
+
+begin
+  Result:=FChild.Get;
+end;
+
+
+// Checks the number of parent and child instances
+function CheckInstances(const aMsg: string; aCount: Integer): Boolean;
+
+begin
+  Result:=AssertEquals(aMsg+', parents',aCount,TParentObject.InstanceCount)
+          and AssertEquals(aMsg+', children',aCount,TChildObject.InstanceCount);
+end;
+
+
+// Uses the Assign method of a local TScoped
+procedure ScopedAssign;
+
+var
+  lScoped: TScoped<TParentObject>;
+
+begin
+  lScoped.Assign(TParentObject.Create);
+  CheckInstances('Assign, in scope',1);
+  AssertTrue('Assign, Get returns the object',Assigned(lScoped.Get.Child));
+end;
+
+
+// Assigns an object to a local TScoped
+procedure ScopedFromObject;
+
+var
+  lScoped: TScoped<TParentObject>;
+
+begin
+  lScoped:=TParentObject.Create;
+  CheckInstances('operator from object, in scope',1);
+  AssertTrue('operator from object, Get returns the object',Assigned(lScoped.Get.Child));
+end;
+
+
+// Assigns a local TScoped to an object
+procedure ScopedToObject;
+
+var
+  lScoped: TScoped<TParentObject>;
+  lObject: TParentObject;
+
+begin
+  lScoped.Assign(TParentObject.Create);
+  lObject:=lScoped;
+  CheckInstances('operator to object, in scope',1);
+  AssertTrue('operator to object returns the object',lObject=lScoped.Get);
+  AssertTrue('operator to object, child',Assigned(lObject.Child));
+end;
+
+
+function TestScoped: TTestString;
+
+begin
+  Result:='';
+  TParentObject.InstanceCount:=0;
+  TChildObject.InstanceCount:=0;
+  ScopedAssign;
+  if not CheckInstances('Assign, after the scope',0) then exit;
+  ScopedFromObject;
+  if not CheckInstances('operator from object, after the scope',0) then exit;
+  ScopedToObject;
+  if not CheckInstances('operator to object, after the scope',0) then exit;
+end;
+
+
 Procedure RegisterTypesTests;
 
 Var
@@ -500,7 +676,7 @@ begin
   AddTest('TestInToDouble',TestInToDouble,P);
   AddTest('TestInToTMyRecord',TestInToTMyRecord,P);
   AddTest('TestInToTMyPackedRecord',TestInToTMyPackedRecord,P);
-  AddTest('TestInToAnsiChar',TestInToTMyPackedRecord,P);
+  AddTest('TestInToAnsiChar',TestInToAnsiChar,P);
   AddTest('TestInToUnicodeChar',TestInToUnicodeChar,P);
 
   {* testing offset *}
@@ -515,6 +691,11 @@ begin
   AddTest('Reflect',TestTPointF_Reflect,P);
   P:=AddSuite('TRectF',p2);
   AddTest('CenterAt',TestTRectF_CenterAt,P);
+  AddTest('CenterPoint',TestCenterPoint,P2);
+  AddTest('Scoped',TestScoped,P2);
+  P:=AddSuite('NullPtr',p2);
+  AddTest('Assign',TestNullPtrAssign,P);
+  AddTest('Compare',TestNullPtrCompare,P);
 
 end;
 

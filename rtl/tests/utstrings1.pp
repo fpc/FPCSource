@@ -98,7 +98,7 @@ begin
   Result:='';
   If not AssertEquals('Return value',@P,StrPCopy(P,S1)) then exit;
   If not AssertEquals('Correct copy',0,StrComp(P,S1)) then exit;
-  if not AssertEquals('Return value 2',@P,StrPCopy(P,S2)) then
+  if not AssertEquals('Return value 2',@P,StrPCopy(P,S2)) then exit;
   if not AssertEquals('Correct copy 2',0,StrComp(P,S2)) then exit;
 end;
 
@@ -143,6 +143,41 @@ begin
 end;
 
 
+Function teststrupperstrlower : TTestString;
+
+Const
+  P : PAnsiChar = 'This is a PCHAR string.@AZ[`az{';
+
+var
+  Buf : array[0..511] of AnsiChar;
+
+begin
+  Result:='';
+  StrCopy(Buf,P);
+  if not AssertEquals('StrUpper result',@Buf,StrUpper(Buf)) then exit;
+  if not AssertEquals('StrUpper resulting string',0,StrComp(Buf,'THIS IS A PCHAR STRING.@AZ[`AZ{')) then exit;
+  StrCopy(Buf,P);
+  if not AssertEquals('StrLower result',@Buf,StrLower(Buf)) then exit;
+  if not AssertEquals('StrLower resulting string',0,StrComp(Buf,'this is a pchar string.@az[`az{')) then exit;
+end;
+
+
+Function teststrecopy : TTestString;
+
+Const
+  P : PAnsiChar = 'abcdefg';
+
+var
+  Buf : array[0..99] of AnsiChar;
+
+begin
+  Result:='';
+  FillChar(Buf,SizeOf(Buf),'x');
+  if not AssertEquals('tw21443: StrECopy result',@Buf[7],StrECopy(Buf,P)) then exit;
+  if not AssertEquals('tw21443: StrECopy resulting string',0,StrComp(Buf,P)) then exit;
+end;
+
+
 Var
   P : Psuite;
 begin
@@ -155,4 +190,6 @@ begin
   AddTest('teststrpcopy',@teststrpcopy,P);
   AddTest('teststrend', @teststrend,P);
   AddTest('teststrscanstrrscan',@teststrscanstrrscan,P);
+  AddTest('teststrupperstrlower',@teststrupperstrlower,P);
+  AddTest('teststrecopy',@teststrecopy,P);
 end.
