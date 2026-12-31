@@ -821,6 +821,8 @@ type
     Procedure TestClassInterface_COM_ArrayOfIntf_BIFuncs;
     Procedure TestClassInterface_COM_ArrayOfIntf_BIFuncsVarParam;
     Procedure TestClassInterface_COM_ArrayOfArrayOfIntf_BIFuncsVarParam;
+    Procedure TestClassInterface_COM_ArrayOfIntf_InsertObject;
+    Procedure TestClassInterface_Corba_ArrayOfIntf_InsertObject;
     Procedure TestClassInterface_COM_ArrayOfIntf_ForIn;
     Procedure TestClassInterface_COM_StaticArrayOfIntfFail;
     Procedure TestClassInterface_COM_RecordIntfFail;
@@ -27618,6 +27620,125 @@ begin
     '  var n = 0;',
     '  rtl.rcArrW(g.get(), n, rtl.arrayInsert(i, rtl.rcArrR(g.get(), n), 1, "R"));',
     '  rtl.rcArrW(g.get(), n, rtl.arraySetLength(rtl.rcArrR(g.get(), n), "R", 4));',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_ArrayOfIntf_InsertObject;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  'type',
+  '  IUnknown = interface',
+  '    function _AddRef: longint;',
+  '    function _Release: longint;',
+  '  end;',
+  '  TBirdArray = array of IUnknown;',
+  '  TObject = class(IUnknown)',
+  '    function _AddRef: longint;',
+  '    function _Release: longint;',
+  '    constructor Create;',
+  '  end;',
+  'function TObject._AddRef: longint; begin end;',
+  'function TObject._Release: longint; begin end;',
+  'constructor TObject.Create; begin end;',
+  'procedure Run(var v: TBirdArray);',
+  'var',
+  '  o: TObject;',
+  '  a: TBirdArray;',
+  'begin',
+  '  insert(o,a,1);',
+  '  insert(TObject.Create,a,2);',
+  '  insert(o,v,3);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_ArrayOfIntf_InsertObject',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{D7ADB0E1-758A-322B-BDDF-21CD521DDFA9}", ["_AddRef", "_Release"], null);',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this._AddRef = function () {',
+    '    var Result = 0;',
+    '    return Result;',
+    '  };',
+    '  this._Release = function () {',
+    '    var Result = 0;',
+    '    return Result;',
+    '  };',
+    '  this.Create = function () {',
+    '    return this;',
+    '  };',
+    '  rtl.addIntf(this, $mod.IUnknown);',
+    '});',
+    'this.Run = function (v) {',
+    '  var o = null;',
+    '  var a = null;',
+    '  var $ir = rtl.createIntfRefs();',
+    '  try {',
+    '    a = rtl.arrayInsert($ir.ref(1, rtl.queryIntfT(o, $mod.IUnknown)), a, 1, "R");',
+    '    a = rtl.arrayInsert($ir.ref(2, rtl.queryIntfT($mod.TObject.$create("Create"), $mod.IUnknown)), a, 2, "R");',
+    '    v.set(rtl.arrayInsert($ir.ref(3, rtl.queryIntfT(o, $mod.IUnknown)), v.get(), 3, "RS"));',
+    '  } finally {',
+    '    $ir.free();',
+    '  };',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_Corba_ArrayOfIntf_InsertObject;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces corba}',
+  'type',
+  '  IUnknown = interface',
+  '  end;',
+  '  TBirdArray = array of IUnknown;',
+  '  TObject = class(IUnknown)',
+  '    constructor Create;',
+  '  end;',
+  'constructor TObject.Create; begin end;',
+  'procedure Run(var v: TBirdArray);',
+  'var',
+  '  o: TObject;',
+  '  a: TBirdArray;',
+  'begin',
+  '  insert(o,a,1);',
+  '  insert(TObject.Create,a,2);',
+  '  insert(o,v,3);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_Corba_ArrayOfIntf_InsertObject',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.Create = function () {',
+    '    return this;',
+    '  };',
+    '  rtl.addIntf(this, $mod.IUnknown);',
+    '});',
+    'this.Run = function (v) {',
+    '  var o = null;',
+    '  var a = [];',
+    '  a = rtl.arrayInsert(rtl.getIntfT(o, $mod.IUnknown), a, 1);',
+    '  a = rtl.arrayInsert(rtl.getIntfT($mod.TObject.$create("Create"), $mod.IUnknown), a, 2);',
+    '  v.set(rtl.arrayInsert(rtl.getIntfT(o, $mod.IUnknown), v.get(), 3));',
     '};',
     '']),
     LinesToStr([ // $mod.$main

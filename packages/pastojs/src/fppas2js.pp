@@ -2285,6 +2285,8 @@ type
     Function IsCurrencyFractional(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
     Function ConvertToCurrency(Expr: TPasExpr; const ExprResolved: TPasResolverResult;
       JS: TJSElement; AContext: TConvertContext): TJSElement; virtual;
+    Function ConvertClassInstToIntf(const TypeResolved: TPasResolverResult;
+      Expr: TPasExpr; JS: TJSElement; AContext: TConvertContext): TJSElement; virtual;
     Function ConvertInitCurrency(const TypeResolved: TPasResolverResult;
       Expr: TPasExpr; JS: TJSElement; AContext: TConvertContext): TJSElement; virtual;
     Function ConvertInitExpr(PasType: TPasType; Expr: TPasExpr;
@@ -17146,6 +17148,7 @@ begin
       aResolver.ComputeElement(aResolver.GetArrayElType(
         TPasArrayType(AssignContext.LeftResolved.LoTypeEl)),ParamResolved,[rcType]);
       ParamJS:=ConvertInitCurrency(ParamResolved,Param,ParamJS,AContext);
+      ParamJS:=ConvertClassInstToIntf(ParamResolved,Param,ParamJS,AContext);
       CloneType:=CreateArrayElCloneType(ParamResolved,El,AContext);
       end;
     Call.AddArg(ParamJS);
@@ -29126,6 +29129,42 @@ begin
     Result:=CreateMulNumber(Expr,Result,10000)
   else
     RaiseNotSupported(Expr,AContext,20261226201542,GetResolverResultDbg(ExprResolved));
+end;
+
+function TPasToJSConverter.ConvertClassInstToIntf(
+  const TypeResolved: TPasResolverResult; Expr: TPasExpr; JS: TJSElement;
+  AContext: TConvertContext): TJSElement;
+// JS is the converted Expr, which is stored in an element of type TypeResolved
+// class instance to COM interface: $ir.ref(id,rtl.queryIntfT(JS,IntfType))
+// class instance to CORBA interface: rtl.getIntfT(JS,IntfType)
+var
+  ExprResolved: TPasResolverResult;
+  IntfType: TPasClassType;
+  Call: TJSCallExpression;
+  FunName: TPas2JSBuiltInName;
+begin
+  Result:=JS;
+  if (TypeResolved.BaseType<>btContext)
+      or not (TypeResolved.LoTypeEl is TPasClassType) then exit;
+  IntfType:=TPasClassType(TypeResolved.LoTypeEl);
+  if IntfType.ObjKind<>okInterface then exit;
+  AContext.Resolver.ComputeElement(Expr,ExprResolved,[]);
+  if (ExprResolved.BaseType<>btContext)
+      or not (ExprResolved.LoTypeEl is TPasClassType)
+      or (TPasClassType(ExprResolved.LoTypeEl).ObjKind<>okClass) then exit;
+  if TPasClassType(ExprResolved.LoTypeEl).IsExternal then
+    RaiseNotSupported(Expr,AContext,20261231120000,'external class instance');
+  if IntfType.InterfaceType=citCom then
+    FunName:=pbifnIntfQueryIntfT
+  else
+    FunName:=pbifnIntfGetIntfT;
+  Call:=CreateCallExpression(Expr);
+  Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(FunName)]);
+  Call.AddArg(JS);
+  Call.AddArg(CreateReferencePathExpr(IntfType,AContext));
+  if IntfType.InterfaceType=citCom then
+    Call:=CreateIntfRef(Call,AContext,Expr);
+  Result:=Call;
 end;
 
 function TPasToJSConverter.ConvertInitCurrency(
