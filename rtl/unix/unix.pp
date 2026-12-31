@@ -342,8 +342,14 @@ Var
   DateNum: LongInt;
 Begin
   Datenum:=(Epoch Div 86400) + c1970;
+  Epoch:=Epoch Mod 86400;
+  if Epoch<0 then
+    begin
+    { before 1970: the day before, counted from its start }
+    Dec(Datenum);
+    Inc(Epoch,86400);
+    end;
   JulianToGregorian(DateNum,Year,Month,day);
-  Epoch:=Abs(Epoch Mod 86400);
   Hour:=Epoch Div 3600;
   Epoch:=Epoch Mod 3600;
   Minute:=Epoch Div 60;
