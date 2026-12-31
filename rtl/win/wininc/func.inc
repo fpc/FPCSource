@@ -1386,6 +1386,10 @@ function CONSOLE_REAL_OUTPUT_HANDLE : HANDLE;
   // fileapi.h
   function CreateFile2(lpFileName:LPCWSTR; dwDesiredAccess:DWORD; dwShareMode:DWORD;dwCreationDisposition:DWORD;pCreateExParams:LPCREATEFILE2_EXTENDED_PARAMETERS):HANDLE; external 'kernel32' name 'CreateFile2';
 
+  function AddClipboardFormatListener(Ahwnd:HWND):BOOL; stdcall; external 'user32' name 'AddClipboardFormatListener';
+  function RemoveClipboardFormatListener(Ahwnd:HWND):BOOL; stdcall; external 'user32' name 'RemoveClipboardFormatListener';
+  function GetClipboardSequenceNumber():DWORD; stdcall; external 'user32' name 'GetClipboardSequenceNumber';
+
 {$endif read_interface}
 
 {$ifdef read_implementation}
