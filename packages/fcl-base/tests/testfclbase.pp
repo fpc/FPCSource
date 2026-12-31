@@ -49,7 +49,8 @@ uses
   utcURIParser,
   utcFPHashList,
   utcBucketList,
-  utcNullStream
+  utcNullStream,
+  utcBinaryStreams
   ;
 
 var
@@ -99,6 +100,7 @@ begin
   utcFPHashList.RegisterTests;
   utcBucketList.RegisterTests;
   utcNullStream.RegisterTests;
+  utcBinaryStreams.RegisterTests;
   RunAllSysTests;
 end.
 

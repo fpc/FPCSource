@@ -27,10 +27,10 @@ Interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.Classes, System.SysUtils, System.RtlConsts;
+  System.Classes, System.SysUtils, System.RtlConsts, System.SysConst, Fcl.Streams.Null;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  Classes, SysUtils, RtlConsts;
+  Classes, SysUtils, RtlConsts, SysConst, NullStream;
 {$ENDIF FPC_DOTTEDUNITS}
 
 const
@@ -300,6 +300,98 @@ type
      property NewLine: string read FNewLine write FNewLine;
      property Encoding: TEncoding read FEncoding;
      property BaseStream: TStream read FStream;
+   end;
+
+   { TBinaryReader }
+
+   { Reads values from a stream as TBinaryWriter writes them: numbers in little endian order, characters in the
+     encoding, a string behind the count of its bytes }
+
+   TBinaryReader = class(TObject)
+   private
+     FStream: TStream;
+     FOwnsStream: Boolean;
+     FEncoding: TEncoding;
+     function BytesToText(const aBytes: TBytes): string;
+     function ReadCharacter(out aText: string): Boolean;
+   protected
+     function GetBaseStream: TStream; virtual;
+     function Read7BitEncodedInt: Integer; virtual;
+   public
+     constructor Create(aStream: TStream; aEncoding: TEncoding = nil; aOwnsStream: Boolean = False); overload;
+     constructor Create(const aFilename: string; aEncoding: TEncoding = nil); overload;
+     destructor Destroy; override;
+     procedure Close; virtual;
+     function PeekChar: Integer; virtual;
+     function Read: Integer; overload; virtual;
+     function Read(var aBuffer: TCharArray; aIndex, aCount: Integer): Integer; overload; virtual;
+     function Read(const aBuffer: TBytes; aIndex, aCount: Integer): Integer; overload; virtual;
+     function ReadBoolean: Boolean; virtual;
+     function ReadByte: Byte; virtual;
+     function ReadBytes(aCount: Integer): TBytes; virtual;
+     function ReadChar: Char; virtual;
+     function ReadChars(aCount: Integer): TCharArray; virtual;
+     function ReadDouble: Double; virtual;
+     function ReadSByte: ShortInt; inline;
+     function ReadShortInt: ShortInt; virtual;
+     function ReadSmallInt: SmallInt; virtual;
+     function ReadInt16: SmallInt; inline;
+     function ReadInteger: Integer; virtual;
+     function ReadInt32: Integer; inline;
+     function ReadInt64: Int64; virtual;
+     function ReadSingle: Single; virtual;
+     function ReadString: string; virtual;
+     function ReadWord: Word; virtual;
+     function ReadUInt16: Word; inline;
+     function ReadCardinal: Cardinal; virtual;
+     function ReadUInt32: Cardinal; inline;
+     function ReadUInt64: UInt64; virtual;
+     property BaseStream: TStream read GetBaseStream;
+   end;
+
+   { TBinaryWriter }
+
+   TBinaryWriter = class(TObject)
+   private
+     FStream: TStream;
+     FOwnsStream: Boolean;
+     FEncoding: TEncoding;
+     class var FNull: TBinaryWriter;
+     class destructor FreeNull;
+     class function GetNull: TBinaryWriter; static;
+     function TextToBytes(const aText: string): TBytes;
+   protected
+     function GetBaseStream: TStream; virtual;
+     procedure Write7BitEncodedInt(aValue: Integer); virtual;
+   public
+     constructor Create(aStream: TStream); overload;
+     constructor Create(aStream: TStream; aEncoding: TEncoding); overload;
+     constructor Create(aStream: TStream; aEncoding: TEncoding; aOwnsStream: Boolean); overload;
+     constructor Create(const aFilename: string; aAppend: Boolean = False); overload;
+     constructor Create(const aFilename: string; aAppend: Boolean; aEncoding: TEncoding); overload;
+     destructor Destroy; override;
+     procedure Close; virtual;
+     function Seek(const aOffset: Int64; aOrigin: TSeekOrigin): Int64; virtual;
+     procedure Write(aValue: Byte); overload; virtual;
+     procedure Write(aValue: Boolean); overload; virtual;
+     procedure Write(aValue: Char); overload; virtual;
+     procedure Write(const aValue: TCharArray); overload; virtual;
+     procedure Write(const aValue: TBytes); overload; virtual;
+     procedure Write(aValue: Double); overload; virtual;
+     procedure Write(aValue: Integer); overload; virtual;
+     procedure Write(aValue: SmallInt); overload; virtual;
+     procedure Write(aValue: ShortInt); overload; virtual;
+     procedure Write(aValue: Word); overload; virtual;
+     procedure Write(aValue: Cardinal); overload; virtual;
+     procedure Write(aValue: Int64); overload; virtual;
+     procedure Write(aValue: Single); overload; virtual;
+     procedure Write(const aValue: string); overload; virtual;
+     procedure Write(aValue: UInt64); overload; virtual;
+     procedure Write(const aValue: TCharArray; aIndex, aCount: Integer); overload; virtual;
+     procedure Write(const aValue: TBytes; aIndex, aCount: Integer); overload; virtual;
+     property BaseStream: TStream read GetBaseStream;
+     { a writer that writes nowhere }
+     class property Null: TBinaryWriter read GetNull;
    end;
 
 
@@ -616,6 +708,550 @@ procedure TStreamWriter.WriteLine(const aValue: TCharArray; aIndex, aCount: Inte
 begin
   Write(aValue,aIndex,aCount);
   WriteLine;
+end;
+
+{ TBinaryReader }
+
+procedure CheckRange(aLength: SizeInt; aIndex, aCount: Integer);
+begin
+  if (aIndex < 0) or (aCount < 0) or (aCount > aLength - aIndex) then
+    raise EArgumentOutOfRangeException.Create(SArgumentOutOfRange);
+end;
+
+constructor TBinaryReader.Create(aStream: TStream; aEncoding: TEncoding; aOwnsStream: Boolean);
+begin
+  inherited Create;
+  if aStream = nil then
+    raise EArgumentNilException.CreateFmt(SParamIsNil, ['aStream']);
+  if aEncoding = nil then
+    aEncoding := TEncoding.UTF8;
+  FStream := aStream;
+  FEncoding := aEncoding;
+  FOwnsStream := aOwnsStream;
+end;
+
+constructor TBinaryReader.Create(const aFilename: string; aEncoding: TEncoding);
+begin
+  Create(TFileStream.Create(aFilename, fmOpenRead or fmShareDenyWrite), aEncoding, True);
+end;
+
+destructor TBinaryReader.Destroy;
+begin
+  Close;
+  inherited Destroy;
+end;
+
+procedure TBinaryReader.Close;
+begin
+  if FOwnsStream then
+    FreeAndNil(FStream);
+end;
+
+function TBinaryReader.GetBaseStream: TStream;
+begin
+  Result := FStream;
+end;
+
+function TBinaryReader.BytesToText(const aBytes: TBytes): string;
+begin
+{$if sizeof(char)=1}
+  Result := FEncoding.GetAnsiString(aBytes);
+{$else}
+  Result := FEncoding.GetString(aBytes);
+{$endif}
+end;
+
+{ Reads one character; the result is False at the end of the stream }
+function TBinaryReader.ReadCharacter(out aText: string): Boolean;
+
+const
+  MaxSize = 4;
+
+var
+  Bytes, Again: TBytes;
+  Complete: Boolean;
+
+begin
+  aText := '';
+  Result := False;
+  Bytes := nil;
+  repeat
+    SetLength(Bytes, Length(Bytes) + 1);
+    if FStream.Read(Bytes[High(Bytes)], 1) <> 1 then
+      if Length(Bytes) = 1 then
+        Exit
+      else
+        raise EEncodingError.Create(SNoMappingForUnicodeCharacter);
+    { The bytes are a whole character if that character has just these bytes }
+    Complete := FEncoding.IsSingleByte;
+    if not Complete and (FEncoding.GetCharCount(Bytes) > 0) then
+      begin
+        Again := FEncoding.GetBytes(FEncoding.GetChars(Bytes));
+        Complete := (Length(Again) = Length(Bytes)) and CompareMem(Pointer(Again), Pointer(Bytes), Length(Bytes));
+      end;
+    if not Complete and (Length(Bytes) = MaxSize) then
+      raise EEncodingError.Create(SNoMappingForUnicodeCharacter);
+  until Complete;
+  aText := BytesToText(Bytes);
+  Result := True;
+end;
+
+function TBinaryReader.PeekChar: Integer;
+
+var
+  Start: Int64;
+
+begin
+  Start := FStream.Position;
+  try
+    Result := Read;
+  finally
+    FStream.Position := Start;
+  end;
+end;
+
+function TBinaryReader.Read: Integer;
+
+var
+  Text: string;
+
+begin
+  if not ReadCharacter(Text) then
+    Exit(-1);
+  if Length(Text) <> 1 then
+    raise EEncodingError.Create(SNoMappingForUnicodeCharacter);
+  Result := Ord(Text[1]);
+end;
+
+function TBinaryReader.Read(var aBuffer: TCharArray; aIndex, aCount: Integer): Integer;
+
+var
+  Text: string;
+
+begin
+  CheckRange(Length(aBuffer), aIndex, aCount);
+  Result := 0;
+  while (Result < aCount) and ReadCharacter(Text) do
+    begin
+      { A character can take more than one Char, but not a part of one }
+      if Length(Text) > aCount - Result then
+        raise EEncodingError.Create(SNoMappingForUnicodeCharacter);
+      Move(Text[1], aBuffer[aIndex + Result], Length(Text) * SizeOf(Char));
+      Inc(Result, Length(Text));
+    end;
+end;
+
+function TBinaryReader.Read(const aBuffer: TBytes; aIndex, aCount: Integer): Integer;
+begin
+  CheckRange(Length(aBuffer), aIndex, aCount);
+  if aCount = 0 then
+    Exit(0);
+  Result := FStream.Read(aBuffer[aIndex], aCount);
+  if Result < 0 then
+    Result := 0;
+end;
+
+function TBinaryReader.Read7BitEncodedInt: Integer;
+
+var
+  Part: Byte;
+  Shift: Integer;
+  Value: Cardinal;
+
+begin
+  Value := 0;
+  Shift := 0;
+  repeat
+    Part := ReadByte;
+    { the fifth byte has the last four bits }
+    if (Shift = 28) and (Part > $0F) then
+      raise EStreamError.Create(SReadError);
+    Value := Value or (Cardinal(Part and $7F) shl Shift);
+    Inc(Shift, 7);
+  until Part < $80;
+  Result := Integer(Value);
+end;
+
+function TBinaryReader.ReadBytes(aCount: Integer): TBytes;
+
+var
+  Have, Got: Integer;
+
+begin
+  if aCount < 0 then
+    raise EArgumentOutOfRangeException.Create(SArgumentOutOfRange);
+  Result := nil;
+  SetLength(Result, aCount);
+  { A pipe or a socket can give less than it is asked for before its end }
+  Have := 0;
+  repeat
+    Got := Read(Result, Have, aCount - Have);
+    Inc(Have, Got);
+  until Got = 0;
+  SetLength(Result, Have);
+end;
+
+function TBinaryReader.ReadChar: Char;
+
+var
+  Code: Integer;
+
+begin
+  Code := Read;
+  if Code < 0 then
+    raise EStreamError.Create(SReadError);
+  Result := Char(Code);
+end;
+
+function TBinaryReader.ReadChars(aCount: Integer): TCharArray;
+begin
+  if aCount < 0 then
+    raise EArgumentOutOfRangeException.Create(SArgumentOutOfRange);
+  Result := nil;
+  SetLength(Result, aCount);
+  SetLength(Result, Read(Result, 0, aCount));
+end;
+
+function TBinaryReader.ReadString: string;
+
+var
+  Bytes: TBytes;
+  Count: Integer;
+
+begin
+  Count := Read7BitEncodedInt;
+  if Count < 0 then
+    raise EStreamError.Create(SReadError);
+  if Count = 0 then
+    Exit('');
+  Bytes := nil;
+  SetLength(Bytes, Count);
+  FStream.ReadBuffer(Bytes[0], Count);
+  Result := BytesToText(Bytes);
+end;
+
+function TBinaryReader.ReadDouble: Double;
+
+var
+  Value: UInt64;
+
+begin
+  Value := ReadUInt64;
+  Move(Value, Result, SizeOf(Result));
+end;
+
+function TBinaryReader.ReadSingle: Single;
+
+var
+  Value: Cardinal;
+
+begin
+  Value := ReadCardinal;
+  Move(Value, Result, SizeOf(Result));
+end;
+
+function TBinaryReader.ReadBoolean: Boolean;
+begin
+  Result := ReadByte <> 0;
+end;
+
+function TBinaryReader.ReadByte: Byte;
+begin
+  Result := FStream.ReadByte;
+end;
+
+function TBinaryReader.ReadSByte: ShortInt;
+begin
+  Result := ReadShortInt;
+end;
+
+function TBinaryReader.ReadShortInt: ShortInt;
+begin
+  Result := ShortInt(ReadByte);
+end;
+
+function TBinaryReader.ReadSmallInt: SmallInt;
+begin
+  Result := SmallInt(FStream.ReadWordLE);
+end;
+
+function TBinaryReader.ReadInt16: SmallInt;
+begin
+  Result := ReadSmallInt;
+end;
+
+function TBinaryReader.ReadInteger: Integer;
+begin
+  Result := Integer(FStream.ReadDWordLE);
+end;
+
+function TBinaryReader.ReadInt32: Integer;
+begin
+  Result := ReadInteger;
+end;
+
+function TBinaryReader.ReadInt64: Int64;
+begin
+  Result := Int64(FStream.ReadQWordLE);
+end;
+
+function TBinaryReader.ReadWord: Word;
+begin
+  Result := FStream.ReadWordLE;
+end;
+
+function TBinaryReader.ReadUInt16: Word;
+begin
+  Result := ReadWord;
+end;
+
+function TBinaryReader.ReadCardinal: Cardinal;
+begin
+  Result := FStream.ReadDWordLE;
+end;
+
+function TBinaryReader.ReadUInt32: Cardinal;
+begin
+  Result := ReadCardinal;
+end;
+
+function TBinaryReader.ReadUInt64: UInt64;
+begin
+  Result := FStream.ReadQWordLE;
+end;
+
+{ TBinaryWriter }
+
+constructor TBinaryWriter.Create(aStream: TStream);
+begin
+  Create(aStream, nil, False);
+end;
+
+constructor TBinaryWriter.Create(aStream: TStream; aEncoding: TEncoding);
+begin
+  Create(aStream, aEncoding, False);
+end;
+
+constructor TBinaryWriter.Create(aStream: TStream; aEncoding: TEncoding; aOwnsStream: Boolean);
+begin
+  inherited Create;
+  if aStream = nil then
+    raise EArgumentNilException.CreateFmt(SParamIsNil, ['aStream']);
+  if aEncoding = nil then
+    aEncoding := TEncoding.UTF8;
+  FStream := aStream;
+  FEncoding := aEncoding;
+  FOwnsStream := aOwnsStream;
+end;
+
+constructor TBinaryWriter.Create(const aFilename: string; aAppend: Boolean);
+begin
+  Create(aFilename, aAppend, nil);
+end;
+
+constructor TBinaryWriter.Create(const aFilename: string; aAppend: Boolean; aEncoding: TEncoding);
+
+var
+  Stream: TFileStream;
+
+begin
+  if aAppend and FileExists(aFilename) then
+    begin
+      Stream := TFileStream.Create(aFilename, fmOpenWrite or fmShareDenyWrite);
+      Stream.Seek(0, soEnd);
+    end
+  else
+    Stream := TFileStream.Create(aFilename, fmCreate or fmShareDenyWrite);
+  Create(Stream, aEncoding, True);
+end;
+
+destructor TBinaryWriter.Destroy;
+begin
+  Close;
+  inherited Destroy;
+end;
+
+class destructor TBinaryWriter.FreeNull;
+begin
+  if FNull <> nil then
+    FNull.FStream.Free;
+  FreeAndNil(FNull);
+end;
+
+class function TBinaryWriter.GetNull: TBinaryWriter;
+
+var
+  Writer: TBinaryWriter;
+
+begin
+  if FNull = nil then
+    begin
+      { Closing it changes nothing: everybody has the same one }
+      Writer := TBinaryWriter.Create(TNullStream.Create, nil, False);
+      { another thread can have made one meanwhile }
+      if InterlockedCompareExchange(Pointer(FNull), Pointer(Writer), nil) <> nil then
+        begin
+          Writer.FStream.Free;
+          Writer.Free;
+        end;
+    end;
+  Result := FNull;
+end;
+
+procedure TBinaryWriter.Close;
+begin
+  if FOwnsStream then
+    FreeAndNil(FStream);
+end;
+
+function TBinaryWriter.GetBaseStream: TStream;
+begin
+  Result := FStream;
+end;
+
+function TBinaryWriter.Seek(const aOffset: Int64; aOrigin: TSeekOrigin): Int64;
+begin
+  Result := FStream.Seek(aOffset, aOrigin);
+end;
+
+function TBinaryWriter.TextToBytes(const aText: string): TBytes;
+begin
+{$if sizeof(char)=1}
+  Result := FEncoding.GetAnsiBytes(aText);
+{$else}
+  Result := FEncoding.GetBytes(aText);
+{$endif}
+end;
+
+procedure TBinaryWriter.Write7BitEncodedInt(aValue: Integer);
+
+var
+  Rest: Cardinal;
+
+begin
+  Rest := Cardinal(aValue);
+  while Rest >= $80 do
+    begin
+      Write(Byte(Rest and $7F or $80));
+      Rest := Rest shr 7;
+    end;
+  Write(Byte(Rest));
+end;
+
+procedure TBinaryWriter.Write(aValue: Byte);
+begin
+  FStream.WriteByte(aValue);
+end;
+
+procedure TBinaryWriter.Write(aValue: Boolean);
+begin
+  Write(Byte(Ord(aValue)));
+end;
+
+procedure TBinaryWriter.Write(aValue: Integer);
+begin
+  FStream.WriteDWordLE(Cardinal(aValue));
+end;
+
+procedure TBinaryWriter.Write(aValue: SmallInt);
+begin
+  FStream.WriteWordLE(Word(aValue));
+end;
+
+procedure TBinaryWriter.Write(aValue: ShortInt);
+begin
+  Write(Byte(aValue));
+end;
+
+procedure TBinaryWriter.Write(aValue: Word);
+begin
+  FStream.WriteWordLE(aValue);
+end;
+
+procedure TBinaryWriter.Write(aValue: Cardinal);
+begin
+  FStream.WriteDWordLE(aValue);
+end;
+
+procedure TBinaryWriter.Write(aValue: Int64);
+begin
+  FStream.WriteQWordLE(QWord(aValue));
+end;
+
+procedure TBinaryWriter.Write(aValue: UInt64);
+begin
+  FStream.WriteQWordLE(aValue);
+end;
+
+procedure TBinaryWriter.Write(aValue: Double);
+
+var
+  Value: UInt64;
+
+begin
+  Move(aValue, Value, SizeOf(Value));
+  Write(Value);
+end;
+
+procedure TBinaryWriter.Write(aValue: Single);
+
+var
+  Value: Cardinal;
+
+begin
+  Move(aValue, Value, SizeOf(Value));
+  Write(Value);
+end;
+
+procedure TBinaryWriter.Write(aValue: Char);
+begin
+{$if sizeof(char)=2}
+  { A half of a surrogate pair is no character in any other encoding }
+  if (aValue >= #$D800) and (aValue <= #$DFFF) and (FEncoding.CodePage <> CP_UTF16) and (FEncoding.CodePage <> CP_UTF16BE) then
+    raise EArgumentException.Create(SNoMappingForUnicodeCharacter);
+{$endif}
+  Write(TextToBytes(aValue));
+end;
+
+procedure TBinaryWriter.Write(const aValue: string);
+
+var
+  Bytes: TBytes;
+
+begin
+  Bytes := TextToBytes(aValue);
+  Write7BitEncodedInt(Length(Bytes));
+  Write(Bytes);
+end;
+
+procedure TBinaryWriter.Write(const aValue: TCharArray);
+begin
+  Write(aValue, 0, Length(aValue));
+end;
+
+procedure TBinaryWriter.Write(const aValue: TCharArray; aIndex, aCount: Integer);
+
+var
+  Text: string;
+
+begin
+  CheckRange(Length(aValue), aIndex, aCount);
+  if aCount = 0 then
+    Exit;
+  SetString(Text, PChar(@aValue[aIndex]), aCount);
+  Write(TextToBytes(Text));
+end;
+
+procedure TBinaryWriter.Write(const aValue: TBytes);
+begin
+  Write(aValue, 0, Length(aValue));
+end;
+
+procedure TBinaryWriter.Write(const aValue: TBytes; aIndex, aCount: Integer);
+begin
+  CheckRange(Length(aValue), aIndex, aCount);
+  if aCount > 0 then
+    FStream.WriteBuffer(aValue[aIndex], aCount);
 end;
 
 { TStringWriter }
