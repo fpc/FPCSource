@@ -343,6 +343,9 @@ type
     Procedure TestSetLength_EvalOnce;
     Procedure TestSet_IncludeExclude_EvalOnce;
     Procedure TestArray_PropertyStringCharIndex;
+    Procedure TestProperty_IndexedArrayElement;
+    Procedure TestIncDec_PropertyArrayElement;
+    Procedure TestIncDec_PropertyFail;
     Procedure TestProperty_SetCharAtFail;
     Procedure TestProperty_IndexedSetCharAtFail;
     Procedure TestString_SetCharAt_EvalOnce;
@@ -11081,6 +11084,176 @@ begin
     '$mod.Obj.FStats[5][1] = rtl.setCharAt($mod.Obj.FStats[5][1], 0, $mod.c);',
     '$mod.Obj.FStats[5][1] = rtl.setCharAt($mod.Obj.FStats[5][1], 0, $mod.c);',
     '']));
+end;
+
+procedure TTestModule.TestProperty_IndexedArrayElement;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TNames = array of string;',
+  '  TMatrix = array of TNames;',
+  '  TStat = array[1..2] of string;',
+  '  TObject = class',
+  '    function GetRow(Index: longint): TNames;',
+  '    function GetNamed(const Name: string; Index: longint): TNames;',
+  '    function GetMatrix(Index: longint): TMatrix;',
+  '    function GetStat(Index: longint): TStat;',
+  '    function GetSub(Index: longint): TObject;',
+  '    property Rows[Index: longint]: TNames read GetRow; default;',
+  '    property Named[const Name: string; Index: longint]: TNames read GetNamed;',
+  '    property Matrix[Index: longint]: TMatrix read GetMatrix;',
+  '    property Stat[Index: longint]: TStat read GetStat;',
+  '    property Subs[Index: longint]: TObject read GetSub;',
+  '  end;',
+  'function TObject.GetRow(Index: longint): TNames;',
+  'begin',
+  'end;',
+  'function TObject.GetNamed(const Name: string; Index: longint): TNames;',
+  'begin',
+  'end;',
+  'function TObject.GetMatrix(Index: longint): TMatrix;',
+  'begin',
+  'end;',
+  'function TObject.GetStat(Index: longint): TStat;',
+  'begin',
+  'end;',
+  'function TObject.GetSub(Index: longint): TObject;',
+  'begin',
+  '  Result.Rows[1][2]:=Rows[3][4];',
+  'end;',
+  'var',
+  '  Obj: TObject;',
+  '  s: string;',
+  '  c: char;',
+  'begin',
+  '  s:=Obj.Rows[2][0];',
+  '  Obj.Rows[2][0]:=s;',
+  '  c:=Obj.Rows[2][0][1];',
+  '  c:=Obj.Rows[2][0,1];',
+  '  Obj.Rows[2][0][1]:=c;',
+  '  s:=Obj[2][0];',
+  '  Obj[2][0]:=s;',
+  '  s:=Obj.Named[''a'',1][3];',
+  '  s:=Obj.Matrix[1][2][3];',
+  '  Obj.Matrix[1][2,3]:=s;',
+  '  s:=Obj.Stat[1][2];',
+  '  s:=Obj.Subs[1][2][3];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestProperty_IndexedArrayElement',
+    LinesToStr([
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.GetRow = function (Index) {',
+    '    var Result = [];',
+    '    return Result;',
+    '  };',
+    '  this.GetNamed = function (Name, Index) {',
+    '    var Result = [];',
+    '    return Result;',
+    '  };',
+    '  this.GetMatrix = function (Index) {',
+    '    var Result = [];',
+    '    return Result;',
+    '  };',
+    '  this.GetStat = function (Index) {',
+    '    var Result = rtl.arraySetLength(null, "", 2);',
+    '    return Result;',
+    '  };',
+    '  this.GetSub = function (Index) {',
+    '    var Result = null;',
+    '    Result.GetRow(1)[2] = this.GetRow(3)[4];',
+    '    return Result;',
+    '  };',
+    '});',
+    'this.Obj = null;',
+    'this.s = "";',
+    'this.c = "\x00";',
+    '']),
+    LinesToStr([
+    '$mod.s = $mod.Obj.GetRow(2)[0];',
+    '$mod.Obj.GetRow(2)[0] = $mod.s;',
+    '$mod.c = $mod.Obj.GetRow(2)[0].charAt(0);',
+    '$mod.c = $mod.Obj.GetRow(2)[0].charAt(0);',
+    'rtl.setMemberCharAt($mod.Obj.GetRow(2), 0, 0, $mod.c);',
+    '$mod.s = $mod.Obj.GetRow(2)[0];',
+    '$mod.Obj.GetRow(2)[0] = $mod.s;',
+    '$mod.s = $mod.Obj.GetNamed("a", 1)[3];',
+    '$mod.s = $mod.Obj.GetMatrix(1)[2][3];',
+    '$mod.Obj.GetMatrix(1)[2][3] = $mod.s;',
+    '$mod.s = $mod.Obj.GetStat(1)[1];',
+    '$mod.s = $mod.Obj.GetSub(1).GetRow(2)[3];',
+    '']));
+end;
+
+procedure TTestModule.TestIncDec_PropertyArrayElement;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TInts = array of longint;',
+  '  TObject = class',
+  '    FInts: TInts;',
+  '    function GetRow(Index: longint): TInts;',
+  '    property Ints: TInts read FInts;',
+  '    property Rows[Index: longint]: TInts read GetRow;',
+  '  end;',
+  'function TObject.GetRow(Index: longint): TInts;',
+  'begin',
+  'end;',
+  'var',
+  '  Obj: TObject;',
+  'begin',
+  '  inc(Obj.Ints[2]);',
+  '  dec(Obj.Ints[3],4);',
+  '  inc(Obj.Rows[5][6]);',
+  '  dec(Obj.Rows[7][8],9);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestIncDec_PropertyArrayElement',
+    LinesToStr([
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.FInts = [];',
+    '  };',
+    '  this.$final = function () {',
+    '    this.FInts = undefined;',
+    '  };',
+    '  this.GetRow = function (Index) {',
+    '    var Result = [];',
+    '    return Result;',
+    '  };',
+    '});',
+    'this.Obj = null;',
+    '']),
+    LinesToStr([
+    '$mod.Obj.FInts[2] += 1;',
+    '$mod.Obj.FInts[3] -= 4;',
+    '$mod.Obj.GetRow(5)[6] += 1;',
+    '$mod.Obj.GetRow(7)[8] -= 9;',
+    '']));
+end;
+
+procedure TTestModule.TestIncDec_PropertyFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class',
+  '    FNr: longint;',
+  '    property Nr: longint read FNr write FNr;',
+  '  end;',
+  'var Obj: TObject;',
+  'begin',
+  '  inc(Obj.Nr);',
+  '']);
+  SetExpectedConverterError('Pascal element not supported: :TBinaryExpr [20170501151316]',
+    nPasElementNotSupported);
+  ConvertProgram;
 end;
 
 procedure TTestModule.TestProperty_SetCharAtFail;

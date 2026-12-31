@@ -2263,6 +2263,7 @@ type
     // js var
     Procedure CombineVarStatements(St: TJSElement; PosEl: TPasElement); virtual;
     Function IsSamePath(A, B: TJSElement): boolean; virtual;
+    Function IsDynArrayElement(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
     Function HasExprCall(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
     Function ShareAssignCalls(Target: TPasExpr; AssignJS: TJSElement; ValueCall: TJSCallExpression;
       AContext: TConvertContext): TJSElement; virtual;
@@ -13300,31 +13301,6 @@ var
       Result:=false;
     end;
 
-    function IsDynArrayElement(Expr: TPasExpr): boolean;
-    // true if the path of brackets at the end of Expr goes through a dynamic array
-    var
-      ArrResolved: TPasResolverResult;
-      TypeEl: TPasType;
-      Cnt: Integer;
-    begin
-      Result:=true;
-      while (Expr is TParamsExpr) and (TParamsExpr(Expr).Kind=pekArrayParams) do
-        begin
-        Cnt:=length(TParamsExpr(Expr).Params);
-        Expr:=TParamsExpr(Expr).Value;
-        AContext.Resolver.ComputeElement(Expr,ArrResolved,[]);
-        TypeEl:=ArrResolved.LoTypeEl;
-        if ArrResolved.BaseType<>btContext then break;
-        while (Cnt>0) and (TypeEl is TPasArrayType) do
-          begin
-          if AContext.Resolver.IsDynArray(TypeEl) then exit;
-          dec(Cnt,Max(length(TPasArrayType(TypeEl).Ranges),1));
-          TypeEl:=AContext.Resolver.ResolveAliasType(TPasArrayType(TypeEl).ElType);
-          end;
-        end;
-      Result:=false;
-    end;
-
     function CreateSetMemberCharAt(AssignJS: TJSElement; SetCall: TJSCallExpression;
       IsRangeCheck: boolean): TJSElement;
     // o[key] = rtl.setCharAt(o[key],index,value)  ->  rtl.setMemberCharAt(o,key,index,value)
@@ -13416,7 +13392,7 @@ var
       if AssignContext.RightSide=nil then
         RaiseInconsistency(20180123192020,El);
 
-      if (ResolvedValue.IdentEl is TPasProperty) and not IsDynArrayElement(El.Value) then
+      if (ResolvedValue.IdentEl is TPasProperty) and not IsDynArrayElement(El.Value,AContext) then
         RaiseNotSupported(El,AContext,20180124115924);
 
       CallEx:=nil;
@@ -14122,8 +14098,9 @@ begin
     // aString[]
     ConvertStringBracket(ResolvedEl,nil)
   else if (ResolvedEl.IdentEl is TPasProperty)
-      and (aResolver.GetPasPropertyArgs(TPasProperty(ResolvedEl.IdentEl)).Count>0) then
-    // aProperty[]
+      and (aResolver.GetPasPropertyArgs(TPasProperty(ResolvedEl.IdentEl)).Count>0)
+      and not ((El.Value is TParamsExpr) and (TParamsExpr(El.Value).Kind=pekArrayParams)) then
+    // aProperty[], but not aProperty[][]
     ConvertIndexedProperty(TPasProperty(ResolvedEl.IdentEl),AContext,true)
   else if ResolvedEl.BaseType=btContext then
     begin
@@ -15897,7 +15874,7 @@ begin
         exit;
         end;
       end
-    else if ExprResolved.IdentEl is TPasProperty then
+    else if (ExprResolved.IdentEl is TPasProperty) and not IsDynArrayElement(Expr,AContext) then
       begin
       RaiseNotSupported(Expr,AContext,20170501151316);
       end;
@@ -28517,6 +28494,32 @@ begin
       and IsSamePath(TJSBinary(A).B,TJSBinary(B).B)
   else if C=TJSUnaryMinusExpression then
     Result:=IsSamePath(TJSUnary(A).A,TJSUnary(B).A);
+end;
+
+function TPasToJSConverter.IsDynArrayElement(Expr: TPasExpr;
+  AContext: TConvertContext): boolean;
+// true if the path of brackets at the end of Expr goes through a dynamic array
+var
+  ArrResolved: TPasResolverResult;
+  TypeEl: TPasType;
+  Cnt: Integer;
+begin
+  Result:=true;
+  while (Expr is TParamsExpr) and (TParamsExpr(Expr).Kind=pekArrayParams) do
+    begin
+    Cnt:=length(TParamsExpr(Expr).Params);
+    Expr:=TParamsExpr(Expr).Value;
+    AContext.Resolver.ComputeElement(Expr,ArrResolved,[]);
+    TypeEl:=ArrResolved.LoTypeEl;
+    if ArrResolved.BaseType<>btContext then break;
+    while (Cnt>0) and (TypeEl is TPasArrayType) do
+      begin
+      if AContext.Resolver.IsDynArray(TypeEl) then exit;
+      dec(Cnt,Max(length(TPasArrayType(TypeEl).Ranges),1));
+      TypeEl:=AContext.Resolver.ResolveAliasType(TPasArrayType(TypeEl).ElType);
+      end;
+    end;
+  Result:=false;
 end;
 
 function TPasToJSConverter.HasExprCall(Expr: TPasExpr;
