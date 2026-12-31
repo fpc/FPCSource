@@ -651,49 +651,6 @@ begin
     end;
 end;
 
-type
-  TGetFinalPathNameByHandle = function(aHandle : THandle; Buf : LPSTR; BufSize : DWord; Flags : DWord) : DWORD; stdcall;
-var
-  GetFinalPathNameByHandle:TGetFinalPathNameByHandle=nil;
-
-Const
-  VOLUME_NAME_NT = $2;
-
-Function FollowSymlink(const aLink: String): String;
-Var
-  Attrs: Cardinal;
-  aHandle: THandle;
-  oFlags: DWord;
-  Buf : Array[0..Max_Path] of AnsiChar;
-  Len : Integer;
-
-begin
-  Result:='';
-  FillChar(Buf,MAX_PATH+1,0);
-  if Not FileExists(aLink,False) then
-    exit;
-  if not CheckWin32Version(6, 0) or not(assigned(GetFinalPathNameByHandle)) then
-    exit;
-  Attrs:=GetFileAttributes(PAnsiChar(aLink));
-  if (Attrs=INVALID_FILE_ATTRIBUTES) or ((Attrs and faSymLink)=0) then
-    exit;
-  oFLags:=0;
-  // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilea
-  if (Attrs and faDirectory)=faDirectory then
-    oFlags:=FILE_FLAG_BACKUP_SEMANTICS;
-  aHandle:=CreateFile(PAnsiChar(aLink),GENERIC_READ,FILE_SHARE_READ,nil,OPEN_EXISTING,oFlags,0);
-  if aHandle=INVALID_HANDLE_VALUE then
-    exit;
-  try
-    Len:=GetFinalPathNameByHandle(aHandle,@Buf,MAX_PATH,VOLUME_NAME_NT);
-    If Len<=0 then
-      exit;
-    Result:=StrPas(PAnsiChar(@Buf));
-  finally
-    CloseHandle(aHandle);
-  end;
-end;
-
 Function InternalFindFirst (Const Path : UnicodeString; Attr : Longint; out Rslt : TAbstractSearchRec; var Name : UnicodeString) : Longint;
 begin
   Name:=Path;
@@ -767,25 +724,39 @@ end;
 
 function FileGetDateTimeInfo(const FileName: string;
   out DateTime: TDateTimeInfoRec; FollowLink: Boolean = True): Boolean;
+const
+  CShareAny = FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE;
 var
   Data: TWin32FindDataW;
+  Info: TByHandleFileInformation;
+  Handle: THandle;
   FN: unicodestring;
 begin
   Result := False;
   SetLastError(ERROR_SUCCESS);
+  Data:=Default(TWin32FindDataW);
   FN:=FileName;
   if Not GetFileAttributesExW(PWideChar(FN), GetFileExInfoStandard, @Data) then
     exit;
-  if ((Data.dwFileAttributes and faSymlink)=faSymlink) then
+  if FollowLink and ((Data.dwFileAttributes and faSymlink)=faSymlink) then
     begin
-    if FollowLink then
-      begin
-      FN:=FollowSymlink(FileName);
-      if FN='' then
+    { let Windows resolve the link }
+    Handle:=CreateFileW(PWideChar(FN), FILE_READ_ATTRIBUTES, CShareAny, Nil,
+              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
+    if Handle=INVALID_HANDLE_VALUE then
+      exit;
+    try
+      if not GetFileInformationByHandle(Handle, Info) then
         exit;
-      if not GetFileAttributesExW(PWideChar(FN), GetFileExInfoStandard, @Data) then
-        exit;
-      end;
+    finally
+      CloseHandle(Handle);
+    end;
+    Data.dwFileAttributes:=Info.dwFileAttributes;
+    Data.ftCreationTime:=Info.ftCreationTime;
+    Data.ftLastAccessTime:=Info.ftLastAccessTime;
+    Data.ftLastWriteTime:=Info.ftLastWriteTime;
+    Data.nFileSizeHigh:=Info.nFileSizeHigh;
+    Data.nFileSizeLow:=Info.nFileSizeLow;
     end;
   DateTime.Data:=Data;
   Result:=True;
@@ -1783,8 +1754,6 @@ begin
   // GetTimeZoneInformationForYear is supported only on Vista and newer
   if (kernel32dll<>0) and (Win32MajorVersion>=6) then
     GetTimeZoneInformationForYear:=TGetTimeZoneInformationForYear(GetProcAddress(kernel32dll,'GetTimeZoneInformationForYear'));
-  if (kernel32dll<>0) then
-    GetFinalPathNameByHandle:=TGetFinalPathNameByHandle(GetProcAddress(kernel32dll,'GetFinalPathNameByHandleA'));
   // LocaleNameToLCID is supported only on Vista and newer
   if (kernel32dll<>0) and (Win32MajorVersion>=6) then
     begin
@@ -1949,7 +1918,8 @@ end;
 
 
 { Convert compare options to CompareString flags. coLingIgnoreCase and coLingIgnoreDiacritic
-  fall back to NORM_IGNORECASE and NORM_IGNORENONSPACE; other unsupported flags are dropped. }
+  fall back to NORM_IGNORECASE and NORM_IGNORENONSPACE; other unsupported flags are dropped.
+  CompareString rejects LINGUISTIC_IGNOREDIACRITIC together with NORM_IGNORENONSPACE. }
 function CompareOptionsToFlags(aOptions : TCompareOptions) : DWORD;
 
 var
@@ -1961,7 +1931,9 @@ begin
     Result:=Result or WinAPICompareFlags[lOption];
   if coLingIgnoreCase in aOptions then
     Result:=(Result and not (NORM_IGNORECASE or LINGUISTIC_IGNORECASE)) or IgnoreCaseCompareFlag;
-  if coLingIgnoreDiacritic in aOptions then
+  if coIgnoreNonSpace in aOptions then
+    Result:=Result and not LINGUISTIC_IGNOREDIACRITIC
+  else if coLingIgnoreDiacritic in aOptions then
     Result:=(Result and not LINGUISTIC_IGNOREDIACRITIC) or IgnoreDiacriticCompareFlag;
   Result:=Result and not UnsupportedCompareFlags;
 end;
