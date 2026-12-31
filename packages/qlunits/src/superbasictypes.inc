@@ -1,3 +1,20 @@
+{
+    This file is part of the Free Pascal run time library.
+    Copyright (c) 2026 by Norman Dunbar.
+
+    The types and constants here match those supplied in
+    Sinclair QL's SuperBASIC interpreter.
+
+    See the file COPYING.FPC, included in this distribution,
+    for details about the copyright.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+ **********************************************************************}
+
+
 {$PACKENUM 1}     // The following need to be byte sized, not 32 bits!
 type
   { Type for CLS(chan, aPart)}
