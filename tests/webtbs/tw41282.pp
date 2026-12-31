@@ -1,23 +1,24 @@
+{ %OPT=-O2 }
+{ a string parameter that is only used in a nested routine }
+program tw41289;
+
 {$mode delphi}
 
-Program test;
+procedure Outer(var s: ShortString);
 
-procedure outer_proc(var outer: ShortString);
+  procedure Inner;
+  begin
+    s := 'abc';
+  end;
 
-procedure inner_proc;
-Begin
-  outer := 'abc';
-End;
-
-Begin
-  inner_proc();
-End;
+begin
+  Inner;
+end;
 
 var
- s: shortstring;
-
-Begin
-  outer_proc(s);
-  if s<>'abc' then
-    halt(1);
-End.
+  s: ShortString;
+begin
+  Outer(s);
+  if s <> 'abc' then
+    Halt(1);
+end.
