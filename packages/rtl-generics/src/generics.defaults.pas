@@ -1234,7 +1234,7 @@ var
   _self: TComparerService.PSpoofInterfacedTypeSizeObject absolute Self;
 begin
   Result := InterLockedDecrement(_self.RefCount);
-  if _self.RefCount = 0 then
+  if Result = 0 then
     Dispose(_self);
 end;
 
