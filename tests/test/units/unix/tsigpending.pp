@@ -1,5 +1,5 @@
 { %target=linux,darwin,freebsd,netbsd,openbsd,dragonfly }
-{ FpSigPending reports a blocked signal as pending until it is unblocked and delivered }
+{ FpSigPending reports a blocked signal as pending until it is unblocked and delivered, FpSigSuspend waits for it }
 program tsigpending;
 
 {$mode objfpc}{$h+}
@@ -61,5 +61,11 @@ begin
   Check(9,FpSigProcMask(SIG_SETMASK,@lOld,nil)=0,'unblock SIGUSR1');
   Check(10,lDelivered,'SIGUSR1 delivered after unblocking');
   Check(12,not Usr1Pending(11),'SIGUSR1 no longer pending');
+
+  lDelivered:=False;
+  Check(13,FpSigProcMask(SIG_BLOCK,@lSet,@lOld)=0,'block SIGUSR1 again');
+  Check(14,FpKill(FpGetPid,SIGUSR1)=0,'kill self again');
+  Check(15,(FpSigSuspend(lOld)=-1) and (fpgeterrno=ESysEINTR),'FpSigSuspend result');
+  Check(16,lDelivered,'SIGUSR1 delivered in FpSigSuspend');
   writeln('ok');
 end.

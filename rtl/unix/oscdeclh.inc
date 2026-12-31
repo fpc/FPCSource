@@ -44,8 +44,8 @@ const
 
     function  FPSigProcMask(how:cint;nset : psigset;oset : psigset):cint;cdecl; external clib name 'sigprocmask';
     function  FPSigProcMask(how:cint;const nset : sigset;var oset : sigset):cint;cdecl; external clib name 'sigprocmask';
-    Function  FpSigPending   (var nset : sigset): cInt; external clib name 'sigpending';
-    Function  FpSigSuspend   (constref sigmask : TSigSet): cInt; external clib name 'sigsuspend';
+    Function  FpSigPending   (var nset : sigset): cInt; cdecl; external clib name 'sigpending';
+    Function  FpSigSuspend   (constref sigmask : TSigSet): cInt; cdecl; external clib name 'sigsuspend';
 {$if not defined(darwin) and not defined(FPC_SYS_SIGTIMEDWAIT_UNAVAILABLE)}
     Function  FpSigTimedWait (Constref sigset : TSigSet; info : Psiginfo; timeout:Ptimespec): cInt; cdecl; external clib name 'sigtimedwait';
 {$endif}

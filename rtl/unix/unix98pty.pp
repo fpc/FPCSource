@@ -41,10 +41,10 @@ uses
   ctypes;
 {$ENDIF FPC_DOTTEDUNITS}
 
-function fpposix_openpt(flags: cint): cint; external 'c' name 'posix_openpt';
-function fpgrantpt(fd: cint): cint; external 'c' name 'grantpt';
-function fpunlockpt(fd: cint): cint; external 'c' name 'unlockpt';
-function fpptsname(fd: cint): PAnsiChar; external 'c' name 'ptsname';
+function fpposix_openpt(flags: cint): cint; cdecl; external 'c' name 'posix_openpt';
+function fpgrantpt(fd: cint): cint; cdecl; external 'c' name 'grantpt';
+function fpunlockpt(fd: cint): cint; cdecl; external 'c' name 'unlockpt';
+function fpptsname(fd: cint): PAnsiChar; cdecl; external 'c' name 'ptsname';
 
 implementation
 
