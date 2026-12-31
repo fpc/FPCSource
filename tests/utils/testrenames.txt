@@ -1,0 +1,279 @@
+# Tests that were converted to unit tests in rtl/tests, input for dbdigest --rename.
+# Each line has the old and the new name of a test.
+
+test/units/sysutils/tadjustlinebreaks.pp ../rtl/tests/testsysutils.pp/SysUtils/AdjustLineBreaks
+test/units/sysutils/tansicaseleak.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiCaseLeaks
+test/units/sysutils/tansistrcase.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiStrCase
+test/units/sysutils/tansitextrtl.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiText
+test/units/sysutils/tappconfigdir.pp ../rtl/tests/testsysutils.pp/SysUtils/AppConfigDir
+test/units/sysutils/tastrcmp1.pp ../rtl/tests/testsysutils.pp/SysUtils/tastrcmp
+test/units/sysutils/tbigfile.pp ../rtl/tests/testsysutils.pp/SysUtils/FileBig
+test/units/sysutils/tbytesof.pp ../rtl/tests/testsysutils.pp/SysUtils/BytesOf
+test/units/sysutils/tcmpopts.pp ../rtl/tests/testsysutils.pp/SysUtils/CompareOptions
+test/units/sysutils/tcodepagename.pp ../rtl/tests/testsysutils.pp/SysUtils/CodePageNames
+test/units/sysutils/tcomptextling.pp ../rtl/tests/testsysutils.pp/SysUtils/HebrewFinalForms
+test/units/sysutils/tcstec2c.pp ../rtl/tests/testsysutils.pp/SysUtils/EInvalidCast
+test/units/sysutils/tdirex.pp ../rtl/tests/testsysutils.pp/SysUtils/TestDirectoryExists
+test/units/sysutils/teinouterror.pp ../rtl/tests/testsysutils.pp/SysUtils/EInOutError
+test/units/sysutils/tencodingerrors.pp ../rtl/tests/testsysutils.pp/SysUtils/utencodingerr
+test/units/sysutils/tencodingtest.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingTest
+test/units/sysutils/tensureorder.pp ../rtl/tests/testsysutils.pp/SysUtils/EnsureOrder
+test/units/sysutils/testspo.pp ../rtl/tests/testsysutils.pp/SysUtils/StringHelper/TestSplitOptions
+test/units/sysutils/texcerrmsg.pp ../rtl/tests/testsysutils.pp/SysUtils/ExceptionErrorMessage
+test/units/sysutils/texpfncase.pp ../rtl/tests/testsysutils.pp/SysUtils/TestExpandFileNameCase
+test/units/sysutils/textractquote.pp ../rtl/tests/testsysutils.pp/SysUtils/TestAnsiExtractQuotedStr
+test/units/sysutils/tfexpand2.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFexpand
+test/units/sysutils/tfile1.pp ../rtl/tests/testsysutils.pp/SysUtils/tfile2
+test/units/sysutils/tfile2.pp ../rtl/tests/testsysutils.pp/SysUtils/tfile1
+test/units/sysutils/tfileage.pp ../rtl/tests/testsysutils.pp/SysUtils/FileAge
+test/units/sysutils/tfiledtlink.pp ../rtl/tests/testsysutils.pp/SysUtils/WinSymbolicLinks
+test/units/sysutils/tfilename.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFileName
+test/units/sysutils/tfilenamecase1.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameCase
+test/units/sysutils/tfindbestfit.pp ../rtl/tests/testsysutils.pp/SysUtils/WinFindBestFit
+test/units/sysutils/tfindcase.pp ../rtl/tests/testsysutils.pp/SysUtils/FindFirstCase
+test/units/sysutils/tfloattostr.pp ../rtl/tests/testsysutils.pp/SysUtils/testfloattostr
+test/units/sysutils/tformat.pp ../rtl/tests/testsysutils.pp/SysUtils/format
+test/units/sysutils/tgetenvwin.pp ../rtl/tests/testsysutils.pp/SysUtils/WinEnvironment
+test/units/sysutils/tgetlocaltime.pp ../rtl/tests/testsysutils.pp/SysUtils/GetLocalTime
+test/units/sysutils/tguidfromstr.pp ../rtl/tests/testsysutils.pp/SysUtils/GUIDString
+test/units/sysutils/tinttohex.pp ../rtl/tests/testsysutils.pp/SysUtils/IntToHexWidth
+test/units/sysutils/tparamstrrtl.pp ../rtl/tests/testsysutils.pp/SysUtils/ParamStrUnicode
+test/units/sysutils/tpstringrtl.pp ../rtl/tests/testsysutils.pp/SysUtils/StringTypes
+test/units/sysutils/tsearchrecrtl.pp ../rtl/tests/testsysutils.pp/SysUtils/WinWideNames
+test/units/sysutils/tsharedenynone.pp ../rtl/tests/testsysutils.pp/SysUtils/WinShareDenyNone
+test/units/sysutils/tsignalhook.pp ../rtl/tests/testsysutils.pp/SysUtils/SignalHooks
+test/units/sysutils/tsscanf.pp ../rtl/tests/testsysutils.pp/SysUtils/utsscanf
+test/units/sysutils/tstringhelperjoin.pp ../rtl/tests/testsysutils.pp/SysUtils/StringHelper/TestJoinRange
+test/units/sysutils/tstringhelperunquoted.pp ../rtl/tests/testsysutils.pp/SysUtils/StringHelper/TestIndexOfUnquotedLast
+test/units/sysutils/tstrnextchar.pp ../rtl/tests/testsysutils.pp/SysUtils/StrNextChar
+test/units/sysutils/tstrtobool.pp ../rtl/tests/testsysutils.pp/SysUtils/TestStrToBool
+test/units/sysutils/tstrtotimetest.pp ../rtl/tests/testsysutils.pp/SysUtils/CheckStrToTime
+test/units/sysutils/ttempdirwin.pp ../rtl/tests/testsysutils.pp/SysUtils/WinTempDir
+test/units/sysutils/ttrim.pp ../rtl/tests/testsysutils.pp/SysUtils/Trim
+test/units/sysutils/tupcaseansi.pp ../rtl/tests/testsysutils.pp/SysUtils/UpperLowerCase
+test/units/sysutils/tw37374.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatFloatSections
+webtbs/tw1450.pp ../rtl/tests/testclasses.pp/Classes/ReadSimpleCommatext
+webtbs/tw1479.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameFileSearch
+webtbs/tw1489.pp ../rtl/tests/testclasses.pp/Classes/WriteSimpleCommatext
+webtbs/tw3170.pp ../rtl/tests/testsysutils.pp/SysUtils/CompareNullChar
+webtbs/tw3827.pp ../rtl/tests/testsysutils.pp/SysUtils/CreateGUID
+webtbs/tw3913.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToDate
+webtbs/tw5800.pp ../rtl/tests/testsysutils.pp/SysUtils/Supports
+webtbs/tw6491.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameDrive
+webtbs/tw6980.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandDriveLetter
+webtbs/tw7756.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToDecimalPrecision
+webtbs/tw8187.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeToStr
+webtbs/tw9126.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatThousandSeparator
+webtbs/tw10224.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameRelativePath
+webtbs/tw10717.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameTrailingDelimiter
+webtbs/tw11354.pp ../rtl/tests/testfgl.pp/FGL/TestMapBasic
+webtbs/tw12575.pp ../rtl/tests/testsysutils.pp/SysUtils/FileCloseUnopened
+webtbs/tw13307.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatTextToFloat
+webtbs/tw14020a.pp ../rtl/tests/testsysutils.pp/SysUtils/FindFirstHidden
+webtbs/tw14143.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToDecimal
+webtbs/tw15500.pp ../rtl/tests/testfgl.pp/FGL/TestMapBasicFind
+webtbs/tw15619.pp ../rtl/tests/testsysutils.pp/SysUtils/SwitchToMultiThread
+webtbs/tw16848.pp ../rtl/tests/testsysutils.pp/SysUtils/BoolStrs
+webtbs/tw19874.pp ../rtl/tests/testfgl.pp/FGL/TestObjectList
+webtbs/tw19960.pp ../rtl/tests/testfgl.pp/FGL/TestExtract
+webtbs/tw26627.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandCodePage
+webtbs/tw38631.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeStamp
+webtbs/tw40682.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameConcatPaths
+webtbs/tw40834.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandWindows
+webtbs/tw41736.pp ../rtl/tests/testsysutils.pp/SysUtils/CompareCompareStr
+webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
+
+# Several old tests in one new test: a rename merges their results, a failure of one test can be hidden by another.
+
+# webtbs/tw13512.pp ../rtl/tests/testsysutils.pp/SysUtils/CheckIntegerConversion
+# webtbs/tw39406.pp ../rtl/tests/testsysutils.pp/SysUtils/CheckIntegerConversion
+# webtbs/tw39664.pp ../rtl/tests/testsysutils.pp/SysUtils/CheckIntegerConversion
+
+# webtbs/tw3235.pp ../rtl/tests/testsysutils.pp/SysUtils/CompareCase
+# webtbs/tw3235a.pp ../rtl/tests/testsysutils.pp/SysUtils/CompareCase
+# webtbs/tw17591.pp ../rtl/tests/testsysutils.pp/SysUtils/CompareCase
+
+# webtbs/tw27998.pp ../rtl/tests/testsysutils.pp/SysUtils/FileLock
+# webtbs/tw27998a.pp ../rtl/tests/testsysutils.pp/SysUtils/FileLock
+
+# webtbs/tw0630.pp ../rtl/tests/testsysutils.pp/SysUtils/FindFirstMask
+# webtbs/tw0719.pp ../rtl/tests/testsysutils.pp/SysUtils/FindFirstMask
+# webtbs/tw1255.pp ../rtl/tests/testsysutils.pp/SysUtils/FindFirstMask
+
+# webtbs/tw38202.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatHelper/FloatValues
+# webtbs/tw40305.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatHelper/FloatValues
+
+# webtbs/tw11309.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToStrFFixed
+# webtbs/tw23196.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToStrFFixed
+
+# webtbs/tw3708.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToStrFGeneral
+# webtbs/tw4520.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToStrFGeneral
+# webtbs/tw16188.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToStrFGeneral
+# webtbs/tw24131.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToStrFGeneral
+
+# webtbs/tw19368.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToStrFNaN
+# webtbs/tw27029.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToStrFNaN
+
+# webtbs/tw1286.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatArguments
+# webtbs/tw3697.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatArguments
+# webtbs/tw4489.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatArguments
+
+# webtbs/tw1867.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatDateTime
+# webtbs/tw3594.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatDateTime
+
+# webtbs/tw4215.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatFloats
+# webtbs/tw7637.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatFloats
+# webtbs/tw8434.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatFloats
+# webtbs/tw21449.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatFloats
+
+# webtbs/tw3477.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatHex
+# webtbs/tw3478.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatHex
+
+# webtbs/tw2214.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatWidth
+# webtbs/tw7276.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatWidth
+
+# webtbs/tw31521.pp ../rtl/tests/testsysutils.pp/SysUtils/OrdinalHelpers/Int64Values
+# webtbs/tw38390.pp ../rtl/tests/testsysutils.pp/SysUtils/OrdinalHelpers/Int64Values
+
+# webtbs/tw3865.pp ../rtl/tests/testsysutils.pp/SysUtils/StrCopy
+# webtbs/tw21443a.pp ../rtl/tests/testsysutils.pp/SysUtils/StrCopy
+# webtbs/tw28089.pp ../rtl/tests/testsysutils.pp/SysUtils/StrCopy
+
+# webtbs/tw22809.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatOverflow
+# webtbs/tw24197.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatOverflow
+
+# test/units/sysutils/twstralloc.pp ../rtl/tests/testsysutils.pp/SysUtils/StrWideChar
+# test/units/sysutils/twstrnextchar.pp ../rtl/tests/testsysutils.pp/SysUtils/StrWideChar
+
+# test/units/sysutils/texec1.pp ../rtl/tests/testsysutils.pp/SysUtils/TestExecuteProcess
+# test/units/sysutils/texec2.pp ../rtl/tests/testsysutils.pp/SysUtils/TestExecuteProcess
+# webtbs/tw4038.pp ../rtl/tests/testsysutils.pp/SysUtils/TestExecuteProcess
+
+# webtbs/tw9384.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFormatFloat
+# webtbs/tw10519.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFormatFloat
+# webtbs/tw11711.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFormatFloat
+# webtbs/tw12385.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFormatFloat
+# webtbs/tw13076.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFormatFloat
+# webtbs/tw13552.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFormatFloat
+# webtbs/tw15308.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFormatFloat
+# webtbs/tw22290.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFormatFloat
+# webtbs/tw32868.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFormatFloat
+
+# webtbs/tw3479.pp ../rtl/tests/testsysutils.pp/SysUtils/WrapText
+# webtbs/tw39624.pp ../rtl/tests/testsysutils.pp/SysUtils/WrapText
+
+# One old test in several new tests: at most one of the lines can be used.
+
+# test/units/sysutils/tastrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/testAnsiCompareStr
+# test/units/sysutils/tastrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/testAnsiCompareText
+# test/units/sysutils/tastrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/testAnsiStrComp
+# test/units/sysutils/tastrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/testAnsiStrIComp
+# test/units/sysutils/tastrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/testAnsiStrLComp
+# test/units/sysutils/tastrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/testAnsiStrLIComp
+
+# test/units/sysutils/tffirst.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFFirstUtf16
+# test/units/sysutils/tffirst.pp ../rtl/tests/testsysutils.pp/SysUtils/TestFFirstUtf8
+
+# test/units/sysutils/tfileexistslink.pp ../rtl/tests/testsysutils.pp/SysUtils/WinJunctions
+# test/units/sysutils/tfileexistslink.pp ../rtl/tests/testsysutils.pp/SysUtils/WinSymbolicLinks
+
+# test/units/sysutils/tfmexclusive.pp ../rtl/tests/testsysutils.pp/SysUtils/FileCreateExclusive
+# test/units/sysutils/tfmexclusive.pp ../rtl/tests/testsysutils.pp/SysUtils/FileExclusiveSymlink
+# test/units/sysutils/tfmexclusive.pp ../rtl/tests/testsysutils.pp/SysUtils/FileStreamExclusive
+
+# test/units/sysutils/tformatt.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatDisplayWidth
+# test/units/sysutils/tformatt.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatDisplayWidthUTF8
+
+# test/units/sysutils/tinnerexcept.pp ../rtl/tests/testsysutils.pp/SysUtils/ExceptionStackInfo
+# test/units/sysutils/tinnerexcept.pp ../rtl/tests/testsysutils.pp/SysUtils/InnerException
+
+# test/units/sysutils/tmarshaller.pp ../rtl/tests/testsysutils.pp/SysUtils/Marshal
+# test/units/sysutils/tmarshaller.pp ../rtl/tests/testsysutils.pp/SysUtils/Marshaller
+
+# test/units/sysutils/trwsync.pp ../rtl/tests/testsysutils.pp/SysUtils/RWSyncDeadlock
+# test/units/sysutils/trwsync.pp ../rtl/tests/testsysutils.pp/SysUtils/RWSyncReadersWriter
+# test/units/sysutils/trwsync.pp ../rtl/tests/testsysutils.pp/SysUtils/RWSyncRecursion
+# test/units/sysutils/trwsync.pp ../rtl/tests/testsysutils.pp/SysUtils/RWSyncTwoWriters
+# test/units/sysutils/trwsync.pp ../rtl/tests/testsysutils.pp/SysUtils/RWSyncWaitingWriter
+# test/units/sysutils/trwsync.pp ../rtl/tests/testsysutils.pp/SysUtils/RWSyncWriters
+# test/units/sysutils/trwsync.pp ../rtl/tests/testsysutils.pp/SysUtils/RWSyncWrongThread
+
+# test/units/sysutils/tsrbldedge.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiStringBuilder/TestCapacityZero
+# test/units/sysutils/tsrbldedge.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiStringBuilder/TestFullCapacity
+# test/units/sysutils/tsrbldedge.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiStringBuilder/TestRangeErrors
+# test/units/sysutils/tsrbldedge.pp ../rtl/tests/testsysutils.pp/SysUtils/UnicodeStringBuilder/TestCapacityZero
+# test/units/sysutils/tsrbldedge.pp ../rtl/tests/testsysutils.pp/SysUtils/UnicodeStringBuilder/TestFullCapacity
+# test/units/sysutils/tsrbldedge.pp ../rtl/tests/testsysutils.pp/SysUtils/UnicodeStringBuilder/TestRangeErrors
+
+# test/units/sysutils/tsrbldfi.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiStringBuilder/TestEnumerate
+# test/units/sysutils/tsrbldfi.pp ../rtl/tests/testsysutils.pp/SysUtils/UnicodeStringBuilder/TestEnumerate
+
+# test/units/sysutils/tstrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/TestStrComp
+# test/units/sysutils/tstrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/TestStrIComp
+# test/units/sysutils/tstrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/TestStrLComp
+# test/units/sysutils/tstrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/TestStrLIComp
+
+# test/units/sysutils/tstringreplace.pp ../rtl/tests/testsysutils.pp/SysUtils/StringReplaceCorners
+# test/units/sysutils/tstringreplace.pp ../rtl/tests/testsysutils.pp/SysUtils/StringReplaceLarge
+# test/units/sysutils/tstringreplace.pp ../rtl/tests/testsysutils.pp/SysUtils/StringReplaceMatchCounts
+# test/units/sysutils/tstringreplace.pp ../rtl/tests/testsysutils.pp/SysUtils/StringReplaceRandom
+# test/units/sysutils/tstringreplace.pp ../rtl/tests/testsysutils.pp/SysUtils/StringReplaceSimple
+
+# test/units/sysutils/tstrtoint.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToIntDecimal
+# test/units/sysutils/tstrtoint.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToIntFirstCharacter
+# test/units/sysutils/tstrtoint.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToIntHexadecimal
+# test/units/sysutils/tstrtoint.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToIntInvalid
+# test/units/sysutils/tstrtoint.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToIntNullCharacter
+
+# test/units/sysutils/tstrtotimertl.pp ../rtl/tests/testsysutils.pp/SysUtils/FullWidthDigits
+# test/units/sysutils/tstrtotimertl.pp ../rtl/tests/testsysutils.pp/SysUtils/TryStrToTime
+
+# test/units/sysutils/tunifile.pp ../rtl/tests/testsysutils.pp/SysUtils/testsinglebytecp866
+# test/units/sysutils/tunifile.pp ../rtl/tests/testsysutils.pp/SysUtils/testsinglebyteutf8
+# test/units/sysutils/tunifile.pp ../rtl/tests/testsysutils.pp/SysUtils/testtwobytecp866
+# test/units/sysutils/tunifile.pp ../rtl/tests/testsysutils.pp/SysUtils/testtwobyteutf8
+
+# test/units/sysutils/tuplow.pp ../rtl/tests/testsysutils.pp/SysUtils/testuplowansi
+# test/units/sysutils/tuplow.pp ../rtl/tests/testsysutils.pp/SysUtils/testuplowwide
+
+# test/units/sysutils/twraptext.pp ../rtl/tests/testsysutils.pp/SysUtils/WrapTextFixed
+# test/units/sysutils/twraptext.pp ../rtl/tests/testsysutils.pp/SysUtils/WrapTextInvariants
+# test/units/sysutils/twraptext.pp ../rtl/tests/testsysutils.pp/SysUtils/WrapTextReference
+
+# test/units/sysutils/twstrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/UnicodeTestStrComp
+# test/units/sysutils/twstrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/UnicodeTestStrIComp
+# test/units/sysutils/twstrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/UnicodeTestStrLComp
+# test/units/sysutils/twstrcmp.pp ../rtl/tests/testsysutils.pp/SysUtils/UnicodeTestStrLIComp
+
+# webtbs/tw14020.pp ../rtl/tests/testsysutils.pp/SysUtils/FindFirstHidden
+# webtbs/tw14020.pp ../rtl/tests/testsysutils.pp/SysUtils/FindFirstMask
+
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/AddStrictDelimFalse
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/ReadCommaText
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/ReadStrictDelimFalse
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/ReadStrictDelimFalseCornerCases
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/ReadStrictDelimFalseSafeQuote
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/ReadStrictDelimTrue
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/ReadStrictDelimTrueCornerCases
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/ReadStrictDelimTrueSafeQuote
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/ReadWriteStrictDelimFalse
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/ReadWriteStrictDelimTrue
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/WriteStrictDelimFalse
+# webtbs/tw19610.pp ../rtl/tests/testclasses.pp/Classes/WriteStrictDelimTrue
+
+# webtbs/tw32496.pp ../rtl/tests/testsysutils.pp/SysUtils/SScanfChar
+# webtbs/tw32496.pp ../rtl/tests/testsysutils.pp/SysUtils/SScanfLiterals
+# webtbs/tw32496.pp ../rtl/tests/testsysutils.pp/SysUtils/SScanfPercent
+# webtbs/tw32496.pp ../rtl/tests/testsysutils.pp/SysUtils/SScanfUnsigned
+
+# webtbs/tw40939.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToDecimal
+# webtbs/tw40939.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatCurr
+
+# webtbs/tw40972.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatOverflow
+# webtbs/tw40972.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatSpecialValues
+
+# webtbs/tw41189.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToStrFDouble
+# webtbs/tw41189.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToStrFExtended
+
+# webtbs/tw42188.pp ../rtl/tests/testsysutils.pp/SysUtils/AnsiStringBuilder/TestInsertCapacity
+# webtbs/tw42188.pp ../rtl/tests/testsysutils.pp/SysUtils/UnicodeStringBuilder/TestInsertCapacity
