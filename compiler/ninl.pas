@@ -2161,9 +2161,24 @@ implementation
         end;
 
 
+      { the type of a real constant that replaces this node: after the typecheck pass, the
+        nodes above it rely on its type. The x87 has the same registers for all types }
+      function constrealdef : tdef;
+        begin
+          if forinline and is_real_or_cextended(resultdef)
+{$ifdef x86}
+             and use_vectorfpu(resultdef)
+{$endif x86}
+             then
+            result:=resultdef
+          else
+            result:=pbestrealtype^;
+        end;
+
+
       procedure setconstrealvalue(r : bestreal);
         begin
-           result:=crealconstnode.create(r,pbestrealtype^);
+           result:=crealconstnode.create(r,constrealdef);
         end;
 
 
@@ -2196,9 +2211,9 @@ implementation
                  CGMessage(type_e_wrong_math_argument)
                end
             else
-              result:=crealconstnode.create(MathQNaN.Value,pbestrealtype^)
+              result:=crealconstnode.create(MathQNaN.Value,constrealdef)
           else
-            result:=crealconstnode.create(sqrt(r),pbestrealtype^)
+            result:=crealconstnode.create(sqrt(r),constrealdef)
         end;
 
 
@@ -2907,7 +2922,9 @@ implementation
                 end;
               in_sqr_real :
                 begin
-                  if left.nodetype in [ordconstn,realconstn] then
+                  { an overflow in code that may never run is not an error }
+                  if (left.nodetype in [ordconstn,realconstn]) and
+                     not(forinline and floating_point_range_check_error) then
                     setconstrealvalue(sqr(getconstrealvalue))
                 end;
               in_sqrt_real :

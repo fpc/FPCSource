@@ -122,7 +122,55 @@ function multipleaddinlined(l: longint): longint; noinline;
     multipleaddinlined := multipleadd(l, 8, 5);
   end;
 
+{ sqr, abs and sqrt of a value that is known after constant propagation }
+
+function sumofsquares(x: double): double; noinline;
+  var
+    y: double;
+  begin
+    y := 2;
+    sumofsquares := x * x + y * y;
+  end;
+
+function sumofroots(x: single): single; noinline;
+  var
+    y: single;
+  begin
+    y := 0.25;
+    sumofroots := x + sqrt(y) + abs(y);
+  end;
+
+function sqrminus(y, x: single): longint; noinline;
+  begin
+    sqrminus := trunc(sqr(y) - x);
+  end;
+
+function sqrminusknown(x: single): longint; noinline;
+  var
+    y: single;
+  begin
+    y := 4097;
+    sqrminusknown := trunc(sqr(y) - x);
+  end;
+
+{$push}{$ieeeerrors on}
+function bigsquare(big: boolean): double; noinline;
+  var
+    y: single;
+  begin
+    y := 1e20;
+    if big then
+      bigsquare := sqr(y)
+    else
+      bigsquare := 1;
+  end;
+{$pop}
+
 begin
+  check('sumofsquares', trunc(sumofsquares(1)), 5);
+  check('sumofroots', trunc(4 * sumofroots(1)), 7);
+  check('sqr of 4097 as calculated', sqrminusknown(16785408), sqrminus(4097, 16785408));
+  check('bigsquare', trunc(bigsquare(false)), 1);
   check('l - l mod 8 + 5', multipleaddinlined(-13), -3);
   check('l + 10 - 3', addsub(high(longint)), low(longint) + 6);
   check('l + 10 - 3, no overflow', addsub(5), 12);
