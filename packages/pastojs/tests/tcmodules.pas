@@ -971,6 +971,7 @@ type
     Procedure TestRTTI_AnonymousEnumType;
     Procedure TestRTTI_StaticArrayAnonymousEnumIndex;
     Procedure TestRTTI_StaticArray;
+    Procedure TestRTTI_StaticArrayOfDynArray;
     Procedure TestRTTI_DynArray;
     Procedure TestRTTI_ArrayNestedAnonymous;
     Procedure TestRTTI_PublishedMethodOverloadFail;
@@ -36146,6 +36147,69 @@ begin
     LinesToStr([ // $mod.$main
     '$mod.p = $mod.$rtti["TFlagNames"];',
     '$mod.p = $mod.$rtti["TBoolNames"];',
+    '']));
+end;
+
+procedure TTestModule.TestRTTI_StaticArrayOfDynArray;
+begin
+  WithTypeInfo:=true;
+  StartProgram(false);
+  Add([
+  'type',
+  '  TNames = array of string;',
+  '  TNamesAlias = TNames;',
+  '  TPair = array[1..2] of TNames;',
+  '  TGrid = array[boolean] of TPair;',
+  '  TAliasPair = array[0..1] of TNamesAlias;',
+  '  TAnonymous = array[1..3] of array of longint;',
+  'var',
+  '  Pair: array[0..1] of TNames;',
+  '  p: pointer;',
+  'begin',
+  '  p:=typeinfo(TGrid);',
+  '  p:=typeinfo(Pair);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRTTI_StaticArrayOfDynArray',
+    LinesToStr([
+    'this.$rtti.$DynArray("TNames", {',
+    '  eltype: rtl.string',
+    '});',
+    'this.$rtti.$StaticArray("TPair", {',
+    '  dims: [2],',
+    '  eltype: this.$rtti["TNames"]',
+    '});',
+    'this.TGrid$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.$rtti.$StaticArray("TGrid", {',
+    '  dims: [2, 2],',
+    '  eltype: this.$rtti["TNames"]',
+    '});',
+    'this.$rtti.$StaticArray("TAliasPair", {',
+    '  dims: [2],',
+    '  eltype: this.$rtti["TNames"]',
+    '});',
+    'this.$rtti.$DynArray("TAnonymous$a", {',
+    '  eltype: rtl.longint',
+    '});',
+    'this.$rtti.$StaticArray("TAnonymous", {',
+    '  dims: [3],',
+    '  eltype: this.$rtti["TAnonymous$a"]',
+    '});',
+    'this.$rtti.$StaticArray("Pair$a", {',
+    '  dims: [2],',
+    '  eltype: this.$rtti["TNames"]',
+    '});',
+    'this.Pair = rtl.arraySetLength(null, [], 2);',
+    'this.p = null;',
+    '']),
+    LinesToStr([
+    '$mod.p = $mod.$rtti["TGrid"];',
+    '$mod.p = $mod.$rtti["Pair$a"];',
     '']));
 end;
 

@@ -24100,7 +24100,7 @@ begin
             break;
           Arr:=TPasArrayType(ElTypeLo);
           if length(Arr.Ranges)=0 then
-            RaiseNotSupported(Arr,AContext,20170411222315,'static array of anonymous array');
+            break; // dynamic array -> eltype
           ElTypeHi:=aResolver.ResolveAliasType(Arr.ElType,false);
           ElTypeLo:=aResolver.ResolveAliasType(ElTypeHi);
           Index:=0;
