@@ -23,6 +23,10 @@ uses
   {$IFDEF WINDOWS}Windows, {$ENDIF}SysConst, punit, utrtl;
 {$ENDIF FPC_DOTTEDUNITS}
 
+{$if declared(seUTF8)}
+  {$error The names of a private type of TEncoding are visible}
+{$endif}
+
 function CheckCodePage(const B: TBytes; AEncoding: TEncoding): Boolean;
 var
   DetectedEncoding: TEncoding;
