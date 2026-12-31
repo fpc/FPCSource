@@ -68,7 +68,7 @@ var argc:longint;external name 'operatingsystem_parameter_argc';
 {$endif FPC_HAS_INDIRECT_ENTRY_INFORMATION}
 {$endif}
 
-// Returns the current environment array of the process: on Linux that of the C library when it is loaded, else envp.
+// Returns the current environment array of the process: on Linux, and in a FreeBSD library, that of the C library when it is loaded, else envp.
 function CurrentEnvP: PPAnsiChar;
 
 {$ifdef unix}

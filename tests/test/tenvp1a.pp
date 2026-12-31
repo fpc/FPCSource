@@ -1,4 +1,4 @@
-{ %target=linux }
+{ %target=linux,freebsd }
 { %skiptarget=$nosharedlib }
 { %norun }
 
