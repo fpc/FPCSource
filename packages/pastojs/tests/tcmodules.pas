@@ -402,6 +402,7 @@ type
     Procedure TestProc_Assembler;
     Procedure TestProc_VarParam;
     Procedure TestProc_VarParamString;
+    Procedure TestProc_OutParamClear;
     Procedure TestProc_VarParamArrayOfString;
     Procedure TestProc_VarParamV;
     Procedure TestProc_Overload;
@@ -3967,6 +3968,7 @@ begin
     '  };',
     'this.DoIt = function (a, s, o) {',
     '  var e = 0;',
+    '  o.set([]);',
     '  a.get()[1]+=1;',
     '  a.get()[2]-=3;',
     '  s.get()[0]+=1;',
@@ -5591,6 +5593,7 @@ begin
     LinesToStr([ // statements
     'this.DoIt = function (vA,vB,vC) {',
     '  var c = "\x00";',
+    '  vC.set("");',
     '  vA = rtl.setCharAt(vA, 0, c);',
     '  vB.set(rtl.setCharAt(vB.get(), 1, c));',
     '  vC.set(rtl.setCharAt(vC.get(), 2, c));',
@@ -5598,6 +5601,90 @@ begin
     '']),
     LinesToStr([
     ]));
+end;
+
+procedure TTestModule.TestProc_OutParamClear;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  'type',
+  '  TObject = class',
+  '  end;',
+  '  TCaption = string;',
+  '  TArr = array of longint;',
+  '  TArrArr = array of TArr;',
+  '  generic TBird<T> = class',
+  '    procedure Fly(out a: T);',
+  '  end;',
+  '  TStrBird = specialize TBird<string>;',
+  '  TWordBird = specialize TBird<word>;',
+  'procedure TBird.Fly(out a: T);',
+  'begin',
+  'end;',
+  'procedure DoIt(out s: string; out t: TCaption; out a: TArr; out b: TArrArr;',
+  '  out i: longint; out c: char; out o: array of longint; var v: string);',
+  'begin',
+  '  s:=s+''x'';',
+  'end;',
+  'function GetIt(out s: string): longint;',
+  '  procedure Sub;',
+  '  begin',
+  '    s:=s+''a'';',
+  '  end;',
+  'begin',
+  '  Sub;',
+  '  exit(3);',
+  'end;',
+  'var',
+  '  s: string;',
+  'begin',
+  '  GetIt(s);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestProc_OutParamClear',
+    LinesToStr([ // statements
+    'rtl.createClass(this,"TObject",null,function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'rtl.createClass(this,"TBird$G1",this.TObject,function () {',
+    '  this.Fly = function (a) {',
+    '    a.set("");',
+    '  };',
+    '},"TBird<System.String>");',
+    'rtl.createClass(this,"TBird$G2",this.TObject,function () {',
+    '  this.Fly = function (a) {',
+    '  };',
+    '},"TBird<System.Word>");',
+    'this.DoIt = function (s, t, a, b, i, c, o, v) {',
+    '  s.set("");',
+    '  t.set("");',
+    '  a.set([]);',
+    '  b.set([]);',
+    '  s.set(s.get() + "x");',
+    '};',
+    'this.GetIt = function (s) {',
+    '  var Result = 0;',
+    '  function Sub() {',
+    '    s.set(s.get() + "a");',
+    '  };',
+    '  s.set("");',
+    '  Sub();',
+    '  return 3;',
+    '  return Result;',
+    '};',
+    'this.s = "";',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.GetIt({p: $mod, get: function () {',
+    '    return this.p.s;',
+    '  }, set: function (v) {',
+    '    this.p.s = v;',
+    '  }});',
+    '']));
 end;
 
 procedure TTestModule.TestProc_VarParamArrayOfString;
@@ -14566,6 +14653,7 @@ begin
   CheckSource('TestArray_SetLengthOutArg',
     LinesToStr([ // statements
     'this.DoIt = function (a) {',
+    '  a.set([]);',
     '  a.set(rtl.arraySetLength(a.get(), 0, 2));',
     '};',
     '']),
@@ -14847,6 +14935,7 @@ begin
     '};',
     'this.Fly = function (a, b, c, d, e) {',
     '  var l = [];',
+    '  c.set([]);',
     '  $mod.Run(l);',
     '  $mod.Run(a);',
     '  $mod.Run(b.get());',
@@ -28896,6 +28985,7 @@ begin
     '  a.get();',
     '};',
     'this.Keep = function (a, b, c) {',
+    '  b.set([]);',
     '};',
     '']),
     LinesToStr([ // $mod.$main

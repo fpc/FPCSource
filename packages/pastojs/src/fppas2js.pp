@@ -18758,13 +18758,16 @@ Var
   end;
 
   procedure CreateClearOutArgs(out First, Last: TJSStatementList);
-  // for every out argument with a COM interface or a dynamic array of them: "Arg.set(null);"
+  // clear every out argument with a COM interface, a dynamic array or a string:
+  // "Arg.set(null);", "Arg.set([]);" or "Arg.set("");"
   var
     Proc: TPasProcedure;
     ProcScope: TPas2JSProcedureScope;
     Arg: TPasArgument;
     ArgResolved: TPasResolverResult;
     Call: TJSCallExpression;
+    Value: TJSElement;
+    LoType: TPasType;
     i: Integer;
   begin
     First:=nil;
@@ -18779,14 +18782,22 @@ Var
       Arg:=TPasArgument(Proc.ProcType.Args[i]);
       if (Arg.Access<>argOut) or (Arg.ArgType=nil) then continue;
       AContext.Resolver.ComputeElement(Arg,ArgResolved,[rcType]);
-      if not ((ArgResolved.LoTypeEl is TPasArrayType)
-            or (ArgResolved.LoTypeEl is TPasClassType))
-          or AContext.Resolver.IsOpenArray(ArgResolved.LoTypeEl)
-          or not AContext.Resolver.IsManagedJSType(ArgResolved.LoTypeEl) then continue;
+      LoType:=ArgResolved.LoTypeEl;
+      if ArgResolved.BaseType in btAllJSStrings then
+        Value:=CreateLiteralString(Arg,'')
+      else if AContext.Resolver.IsOpenArray(LoType)
+          or not ((LoType is TPasArrayType) or (LoType is TPasClassType)) then
+        continue
+      else if AContext.Resolver.IsManagedJSType(LoType) then
+        Value:=CreateLiteralNull(Arg)
+      else if (ArgResolved.BaseType=btContext) and AContext.Resolver.IsDynArray(LoType) then
+        Value:=CreateElement(TJSArrayLiteral,Arg)
+      else
+        continue;
       Call:=CreateCallExpression(Arg);
       Call.Expr:=CreateDotNameExpr(Arg,
         CreatePrimitiveDotExpr(TransformArgName(Arg,AContext),Arg),TempRefObjSetterName);
-      Call.AddArg(CreateLiteralNull(Arg));
+      Call.AddArg(Value);
       AddToStatementList(First,Last,Call,Arg);
       end;
   end;
