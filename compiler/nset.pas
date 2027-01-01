@@ -325,7 +325,13 @@ implementation
            end
          else if assigned(tsetdef(right.resultdef).elementdef) and
                  not(is_integer(tsetdef(right.resultdef).elementdef) and
-                     is_integer(left.resultdef)) then
+                     is_integer(left.resultdef)) and
+                 { Delphi compares the ordinal value of a widechar. A conversion }
+                 { to char would replace a character that is not in the code     }
+                 { page by another one, which may be in the set                  }
+                 not((m_delphi in current_settings.modeswitches) and
+                     is_widechar(left.resultdef) and
+                     is_char(tsetdef(right.resultdef).elementdef)) then
             { Type conversion to check things like 'char in set_of_byte'. }
             { Can't use is_subequal because that will fail for            }
             { 'widechar in set_of_char'                                   }
