@@ -1715,7 +1715,8 @@ type
     procedure FinishArrayType(El: TPasArrayType); override;
     procedure FinishAncestors(aClass: TPasClassType); override;
     procedure FinishVariable(El: TPasVariable); override;
-    function CreateInferredArrayType(ElType: TPasType; El: TPasVariable): TPasType; override;
+    function CreateInferredArrayType(ElType: TPasType; El: TPasElement): TPasType; override;
+    procedure FinishForLoopHeader(Loop: TPasImplForLoop); override;
     procedure FinishForVar(Loop: TPasImplForLoop); override;
     procedure FinishArgument(El: TPasArgument); override;
     procedure FinishProcedureType(El: TPasProcedureType); override;
@@ -5593,7 +5594,7 @@ begin
 end;
 
 function TPas2JSResolver.CreateInferredArrayType(ElType: TPasType;
-  El: TPasVariable): TPasType;
+  El: TPasElement): TPasType;
 begin
   Result:=inherited CreateInferredArrayType(ElType,El);
   if IsManagedJSType(ElType) then
@@ -5602,6 +5603,20 @@ begin
       CreateScope(Result,ScopeClass_Array);
     (Result.CustomData as TPas2JSArrayScope).Managed:=true;
     end;
+end;
+
+procedure TPas2JSResolver.FinishForLoopHeader(Loop: TPasImplForLoop);
+var
+  VarResolved: TPasResolverResult;
+begin
+  inherited FinishForLoopHeader(Loop);
+  if not (Loop.CustomData as TPasForLoopScope).ForInArray
+      or (Loop.StartExpr.CustomData<>nil) then exit;
+  // e.g. for s in ['a',b,'cc'] do
+  ComputeElement(Loop.VariableName,VarResolved,[rcNoImplicitProc]);
+  if VarResolved.HiTypeEl=nil then exit; // inferred by the specialization
+  MarkArrayExprRecursive(Loop.StartExpr,
+    CreateInferredArrayType(VarResolved.HiTypeEl,Loop) as TPasArrayType);
 end;
 
 procedure TPas2JSResolver.FinishForVar(Loop: TPasImplForLoop);
@@ -27960,7 +27975,7 @@ var
 
       if ForScope.ForInArray then
         begin
-        // Delphi: for var v in [a,b,c] do
+        // for s in ['a',b,'cc'] do, Delphi: for var v in [a,b,c] do
         HasInVar:=true;
         if aResolver.IsManagedJSType(VarResolved.LoTypeEl) then
           InKind:=ikArrayManaged

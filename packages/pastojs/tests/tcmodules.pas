@@ -591,6 +591,7 @@ type
     Procedure TestArray_ArrayLitStaticAsParam;
     Procedure TestArray_ArrayLitRecordClone;
     Procedure TestArray_ForInArrOfString;
+    Procedure TestArray_ForInLiteral;
     Procedure TestArray_ForInArrOfRecord;
     Procedure TestExternalClass_TypeCastArrayToExternalClass;
     Procedure TestExternalClass_TypeCastArrayFromExternalClass;
@@ -16595,6 +16596,55 @@ begin
     'for (var $in = $mod.f.GetLongMonthNames(), $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) $mod.Month = $in[$l];',
     'for (var $in1 = $mod.Names, $l1 = 0, $end1 = rtl.length($in1) - 1; $l1 <= $end1; $l1++) $mod.Month = $in1[$l1];',
     'for (var $l2 = 0, $end2 = rtl.length($mod.Names) - 1; $l2 <= $end2; $l2++) $mod.i = $l2;',
+    '']));
+end;
+
+procedure TTestModule.TestArray_ForInLiteral;
+begin
+  StartProgram(false);
+  Add([
+  'var',
+  '  s, t: string;',
+  '  d: double;',
+  '  c: char;',
+  '  m: currency;',
+  'function Fly(x: string): string;',
+  'begin',
+  '  for Result in [''ab'',x] do ;',
+  'end;',
+  'begin',
+  '  for s in [''ab'',''cd''] do',
+  '    t:=s;',
+  '  for s in [''a'',''b''] do ;',
+  '  for s in [c,t+''x''] do ;',
+  '  for d in [1,2.5] do ;',
+  '  for m in [1,2.5] do ;',
+  '  for c in [''a'',''c''] do ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_ForInLiteral',
+    LinesToStr([ // statements
+    'this.s = "";',
+    'this.t = "";',
+    'this.d = 0.0;',
+    'this.c = "\x00";',
+    'this.m = 0;',
+    'this.Fly = function (x) {',
+    '  var Result = "";',
+    '  for (var $in = ["ab",x], $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) Result = $in[$l];',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    'for (var $in = ["ab","cd"], $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) {',
+    '  $mod.s = $in[$l];',
+    '  $mod.t = $mod.s;',
+    '};',
+    'for (var $in1 = ["a","b"], $l1 = 0, $end1 = rtl.length($in1) - 1; $l1 <= $end1; $l1++) $mod.s = $in1[$l1];',
+    'for (var $in2 = [$mod.c,$mod.t + "x"], $l2 = 0, $end2 = rtl.length($in2) - 1; $l2 <= $end2; $l2++) $mod.s = $in2[$l2];',
+    'for (var $in3 = [1,2.5], $l3 = 0, $end3 = rtl.length($in3) - 1; $l3 <= $end3; $l3++) $mod.d = $in3[$l3];',
+    'for (var $in4 = [10000,25000], $l4 = 0, $end4 = rtl.length($in4) - 1; $l4 <= $end4; $l4++) $mod.m = $in4[$l4];',
+    'for (var $l5 in rtl.createSet(97,99)) $mod.c = String.fromCharCode($l5);',
     '']));
 end;
 

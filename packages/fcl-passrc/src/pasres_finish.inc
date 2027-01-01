@@ -2502,6 +2502,14 @@ begin
       CheckInferredArray(TParamsExpr(Loop.StartExpr),GetVariableType(Loop.Variable));
       EnumeratorFound:=true;
       end
+    else if (VarResolved.BaseType in btAllStrings+btAllFloats)
+        and IsArrayConstructor(Loop.StartExpr) then
+      begin
+      // e.g. for s in ['a',b,'cc'] do
+      CheckInferredArray(TParamsExpr(Loop.StartExpr),VarResolved.HiTypeEl);
+      (Loop.CustomData as TPasForLoopScope).ForInArray:=true;
+      EnumeratorFound:=true;
+      end
     else
       EnumeratorFound:=CheckForIn(Loop,VarResolved,StartResolved);
     if (not EnumeratorFound)

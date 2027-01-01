@@ -535,7 +535,7 @@ begin
   Result:=false;
 end;
 
-function TPasResolver.CreateInferredArrayType(ElType: TPasType; El: TPasVariable): TPasType;
+function TPasResolver.CreateInferredArrayType(ElType: TPasType; El: TPasElement): TPasType;
 begin
   Result:=TPasArrayType(CreateOwnedElement(TPasArrayType,'',El));
   Result.SourceFilename:=El.SourceFilename;

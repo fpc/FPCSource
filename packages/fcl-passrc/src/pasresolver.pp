@@ -1270,7 +1270,7 @@ type
   TPasForLoopScope = Class(TPasScope)
   public
     VarScope: TPasForVarScope; // for "for var", owned
-    ForInArray: boolean; // Delphi "for var v in [..]": [..] is an array, not a set
+    ForInArray: boolean; // [..] is an array, not a set: Delphi "for var v in [..]" or v is a string or float
     GetEnumerator: TPasFunction;
     MoveNext: TPasFunction;
     Current: TPasProperty;
@@ -1941,7 +1941,7 @@ type
     procedure RaiseInlineVarType(Id: TMaxPrecInt; ErrorEl: TPasElement);
     procedure CheckInferredArray(Params: TParamsExpr; ElType: TPasType);
     function HasRangeParam(Params: TParamsExpr): boolean;
-    function CreateInferredArrayType(ElType: TPasType; El: TPasVariable): TPasType; virtual;
+    function CreateInferredArrayType(ElType: TPasType; El: TPasElement): TPasType; virtual;
     function CreateInferredSetType(const R: TPasResolverResult; El: TPasVariable): TPasType; virtual;
     function InferFuncRefType(Expr: TProcedureExpr; El: TPasVariable): TPasType; virtual;
     function GetInferBaseType(bt: TResolverBaseType): TPasType; virtual;

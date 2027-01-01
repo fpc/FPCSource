@@ -359,6 +359,8 @@ type
     Procedure TestForInMultiDimArrayFlatten;
     Procedure TestForInStringArrayLiteral;
     Procedure TestForInStringArrayLiteralWrongVarFail;
+    Procedure TestForInCharArrayLiteralStringVar;
+    Procedure TestForInStringArrayLiteralElementFail;
     Procedure TestResourcestringInTypedConst;
     Procedure TestResourcestringInTypedConstArray;
     Procedure TestResourcestringInTypedCompoundFail;
@@ -7434,6 +7436,35 @@ begin
   '  for i in [''aa'', ''bb''] do ;',
   '']);
   CheckResolverException('Incompatible types: got "String" expected "Longint"',
+    nIncompatibleTypesGotExpected);
+end;
+
+procedure TTestResolver.TestForInCharArrayLiteralStringVar;
+begin
+  StartProgram(false);
+  Add([
+  'var',
+  '  s: string;',
+  '  c: char;',
+  '  d: double;',
+  'begin',
+  '  for s in [''a'', ''b''] do ;',
+  '  for s in [c, ''bb''] do ;',
+  '  for c in [''a'', ''b''] do ;',
+  '  for d in [1, 2.5] do ;',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestForInStringArrayLiteralElementFail;
+begin
+  StartProgram(false);
+  Add([
+  'var s: string;',
+  'begin',
+  '  for s in [''aa'', 3] do ;',
+  '']);
+  CheckResolverException('Incompatible types: got "Longint" expected "String"',
     nIncompatibleTypesGotExpected);
 end;
 
