@@ -20,6 +20,8 @@ type
   protected
   published
     procedure TestParseSQL;
+    // BuffersEqual compares the contents of the buffers
+    procedure TestBuffersEqual;
     procedure TestInitFielddefsFromFields;
     procedure TestDoubleFieldDef;
     procedure TestFieldDefWithoutDS;
@@ -311,6 +313,17 @@ begin
     Params.ParseSQL('--c1'#10'--c'''#10'select '':a'' from table where id=:id', True, True, True, psPostgreSQL));
 
   Params.Free;
+end;
+
+procedure TTestBasics.TestBuffersEqual;
+var
+  lBuf1, lBuf2: array[0..15] of Byte;
+begin
+  FillChar(lBuf1,SizeOf(lBuf1),1);
+  lBuf2:=lBuf1;
+  AssertTrue('Same contents',BuffersEqual(@lBuf1,@lBuf2,SizeOf(lBuf1)));
+  lBuf2[15]:=2;
+  AssertFalse('Different last byte',BuffersEqual(@lBuf1,@lBuf2,SizeOf(lBuf1)));
 end;
 
 procedure TTestBasics.TestInitFielddefsFromFields;

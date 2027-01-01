@@ -3249,7 +3249,7 @@ end;
 function BuffersEqual(Buf1, Buf2: Pointer; Size: Integer): Boolean;
 
 begin
-  Result:=CompareByte(Buf1,Buf2,Size)=0
+  Result:=CompareByte(Buf1^,Buf2^,Size)=0
 end;
 
 {$i dataset.inc}
