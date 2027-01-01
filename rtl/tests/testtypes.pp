@@ -2,5 +2,12 @@
 { Runs the unit tests of Types. }
 program testtypes;
 
-{$DEFINE TEST_TYPES}
-{$I rtltest.inc}
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF FPC_DOTTEDUNITS}System.PUnit{$ELSE}punit{$ENDIF}, uttypes;
+
+begin
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.

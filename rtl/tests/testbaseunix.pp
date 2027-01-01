@@ -3,5 +3,12 @@
 { Runs the unit tests of BaseUnix and UnixType. }
 program testbaseunix;
 
-{$DEFINE TEST_BASEUNIX}
-{$I rtltest.inc}
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF FPC_DOTTEDUNITS}System.PUnit{$ELSE}punit{$ENDIF}, utbaseunix;
+
+begin
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.

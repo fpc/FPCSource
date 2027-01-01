@@ -3,5 +3,18 @@
 { Runs the unit tests of Unix, Unix98PTY and UnixCP. }
 program testunix;
 
-{$DEFINE TEST_UNIX}
-{$I rtltest.inc}
+{$mode objfpc}{$H+}
+
+{$IFDEF FPC_DOTTEDUNITS}
+uses
+  {$IFDEF UNIX}{$IFDEF DARWIN}IosApi.Iosxwstr{$ELSE}UnixApi.CWString{$ENDIF}, {$ENDIF}
+  System.PUnit, utunix;
+{$ELSE FPC_DOTTEDUNITS}
+uses
+  punit, utunix;
+{$ENDIF FPC_DOTTEDUNITS}
+
+begin
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.

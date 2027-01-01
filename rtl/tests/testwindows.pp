@@ -3,5 +3,12 @@
 { Runs the unit tests of Windows and Signals. }
 program testwindows;
 
-{$DEFINE TEST_WINDOWS}
-{$I rtltest.inc}
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF FPC_DOTTEDUNITS}System.PUnit{$ELSE}punit{$ENDIF}, utwindows;
+
+begin
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.

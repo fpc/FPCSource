@@ -16,10 +16,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.PUnit, utrtl;
+  System.PUnit, utrtl, utsettings;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  punit, utrtl;
+  punit, utrtl, utsettings;
 {$ENDIF FPC_DOTTEDUNITS}
 
 Const

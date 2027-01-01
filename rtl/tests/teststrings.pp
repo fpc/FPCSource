@@ -2,5 +2,12 @@
 { Runs the unit tests of Strings. }
 program teststrings;
 
-{$DEFINE TEST_STRINGS}
-{$I rtltest.inc}
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF FPC_DOTTEDUNITS}System.PUnit{$ELSE}punit{$ENDIF}, utstrcopy, utstrings1;
+
+begin
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.

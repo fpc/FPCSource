@@ -19,10 +19,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.Math, System.PUnit, utrtl;
+  System.Math, System.PUnit, utrtl, utsettings;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  Math, punit, utrtl;
+  Math, punit, utrtl, utsettings;
 {$ENDIF FPC_DOTTEDUNITS}
 
 const

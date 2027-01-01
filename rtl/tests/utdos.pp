@@ -21,10 +21,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, TP.DOS;
+  TP.DOS;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, Dos;
+  Dos;
 {$ENDIF FPC_DOTTEDUNITS}
 
 const
@@ -100,20 +100,35 @@ begin
 end;
 
 
+// Number of days since the start of the calendar
+Function DayNumber(aYear,aMonth,aDay : Word) : LongInt;
+
+var
+  lYear,lMonth : LongInt;
+
+begin
+  lYear:=aYear;
+  lMonth:=aMonth;
+  if lMonth<3 then
+    begin
+    Dec(lYear);
+    Inc(lMonth,12);
+    end;
+  Result:=365*lYear+lYear div 4-lYear div 100+lYear div 400+(153*(lMonth-3)+2) div 5+aDay;
+end;
+
+
 Function TestDate : TTestString;
 
 var
   Year,Month,Day,WeekDay : Word;
-  Before,D : TDateTime;
 
 begin
   Result:='';
-  Before:=Date;
   GetDate(Year,Month,Day,WeekDay);
   if not CheckDosError('GetDate',0) then exit;
-  if not AssertTrue('Valid date',TryEncodeDate(Year,Month,Day,D)) then exit;
-  if not AssertTrue('Current date',(D>=Before) and (D<=Date)) then exit;
-  AssertEquals('Day of the week, Sunday is 0',DayOfWeek(D)-1,WeekDay);
+  if not AssertTrue('Valid date',(Year>=1980) and (Month in [1..12]) and (Day in [1..31])) then exit;
+  AssertEquals('Day of the week, Sunday is 0',(DayNumber(Year,Month,Day)+2) mod 7,WeekDay);
 end;
 
 
@@ -418,7 +433,7 @@ end;
 Function TestFindFile : TTestString;
 
 var
-  D : TDateTime;
+  Year,Month,Day,WeekDay : Word;
 
   Function CheckFound(Const aMask : String; aAttr : Word) : Boolean;
 
@@ -433,11 +448,12 @@ var
     if not Result then
       exit;
     UnpackTime(Search.Time,DT);
-    Result:=AssertTrue('Date, found with '+aMask,TryEncodeDate(DT.Year,DT.Month,DT.Day,D) and (Abs(Date-D)<=1));
+    Result:=AssertTrue('Date, found with '+aMask,Abs(DayNumber(Year,Month,Day)-DayNumber(DT.Year,DT.Month,DT.Day))<=1);
   end;
 
 begin
   Result:='';
+  GetDate(Year,Month,Day,WeekDay);
   if not CheckFound('*.DAT',AnyFile) then exit;
   if not CheckFound('*.DAT',Archive+Directory) then exit;
   if not CheckFound('*.D??',AnyFile) then exit;

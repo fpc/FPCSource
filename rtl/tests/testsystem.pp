@@ -3,5 +3,12 @@
 { Runs the unit tests of System. }
 program testsystem;
 
-{$DEFINE TEST_SYSTEM}
-{$I rtltest.inc}
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF FPC_DOTTEDUNITS}System.PUnit{$ELSE}punit{$ENDIF}, utcmonitor;
+
+begin
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.

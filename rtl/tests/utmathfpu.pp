@@ -23,11 +23,11 @@ implementation
 {$IFDEF FPC_DOTTEDUNITS}
 uses
   {$IFDEF TEST_SOFTFPU}System.SoftFPU, {$ENDIF}
-  System.SysUtils, System.BaseMath, System.Math, System.PUnit, utrtl;
+  System.SysUtils, System.BaseMath, System.Math, System.PUnit, utrtl, utsettings;
 {$ELSE FPC_DOTTEDUNITS}
 uses
   {$IFDEF TEST_SOFTFPU}softfpu, {$ENDIF}
-  SysUtils, BaseMath, Math, punit, utrtl;
+  SysUtils, BaseMath, Math, punit, utrtl, utsettings;
 {$ENDIF FPC_DOTTEDUNITS}
 
 var

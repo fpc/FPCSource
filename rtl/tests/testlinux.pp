@@ -3,5 +3,12 @@
 { Runs the unit tests of Linux. }
 program testlinux;
 
-{$DEFINE TEST_LINUX}
-{$I rtltest.inc}
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF FPC_DOTTEDUNITS}System.PUnit{$ELSE}punit{$ENDIF}, utlinux;
+
+begin
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.

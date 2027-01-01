@@ -8,10 +8,10 @@ Implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.PUnit;
+  System.SysUtils, System.PUnit, utsettings;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, punit;
+  SysUtils, punit, utsettings;
 {$ENDIF FPC_DOTTEDUNITS}
 
 Function CheckStrToTime : TTestString;

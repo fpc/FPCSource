@@ -4,5 +4,12 @@
 { Runs the unit tests of CPU. }
 program testcpu;
 
-{$DEFINE TEST_CPU}
-{$I rtltest.inc}
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF FPC_DOTTEDUNITS}System.PUnit{$ELSE}punit{$ENDIF}, utcpu;
+
+begin
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.

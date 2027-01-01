@@ -10,10 +10,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.Math, System.PUnit, utrtl;
+  System.SysUtils, System.Math, System.PUnit, utrtl, utsettings;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, Math, punit, utrtl;
+  SysUtils, Math, punit, utrtl, utsettings;
 {$ENDIF FPC_DOTTEDUNITS}
 
 type

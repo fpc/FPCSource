@@ -2,5 +2,12 @@
 { Runs the unit tests of GetOpts. }
 program testgetopts;
 
-{$DEFINE TEST_GETOPTS}
-{$I rtltest.inc}
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF FPC_DOTTEDUNITS}System.PUnit{$ELSE}punit{$ENDIF}, utgetopts;
+
+begin
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.

@@ -3,5 +3,12 @@
 { Runs the unit tests of FPWideString, with FPWideString as the widestring manager. }
 program testfpwidestring;
 
-{$DEFINE TEST_FPWIDESTRING}
-{$I rtltest.inc}
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF FPC_DOTTEDUNITS}System.PUnit{$ELSE}punit{$ENDIF}, utfpwidestring;
+
+begin
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.

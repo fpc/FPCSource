@@ -16,10 +16,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  utrtl, System.PUnit;
+  utrtl, utsettings, System.PUnit;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  utrtl, punit;
+  utrtl, utsettings, punit;
 {$ENDIF FPC_DOTTEDUNITS}
 
 Function TestStrToBool : TTestString;

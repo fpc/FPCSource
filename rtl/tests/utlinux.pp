@@ -9,10 +9,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.PUnit, utrtl, UnixApi.Base, UnixApi.Unix, LinuxApi;
+  System.SysUtils, System.PUnit, utrtl, utchild, UnixApi.Base, UnixApi.Unix, LinuxApi;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, punit, utrtl, BaseUnix, Unix, Linux;
+  SysUtils, punit, utrtl, utchild, BaseUnix, Unix, Linux;
 {$ENDIF FPC_DOTTEDUNITS}
 
 const

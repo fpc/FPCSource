@@ -4,5 +4,12 @@
 { Runs the unit tests of ExeInfo, which need separate debug info and a build-id. }
 program testexeinfo;
 
-{$DEFINE TEST_EXEINFO}
-{$I rtltest.inc}
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF FPC_DOTTEDUNITS}System.PUnit{$ELSE}punit{$ENDIF}, utexeinfo;
+
+begin
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.

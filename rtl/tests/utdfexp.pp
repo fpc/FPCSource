@@ -537,9 +537,8 @@ begin
   if IOResult <> 0 then ;
   MkDir (TestDir + TestDir1Name + DirectorySeparator2 + TestDir2Name);
   if IOResult <> 0 then ;
-{$I+}
   ChDir (TestDir + TestDir1Name + DirectorySeparator2 + TestDir2Name);
-{$I-}
+  if not AssertEquals('Error of the change to the test directory',0,IOResult) then exit;
   TestDir0 := TestDir;
 {$IFDEF DIRECT}
   XToDirect (TestDir);
@@ -562,6 +561,7 @@ begin
   // The test exits at the first error, so we put it in a subroutine to be able to clean up.
   Result:=DoTest;
   // Clean up
+{$I-}
   Erase (F);
 {$IFNDEF NODRIVEC}
   ChDir (OrigTstDir);
@@ -569,6 +569,8 @@ begin
   ChDir (OrigDir);
   RmDir (TestDir0 + TestDir1Name + DirectorySeparator2 + TestDir2Name);
   RmDir (TestDir0 + TestDir1Name);
+  if IOResult <> 0 then ;
+{$I+}
 end;
 
 begin

@@ -10,10 +10,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.PUnit, utrtl, UnixApi.Types, UnixApi.Unix, {$IFDEF LINUX}UnixApi.TermIO, UnixApi.SysCall, LinuxApi, {$ENDIF}UnixApi.Base;
+  System.SysUtils, System.PUnit, utrtl, utchild, utsettings, UnixApi.Types, UnixApi.Unix, {$IFDEF LINUX}UnixApi.TermIO, UnixApi.SysCall, LinuxApi, {$ENDIF}UnixApi.Base;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, punit, utrtl, UnixType, Unix, {$IFDEF LINUX}TermIO, Syscall, Linux, {$ENDIF}BaseUnix;
+  SysUtils, punit, utrtl, utchild, utsettings, UnixType, Unix, {$IFDEF LINUX}TermIO, Syscall, Linux, {$ENDIF}BaseUnix;
 {$ENDIF FPC_DOTTEDUNITS}
 
 var

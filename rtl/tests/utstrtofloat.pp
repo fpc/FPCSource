@@ -9,10 +9,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.PUnit, utrtl;
+  System.SysUtils, System.PUnit, utrtl, utsettings;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, punit, utrtl;
+  SysUtils, punit, utrtl, utsettings;
 {$ENDIF FPC_DOTTEDUNITS}
 
 // Sets the global separators
