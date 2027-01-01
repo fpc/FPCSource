@@ -9,7 +9,10 @@
 {$IFDEF FPC_DOTTEDUNITS}
 uses
   {$IFDEF UNIX}
-  UnixApi.CThreads, {$IFDEF DARWIN}IosApi.Iosxwstr{$ELSE}UnixApi.CWString{$ENDIF},
+  UnixApi.CThreads,
+  {$IFNDEF TEST_FPWIDESTRING}
+  {$IFDEF DARWIN}IosApi.Iosxwstr{$ELSE}UnixApi.CWString{$ENDIF},
+  {$ENDIF}
   {$ENDIF}
   {$IF DEFINED(GO32V2) or DEFINED(WASI)}
   System.Unicode.Unicodeducet, System.FPWideString, System.CodePages.All,
@@ -18,7 +21,10 @@ uses
 {$ELSE FPC_DOTTEDUNITS}
 uses
   {$IFDEF UNIX}
-  cthreads, {$IFDEF DARWIN}iosxwstr{$ELSE}cwstring{$ENDIF},
+  cthreads,
+  {$IFNDEF TEST_FPWIDESTRING}
+  {$IFDEF DARWIN}iosxwstr{$ELSE}cwstring{$ENDIF},
+  {$ENDIF}
   {$ENDIF}
   {$IF DEFINED(GO32V2) or DEFINED(WASI)}
   unicodeducet, fpwidestring, cpall,
@@ -58,6 +64,9 @@ uses
 {$ENDIF}
 {$IF DEFINED(TEST_SORTBASE) or DEFINED(TEST_ALL)}
   utsortbase,
+{$ENDIF}
+{$IFDEF TEST_FPWIDESTRING}
+  utfpwidestring,
 {$ENDIF}
 {$IF DEFINED(TEST_SYSTEM) or DEFINED(TEST_ALL)}
   utcmonitor,
