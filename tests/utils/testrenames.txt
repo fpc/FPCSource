@@ -29,6 +29,9 @@ test/units/dos/tfsearch.pp ../rtl/tests/testdos.pp/Dos/TestFSearch
 test/units/dos/tfsrch2.pp ../rtl/tests/testdos.pp/Dos/TestFSearchMask
 test/units/dos/tverify.pp ../rtl/tests/testdos.pp/Dos/TestVerify
 test/units/dos/tversion.pp ../rtl/tests/testdos.pp/Dos/DosVersion
+test/units/fpwidestring/tcasecpfpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/AnsiCase1252
+test/units/fpwidestring/tcmpoptsfpws.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CompareOptions
+test/units/fpwidestring/tcpstr18fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/RawByteArgument
 test/units/math/tarithexceptaddr.pp ../rtl/tests/testmath.pp/Math/Exceptions/Address
 test/units/math/tarsinh.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArSinHArCosH
 test/units/math/tartanh.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArTanHLnXP1
@@ -149,6 +152,7 @@ webtbs/tw25398.pp ../rtl/tests/testclasses.pp/Classes/Bits/FindNextBit
 webtbs/tw26627.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandCodePage
 webtbs/tw35027.pp ../rtl/tests/testclasses.pp/Classes/Threads/SynchronizeException
 webtbs/tw38631.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeStamp
+webtbs/tw39746.pp ../rtl/tests/testfpwidestring.pp/FPWideString/AnsiCaseUTF8
 webtbs/tw39846.pp ../rtl/tests/testfgl.pp/FGL/MapInterfaceData
 webtbs/tw39867.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/TanH
 webtbs/tw40682.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameConcatPaths
@@ -409,6 +413,29 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 
 # webtbs/tw0902.pp ../rtl/tests/testdos.pp/Dos/TestFSearchCurrentDir
 # webtbs/tw1092.pp ../rtl/tests/testdos.pp/Dos/TestFSearchCurrentDir
+
+# test/units/fpwidestring/tunistr1fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/AnsiUnicode
+# test/units/fpwidestring/tunistr2fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/AnsiUnicode
+# test/units/fpwidestring/twide1fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/AnsiUnicode
+# test/units/fpwidestring/twide2fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/AnsiUnicode
+
+# test/units/fpwidestring/tcpstr13fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CodePages
+# test/units/fpwidestring/tcpstr17fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CodePages
+# test/units/fpwidestring/tcpstr1fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CodePages
+# test/units/fpwidestring/tcpstransistr2widechararrayfpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CodePages
+
+# test/units/fpwidestring/tcpstransistrcompareequalfpws.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CompareCodePages
+# test/units/fpwidestring/tcpstransistrcomparefpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CompareCodePages
+
+# test/units/fpwidestring/tcpstransistr2shortstringfpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/Unconverted
+# test/units/fpwidestring/tcpstrpchar2ansistrfpws.pp ../rtl/tests/testfpwidestring.pp/FPWideString/Unconverted
+# test/units/fpwidestring/tcpstrshortstr2ansistrfpws.pp ../rtl/tests/testfpwidestring.pp/FPWideString/Unconverted
+
+# test/units/fpwidestring/tunistr6fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/UnicodeCase
+# test/units/fpwidestring/twide6fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/UnicodeCase
+
+# test/units/fpwidestring/tunistr7fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/UnicodeCompare
+# test/units/fpwidestring/twide7fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/UnicodeCompare
 
 # One old test in several new tests: at most one of the lines can be used.
 
@@ -715,3 +742,12 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 # test/units/dos/tidos2.pp ../rtl/tests/testdos.pp/Dos/Files/FindFile
 # test/units/dos/tidos2.pp ../rtl/tests/testdos.pp/Dos/Files/FindAll
 # test/units/dos/tidos2.pp ../rtl/tests/testdos.pp/Dos/FSplit
+
+# test/units/fpwidestring/tuca1.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CollationNonIgnorable
+# test/units/fpwidestring/tuca1.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CollationShifted
+
+# test/units/fpwidestring/tuca2.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CollationNonIgnorable
+# test/units/fpwidestring/tuca2.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CollationShifted
+
+# test/units/fpwidestring/tucawsm.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CollationNonIgnorable
+# test/units/fpwidestring/tucawsm.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CollationShifted
