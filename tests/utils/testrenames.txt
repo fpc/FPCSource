@@ -32,6 +32,19 @@ test/units/dos/tversion.pp ../rtl/tests/testdos.pp/Dos/DosVersion
 test/units/fpwidestring/tcasecpfpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/AnsiCase1252
 test/units/fpwidestring/tcmpoptsfpws.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CompareOptions
 test/units/fpwidestring/tcpstr18fpwidestring.pp ../rtl/tests/testfpwidestring.pp/FPWideString/RawByteArgument
+test/units/linux/tclone1.pp ../rtl/tests/testlinux.pp/Linux/Clone
+test/units/linux/tepoll1.pp ../rtl/tests/testlinux.pp/Linux/EPoll
+test/units/linux/tfutimesen.pp ../rtl/tests/testlinux.pp/Linux/FUTimens
+test/units/linux/thwprobe.pp ../rtl/tests/testlinux.pp/Linux/HWProbe
+test/units/linux/tinotifyinit1.pp ../rtl/tests/testlinux.pp/Linux/InotifyInit1
+test/units/linux/tlinuxconst.pp ../rtl/tests/testbaseunix.pp/BaseUnix/Constants
+test/units/linux/tpriority1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/Priority
+test/units/linux/tselect1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/Select
+test/units/linux/tsigactionmask.pp ../rtl/tests/testbaseunix.pp/BaseUnix/SigActionMask
+test/units/linux/tsigaltstack1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/SigAltStack
+test/units/linux/tsigsetsize.pp ../rtl/tests/testlinux.pp/Linux/SignalMasks
+test/units/linux/tstatfs1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/StatFS64
+test/units/linux/tutimensat.pp ../rtl/tests/testlinux.pp/Linux/UTimensAt
 test/units/math/tarithexceptaddr.pp ../rtl/tests/testmath.pp/Math/Exceptions/Address
 test/units/math/tarsinh.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArSinHArCosH
 test/units/math/tartanh.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/ArTanHLnXP1
@@ -100,6 +113,12 @@ test/units/sysutils/ttrim.pp ../rtl/tests/testsysutils.pp/SysUtils/Trim
 test/units/sysutils/tupcaseansi.pp ../rtl/tests/testsysutils.pp/SysUtils/UpperLowerCase
 test/units/sysutils/tw37374.pp ../rtl/tests/testsysutils.pp/SysUtils/FormatFloatSections
 test/units/types/ttscoped.pp ../rtl/tests/testtypes.pp/Types/Scoped
+test/units/unix/taccept4.pp ../packages/rtl-extra/tests/testsockets.pp/Sockets/Accept4
+test/units/unix/tepoch1.pp ../rtl/tests/testunix.pp/Unix/Epoch
+test/units/unix/tpthreadsize1.pp ../rtl/tests/testbaseunix.pp/UnixType/PThreadSizes
+test/units/unix/tsigcode.pp ../rtl/tests/testbaseunix.pp/BaseUnix/SigCode
+test/units/unix/tsigpending.pp ../rtl/tests/testbaseunix.pp/BaseUnix/SigPending
+test/units/unix/tunix98pty1.pp ../rtl/tests/testunix.pp/Unix98PTY/OpenPTY
 webtbs/tw0803.pp ../rtl/tests/testclasses.pp/Classes/Streams/OpenMissingFile
 webtbs/tw0877.pp ../rtl/tests/testclasses.pp/Classes/ListIndexError
 webtbs/tw1081.pp ../rtl/tests/testdos.pp/Dos/Files/FindAll
@@ -134,6 +153,8 @@ webtbs/tw13872.pp ../rtl/tests/testtypes.pp/Types/CenterPoint
 webtbs/tw13890.pp ../rtl/tests/testclasses.pp/Classes/Bits/OpenBit
 webtbs/tw14020a.pp ../rtl/tests/testsysutils.pp/SysUtils/FindFirstHidden
 webtbs/tw14143.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToDecimal
+webtbs/tw14149.pp ../rtl/tests/testbaseunix.pp/BaseUnix/Pause
+webtbs/tw14514.pp ../rtl/tests/testbaseunix.pp/BaseUnix/Signal
 webtbs/tw14798.pp ../rtl/tests/testclasses.pp/Classes/Streams/EventProperties
 webtbs/tw15500.pp ../rtl/tests/testfgl.pp/FGL/TestMapBasicFind
 webtbs/tw15619.pp ../rtl/tests/testsysutils.pp/SysUtils/SwitchToMultiThread
@@ -155,6 +176,7 @@ webtbs/tw38631.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeStamp
 webtbs/tw39746.pp ../rtl/tests/testfpwidestring.pp/FPWideString/AnsiCaseUTF8
 webtbs/tw39846.pp ../rtl/tests/testfgl.pp/FGL/MapInterfaceData
 webtbs/tw39867.pp ../rtl/tests/testmath.pp/Math/Hyperbolic/TanH
+webtbs/tw39873.pp ../rtl/tests/testbaseunix.pp/UnixType/StatFSNames
 webtbs/tw40682.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameConcatPaths
 webtbs/tw40834.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandWindows
 webtbs/tw41736.pp ../rtl/tests/testsysutils.pp/SysUtils/CompareCompareStr
@@ -751,3 +773,44 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 
 # test/units/fpwidestring/tucawsm.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CollationNonIgnorable
 # test/units/fpwidestring/tucawsm.pp ../rtl/tests/testfpwidestring.pp/FPWideString/CollationShifted
+
+# test/units/linux/tfcntl64.pp ../rtl/tests/testbaseunix.pp/BaseUnix/Lock64/Layout
+# test/units/linux/tfcntl64.pp ../rtl/tests/testbaseunix.pp/BaseUnix/Lock64/OtherProcess
+# test/units/linux/tfcntl64.pp ../rtl/tests/testbaseunix.pp/BaseUnix/Lock64/Unlock
+
+# test/units/linux/tgetrlimit.pp ../rtl/tests/testbaseunix.pp/BaseUnix/RLimit
+# test/units/linux/tgetrlimit.pp ../rtl/tests/testbaseunix.pp/BaseUnix/RLimitRange
+
+# test/units/linux/tid32.pp ../rtl/tests/testbaseunix.pp/BaseUnix/Ids
+# test/units/linux/tid32.pp ../rtl/tests/testbaseunix.pp/BaseUnix/LargeIds
+
+# test/units/linux/tsigcontext1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/SigContextLayout
+# test/units/linux/tsigcontext1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/SigContext
+
+# test/units/linux/tsiginfo1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/SigInfoLayout
+# test/units/linux/tsiginfo1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/SigInfoPoll
+
+# test/units/linux/tstatx.pp ../rtl/tests/testlinux.pp/Linux/StatxLayout
+# test/units/linux/tstatx.pp ../rtl/tests/testlinux.pp/Linux/StatxFile
+# test/units/linux/tstatx.pp ../rtl/tests/testlinux.pp/Linux/StatxMountID
+# test/units/linux/tstatx.pp ../rtl/tests/testlinux.pp/Linux/StatxDirectIO
+
+# test/units/linux/ttimer1.pp ../rtl/tests/testlinux.pp/Linux/TimerLayout
+# test/units/linux/ttimer1.pp ../rtl/tests/testlinux.pp/Linux/TimerPeriodic
+# test/units/linux/ttimer1.pp ../rtl/tests/testlinux.pp/Linux/TimerOneShot
+# test/units/linux/ttimer1.pp ../rtl/tests/testlinux.pp/Linux/TimerOverrun
+# test/units/linux/ttimer1.pp ../rtl/tests/testlinux.pp/Linux/TimerDeleted
+
+# test/units/unix/titimer1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/IntervalTimerOneShot
+# test/units/unix/titimer1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/IntervalTimerPeriodic
+# test/units/unix/titimer1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/IntervalTimerCPU
+# test/units/unix/titimer1.pp ../rtl/tests/testbaseunix.pp/BaseUnix/IntervalTimerErrors
+
+# test/units/unix/tsockaddrlen.pp ../packages/rtl-extra/tests/testsockets.pp/Sockets/AddressLayout
+# test/units/unix/tsockaddrlen.pp ../packages/rtl-extra/tests/testsockets.pp/Sockets/Connect
+
+# test/units/unix/ttimezone1.pp ../rtl/tests/testunix.pp/Unix/Timezone/Vienna
+# test/units/unix/ttimezone1.pp ../rtl/tests/testunix.pp/Unix/Timezone/Moscow
+
+# test/units/unix/ttimezone2.pp ../rtl/tests/testunix.pp/Unix/Timezone/FirstTransition
+# test/units/unix/ttimezone2.pp ../rtl/tests/testunix.pp/Unix/Timezone/Renewal
