@@ -12700,10 +12700,13 @@ begin
     Result:=ConvertIdentifierExpr(RightEl,'',aContext);
     exit;
     end;
-  if (AContext.Access=caAssign)
-      and aResolver.IsClassField(RightRefDecl) then
+  if aResolver.IsClassField(RightRefDecl)
+      and ((AContext.Access=caAssign)
+        or ((AContext.Access=caByReference)
+          and not ((RightRefDecl is TPasConst) and TPasConst(RightRefDecl).IsConst))) then
     begin
     // e.g. "Something.aClassVar:=" -> "aClass.aClassVar:="
+    // or passing Something.aClassVar to a var argument
     LeftJS:=CreateReferencePathExpr(RightRefDecl.Parent,AContext);
     Result:=CreateDotNameExpr(El,LeftJS,TJSString(TransformElToJSName(RightRefDecl,AContext)));
     exit;
