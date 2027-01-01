@@ -1011,6 +1011,7 @@ CPU_UNITS=at90pwm1 at90pwm2b at90pwm3 at90pwm3b at90pwm81 ata6285 ata6286 atmega
 CPU_UNITS_DEFINED=1
 endif
 ifeq ($(SUBARCH),avr5)
+CPU_SPECIFIC_COMMON_UNITS+=$(PUNITUNIT)
 CPU_UNITS=avrsim at90can32 at90can64 at90pwm161 at90pwm216 at90pwm316 at90usb646 at90usb647 \
 	  atmega16 atmega16a atmega16hva atmega16hvb atmega16hvbrevb atmega16m1 \
 	  atmega16u4 atmega32 atmega32a atmega32c1 atmega32hvb atmega32hvbrevb atmega32m1 \
@@ -1032,6 +1033,7 @@ CPU_UNITS=at90can128 at90usb1286 at90usb1287 atmega128 atmega128a atmega128rfa1 
 CPU_UNITS_DEFINED=1
 endif
 ifeq ($(SUBARCH),avr6)
+CPU_SPECIFIC_COMMON_UNITS+=$(PUNITUNIT)
 CPU_UNITS=avrsim atmega256rfr2 atmega2560 atmega2561 atmega2564rfr2
 CPU_UNITS_DEFINED=1
 endif

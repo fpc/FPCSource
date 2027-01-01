@@ -17,6 +17,15 @@
 unit punit;
 {$ENDIF FPC_DOTTEDUNITS}
 
+{ Targets with one code segment of 64 kB, and AVR }
+{$IF DEFINED(CPUAVR) or DEFINED(FPC_MM_TINY) or DEFINED(FPC_MM_SMALL) or DEFINED(FPC_MM_COMPACT)}
+  {$DEFINE PUNIT_SMALL}
+{$ENDIF}
+
+{$IFDEF PUNIT_SMALL}
+  {$I punitsm.inc}
+{$ELSE PUNIT_SMALL}
+
 {$mode objfpc} // needed for exceptions
 {$IFDEF UNICODERTL}
 {$DEFINE USEUNICODE} // define this if you want to use unicode.
@@ -3561,5 +3570,6 @@ finalization
   TearDownSysHandlers;
   TearDownTestRegistry;
   ResetRun(CurrentRun);
+{$ENDIF PUNIT_SMALL}
 end.
 

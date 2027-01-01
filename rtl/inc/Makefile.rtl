@@ -1278,7 +1278,7 @@ System.GetOpts$(PPUEXT) : $(NSINC)/System.GetOpts.pp $(GETOPTS_DEPS)
 # punit
 #
 
-PUNIT_DEPS=$(INC)/punit.pp \
+PUNIT_DEPS=$(INC)/punit.pp $(INC)/punitsm.inc \
            $(SYSTEMUNIT)$(PPUEXT) $(OBJPASUNIT)$(PPUEXT) \
            $(PUNIT_DEPS_OS) $(PUNIT_DEPS_CPU)
 

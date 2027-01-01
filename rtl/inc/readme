@@ -99,6 +99,7 @@ nothreads.pp    Empty thread manager
 objc.pp         Objective C related 
 objcbase.pp     Objective C related - NSObject root class
 punit.pp        Unit test framework
+punitsm.inc     Unit test framework for targets with little memory
 sfpu128.pp      128-bit floating point emulation   
 sfpux80.pp      80-bit floating point emulation
 softfpu.pp      Generic softfpu

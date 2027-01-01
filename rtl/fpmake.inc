@@ -237,6 +237,7 @@ begin
     T.Dependencies.Add(OSDir+'dynlibs.inc');
     T:=AddUnit('inc/getopts.pp');
     T:=AddUnit('inc/punit.pp');
+    T.Dependencies.Add('inc/punitsm.inc');
     T:=AddUnit('inc/cmem.pp');
     T:=AddUnit('inc/ctypes.pp');
     T:=AddUnit('inc/softfpu.pp');

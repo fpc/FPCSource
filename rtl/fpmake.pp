@@ -581,6 +581,7 @@ begin
     T:=P.Targets.AddUnit('punit.pp', AllOSes - [MSXDos]);
       with T.Dependencies do
         begin
+          AddInclude('punitsm.inc');
           AddUnit('system');
           AddUnit('objpas');
         end;
