@@ -1,5 +1,6 @@
 { Tests of CPU on x86 processors: the instructions that the processor
-  supports can be executed, and the 128-bit compare and exchange. }
+  supports can be executed, the AVX-512 functions follow the state of the
+  operating system, and the 128-bit compare and exchange. }
 unit utcpu;
 
 {$mode objfpc}{$H+}
@@ -196,6 +197,66 @@ begin
 end;
 
 
+// Returns the low part of the XCR0 register
+function ReadXCR0: DWord; assembler; nostackframe;
+
+asm
+  xorl %ecx,%ecx
+  xgetbv
+end;
+
+
+// Returns whether the operating system enables the AVX-512 registers
+function AVX512StateEnabled: Boolean;
+
+const
+  OSXSAVE = 1 shl 27;
+  AVX512State = $E6;
+
+begin
+  Result:=False;
+{$IFDEF CPUI386}
+  if not cpuid_support then
+    Exit;
+{$ENDIF}
+  if (CPUID(1).ecx and OSXSAVE)<>0 then
+    Result:=(ReadXCR0 and AVX512State)=AVX512State;
+end;
+
+
+Function TestAVX512State : TTestString;
+
+begin
+  Result:='';
+{$IFNDEF DARWIN}
+  if AVX512StateEnabled then
+    Exit;
+  AssertFalse('AVX512FSupport',AVX512FSupport);
+  AssertFalse('AVX512DQSupport',AVX512DQSupport);
+  AssertFalse('AVX512IFMASupport',AVX512IFMASupport);
+  AssertFalse('AVX512PFSupport',AVX512PFSupport);
+  AssertFalse('AVX512ERSupport',AVX512ERSupport);
+  AssertFalse('AVX512CDSupport',AVX512CDSupport);
+  AssertFalse('AVX512BWSupport',AVX512BWSupport);
+  AssertFalse('AVX512VLSupport',AVX512VLSupport);
+  AssertFalse('AVX512VBMISupport',AVX512VBMISupport);
+  AssertFalse('AVX512VBMI2Support',AVX512VBMI2Support);
+  AssertFalse('AVX512VNNISupport',AVX512VNNISupport);
+  AssertFalse('AVX512BITALGSupport',AVX512BITALGSupport);
+  AssertFalse('AVX512VPOPCNTDQSupport',AVX512VPOPCNTDQSupport);
+  AssertFalse('AVX512BF16Support',AVX512BF16Support);
+  AssertFalse('AVX512FP16Support',AVX512FP16Support);
+  AssertFalse('AVX512VP2INTERSECTSupport',AVX512VP2INTERSECTSupport);
+  AssertFalse('AVX5124VNNIWSupport',AVX5124VNNIWSupport);
+  AssertFalse('AVX5124FMAPSSupport',AVX5124FMAPSSupport);
+  AssertFalse('AVX101Support',AVX101Support);
+  AssertFalse('AVX102Support',AVX102Support);
+  AssertFalse('AVX10_256Support',AVX10_256Support);
+  AssertFalse('AVX10_512Support',AVX10_512Support);
+{$ENDIF}
+end;
+
+
 Function TestCompareExchange128 : TTestString;
 
 const
@@ -244,6 +305,7 @@ var
 begin
   lSuite:=EnsureSuite('CPU');
   AddTest('Instructions',@TestInstructions,lSuite);
+  AddTest('AVX512State',@TestAVX512State,lSuite);
   AddTest('CompareExchange128',@TestCompareExchange128,lSuite);
 end;
 

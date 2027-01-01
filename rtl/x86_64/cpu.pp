@@ -104,6 +104,7 @@ type
         cpuid1, cpuid7_0, cpuid7_1 : TCpuidResult;
         cpuid24_0_ebx : dword;
         AVXSupport,
+        AVX512Support,
         LZCNTSupport: boolean;
       end;
 
@@ -247,7 +248,11 @@ type
           { xmm and ymm state enabled? }
           ((XGETBV(0) and %110)=%110);
 
-        if (data.cpuid7_1.edx and (1 shl 19))<>0 then { CPUID.(EAX=24H) leaf is supported }
+        data.AVX512Support:=
+          { opmask and zmm state enabled? Darwin enables them when they are first used }
+          data.AVXSupport{$ifndef darwin} and ((XGETBV(0) and %11100000)=%11100000){$endif};
+
+        if data.AVX512Support and ((data.cpuid7_1.edx and (1 shl 19))<>0) then { CPUID.(EAX=24H) leaf is supported }
           data.cpuid24_0_ebx:=CPUID($24, 0).ebx;
 
         data.LZCNTSupport:=(CPUID($80000001).ecx and (1 shl 5))<>0;
@@ -328,61 +333,61 @@ type
 
     function AVX512FSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ebx and (1 shl 16))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ebx and (1 shl 16))<>0);
       end;
 
 
     function AVX512DQSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ebx and (1 shl 17))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ebx and (1 shl 17))<>0);
       end;
 
 
     function AVX512IFMASupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ebx and (1 shl 21))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ebx and (1 shl 21))<>0);
       end;
 
 
     function AVX512PFSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ebx and (1 shl 26))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ebx and (1 shl 26))<>0);
       end;
 
 
     function AVX512ERSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ebx and (1 shl 27))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ebx and (1 shl 27))<>0);
       end;
 
 
     function AVX512CDSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ebx and (1 shl 28))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ebx and (1 shl 28))<>0);
       end;
 
 
     function AVX512BWSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ebx and (1 shl 30))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ebx and (1 shl 30))<>0);
       end;
 
 
     function AVX512VLSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ebx and (1 shl 31))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ebx and (1 shl 31))<>0);
       end;
 
 
     function AVX512VBMISupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ecx and (1 shl 1))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ecx and (1 shl 1))<>0);
       end;
 
 
     function AVX512VBMI2Support: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ecx and (1 shl 6))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ecx and (1 shl 6))<>0);
       end;
 
 
@@ -406,49 +411,49 @@ type
 
     function AVX512VNNISupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ecx and (1 shl 11))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ecx and (1 shl 11))<>0);
       end;
 
 
     function AVX512BITALGSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ecx and (1 shl 12))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ecx and (1 shl 12))<>0);
       end;
 
 
     function AVX512VPOPCNTDQSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ecx and (1 shl 14))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.ecx and (1 shl 14))<>0);
       end;
 
 
     function AVX512BF16Support: boolean;inline;
       begin
-        result:=(data.cpuid7_1.eax and (1 shl 5))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_1.eax and (1 shl 5))<>0);
       end;
 
 
     function AVX512FP16Support: boolean;inline;
       begin
-        result:=(data.cpuid7_0.edx and (1 shl 23))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.edx and (1 shl 23))<>0);
       end;
 
 
     function AVX512VP2INTERSECTSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.edx and (1 shl 8))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.edx and (1 shl 8))<>0);
       end;
 
 
     function AVX5124VNNIWSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.edx and (1 shl 2))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.edx and (1 shl 2))<>0);
       end;
 
 
     function AVX5124FMAPSSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.edx and (1 shl 3))<>0;
+        result:=data.AVX512Support and ((data.cpuid7_0.edx and (1 shl 3))<>0);
       end;
 
 
