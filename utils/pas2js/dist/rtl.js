@@ -1435,13 +1435,13 @@ var rtl = {
   valEnum: function(s, enumType, setCodeFn){
     s = s.toLowerCase();
     for (var key in enumType){
-      if((typeof(key)==='string') && (key.toLowerCase()===s)){
+      if((typeof(enumType[key])==='number') && (key.toLowerCase()===s)){
         setCodeFn(0);
         return enumType[key];
       }
     }
     setCodeFn(1);
-    return 0;
+    return -1;
   },
 
   lw: function(l){
