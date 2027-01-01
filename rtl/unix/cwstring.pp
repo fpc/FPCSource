@@ -1555,7 +1555,12 @@ function StrCompAnsiIntern(s1,s2 : PAnsiChar; len1, len2: PtrInt; canmodifys1, c
 
 function CompareStrAnsiString(const s1, s2: ansistring): PtrInt;
   begin
-    result:=StrCompAnsiIntern(PAnsiChar(s1),PAnsiChar(s2),length(s1),length(s2),false,false);
+    { only #0 characters have to be replaced, in a copy }
+    if (IndexByte(PAnsiChar(s1)^,length(s1),0)<0) and
+       (IndexByte(PAnsiChar(s2)^,length(s2),0)<0) then
+      result:=StrCompAnsi(PAnsiChar(s1),PAnsiChar(s2))
+    else
+      result:=StrCompAnsiIntern(PAnsiChar(s1),PAnsiChar(s2),length(s1),length(s2),false,false);
   end;
 
 
