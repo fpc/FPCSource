@@ -3,7 +3,6 @@
 program tinlvar5;
 
 {$mode delphiunicode}
-{$modeswitch inlinevars}
 {$modeswitch implicitfunctionspecialization}
 
 uses

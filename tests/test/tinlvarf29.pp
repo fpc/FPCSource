@@ -1,10 +1,10 @@
 { %fail }
 { %expectmsgs=3203 }
 
-{ inline constants need the inlinevars modeswitch }
+{ inline constants need the inlinevars modeswitch, which mode objfpc does not enable }
 program tinlvarf29;
 
-{$mode delphi}
+{$mode objfpc}
 
 begin
   const c = 1;

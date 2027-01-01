@@ -4,7 +4,6 @@
   constants later, by inlining or by constant propagation. Each value beside the one variables give }
 
 {$mode delphi}
-{$modeswitch inlinevars}
 {$q-,r-}
 
 var

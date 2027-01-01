@@ -5,7 +5,6 @@
 program tinlvarf37;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 begin
   case paramcount of

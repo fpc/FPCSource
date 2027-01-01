@@ -5,7 +5,6 @@
 program tinlvarf32;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 begin
   const n = 5;

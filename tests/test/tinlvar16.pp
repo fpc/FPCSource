@@ -4,7 +4,6 @@ program tinlvar16;
   folded keeps the 64 bit type of an operand, and a shift its left operand's }
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 const
   cI64 = Int64(5);

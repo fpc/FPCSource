@@ -5,7 +5,6 @@
 program tinlvar15b;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 type
   TWithParam = function(aValue: LongInt): LongInt of object;

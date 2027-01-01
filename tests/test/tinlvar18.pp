@@ -5,7 +5,6 @@ program tinlvar18;
   counter between a narrow and a wide character is wide }
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 var
   gFailed: LongInt = 0;

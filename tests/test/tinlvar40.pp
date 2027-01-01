@@ -2,7 +2,6 @@
 program tinlvar40;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 procedure Test;
 var

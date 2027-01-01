@@ -6,7 +6,6 @@
 program tinlvarf40;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 begin
   var A := [procedure begin end, procedure(N: Integer) begin end];

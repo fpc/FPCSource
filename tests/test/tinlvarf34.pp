@@ -5,7 +5,6 @@
 program tinlvarf34;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 begin
   while paramcount > 0 do

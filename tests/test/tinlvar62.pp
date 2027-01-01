@@ -4,7 +4,6 @@
 program tinlvar62;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 {$modeswitch anonymousfunctions}
 {$modeswitch functionreferences}
 

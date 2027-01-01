@@ -5,7 +5,6 @@
 program tinlvarf51;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 procedure Run;
 const

@@ -5,7 +5,6 @@
 program tinlvar11;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 uses
   SysUtils;

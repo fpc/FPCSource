@@ -4,7 +4,6 @@
 program tinlvarf1;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 begin
   var x := [] + [];

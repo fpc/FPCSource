@@ -5,7 +5,6 @@
 program tinlvarf35;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 var
   k: longint;

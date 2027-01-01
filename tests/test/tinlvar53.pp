@@ -3,7 +3,6 @@
 program tinlvar53;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 type
   TEnum = (eA, eB, eC);

@@ -5,7 +5,6 @@
 program tinlvarf16;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 begin
   try

@@ -5,7 +5,6 @@
 program tinlvarf23;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 procedure p(a: longint);
 begin

@@ -3,7 +3,6 @@
 program tinlvar25;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 {$goto on}
 
 procedure Check(aCode: Integer; aOk: Boolean);

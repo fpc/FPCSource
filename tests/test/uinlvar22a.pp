@@ -4,7 +4,6 @@
 unit uinlvar22a;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 {$modeswitch anonymousfunctions}
 {$modeswitch functionreferences}
 

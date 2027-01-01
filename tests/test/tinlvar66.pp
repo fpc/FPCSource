@@ -3,7 +3,6 @@
 program tinlvar66;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 uses
   TypInfo;

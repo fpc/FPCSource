@@ -2,7 +2,6 @@
 program tinlvar2;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 {$modeswitch implicitfunctionspecialization}
 
 uses

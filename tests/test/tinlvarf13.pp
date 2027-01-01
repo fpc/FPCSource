@@ -5,7 +5,6 @@
 program tinlvarf13;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 begin
   const c: longint = 1;

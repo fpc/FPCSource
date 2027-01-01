@@ -6,7 +6,6 @@
 program tinlvar39;
 
 {$mode delphiunicode}
-{$modeswitch inlinevars}
 
 const
   CEuro = Chr($20AC);

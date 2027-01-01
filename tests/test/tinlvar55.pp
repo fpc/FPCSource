@@ -25,7 +25,6 @@ begin
 end;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 procedure InDelphi;
 var

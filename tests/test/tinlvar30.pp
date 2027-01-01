@@ -3,7 +3,6 @@
 program tinlvar30;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 type
   TStop = class

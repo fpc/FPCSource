@@ -5,7 +5,6 @@
 unit tinlvarf3;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 interface
 

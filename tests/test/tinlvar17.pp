@@ -6,7 +6,6 @@
 program tinlvar17;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 {$modeswitch prefixedattributes}
 
 uses

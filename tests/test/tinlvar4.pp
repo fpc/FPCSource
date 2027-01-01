@@ -5,7 +5,6 @@
 program tinlvar4;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 function p(n: longint): longint;
 begin

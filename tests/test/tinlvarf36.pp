@@ -5,7 +5,6 @@
 program tinlvarf36;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 type
   trec = record

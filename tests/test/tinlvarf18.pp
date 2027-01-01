@@ -5,7 +5,6 @@
 program tinlvarf18;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 begin
   var i := 1;

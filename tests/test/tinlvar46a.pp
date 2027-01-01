@@ -2,7 +2,6 @@
 program tinlvar46a;
 
 {$mode delphiunicode}
-{$modeswitch inlinevars}
 
 var
   Failed: LongInt = 0;

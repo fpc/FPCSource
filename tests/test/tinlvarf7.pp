@@ -5,7 +5,6 @@
 program tinlvarf7;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 {$goto on}
 {$modeswitch anonymousfunctions}
 {$modeswitch functionreferences}

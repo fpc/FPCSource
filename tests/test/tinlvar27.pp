@@ -4,7 +4,6 @@
 program tinlvar27;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 {$q-}{$r-}
 
 uses

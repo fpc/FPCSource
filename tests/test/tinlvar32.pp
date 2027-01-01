@@ -6,7 +6,6 @@
 program tinlvar32;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 procedure p;
 begin

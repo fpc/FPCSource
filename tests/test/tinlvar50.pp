@@ -3,7 +3,6 @@
 program tinlvar50;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 procedure Check(aGot, aWant, aCode: longint);
 begin

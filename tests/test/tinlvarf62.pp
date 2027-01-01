@@ -5,7 +5,6 @@
 program tinlvarf62;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 {$goto on}
 
 label

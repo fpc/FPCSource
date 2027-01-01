@@ -2,7 +2,6 @@
 program tinlvar37;
 
 {$mode delphiunicode}
-{$modeswitch inlinevars}
 
 procedure Test;
 begin

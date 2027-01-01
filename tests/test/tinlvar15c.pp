@@ -6,7 +6,6 @@
 program tinlvar15c;
 
 {$mode delphi}
-{$modeswitch inlinevars}
 
 type
   TCheck = function: LongInt of object;
