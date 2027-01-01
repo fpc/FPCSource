@@ -527,7 +527,7 @@ end;
 
 function TPasResolver.AllowInExcludeNonEnumSet: Boolean;
 begin
-  // pas2js-safe default: only enum/subrange sets. TPasNativeResolver overrides.
+  // default: only enum/subrange sets
   Result:=False;
 end;
 

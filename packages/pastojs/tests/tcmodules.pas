@@ -451,6 +451,7 @@ type
     Procedure TestSet_Operators;
     Procedure TestSet_Operator_In;
     Procedure TestSet_Functions;
+    Procedure TestSet_IncludeExclude_BaseTypes;
     Procedure TestSet_PassAsArgClone;
     Procedure TestSet_AsParams;
     Procedure TestSet_Property;
@@ -7892,6 +7893,66 @@ begin
     '$mod.e=$mod.TMyEnum.Red;',
     '$mod.e=$mod.TMyEnum.Green;',
     '$mod.e=$mod.TMyEnum.Green;',
+    '']));
+end;
+
+procedure TTestModule.TestSet_IncludeExclude_BaseTypes;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TEnum = (red,blue);',
+  '  TBytes = set of byte;',
+  '  TChars = set of char;',
+  '  TBools = set of boolean;',
+  'var',
+  '  s: TBytes;',
+  '  c: TChars;',
+  '  b: TBools;',
+  '  i: byte;',
+  '  ch: char;',
+  '  Flag: boolean;',
+  '  t: string;',
+  'procedure DoIt(var v: TBytes);',
+  'begin',
+  '  Include(v,i);',
+  '  Exclude(v,3);',
+  'end;',
+  'begin',
+  '  Include(s,3);',
+  '  Include(s,i);',
+  '  Exclude(s,i+1);',
+  '  Include(c,''a'');',
+  '  Include(c,ch);',
+  '  Exclude(c,t[1]);',
+  '  Include(b,true);',
+  '  Exclude(b,Flag);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestSet_IncludeExclude_BaseTypes',
+    LinesToStr([ // statements
+    'this.TEnum = {"0": "red", red: 0, "1": "blue", blue: 1};',
+    'this.s = {};',
+    'this.c = {};',
+    'this.b = {};',
+    'this.i = 0;',
+    'this.ch = "\x00";',
+    'this.Flag = false;',
+    'this.t = "";',
+    'this.DoIt = function (v) {',
+    '  v.set(rtl.includeSet(v.get(),$mod.i));',
+    '  v.set(rtl.excludeSet(v.get(),3));',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.s = rtl.includeSet($mod.s,3);',
+    '$mod.s = rtl.includeSet($mod.s,$mod.i);',
+    '$mod.s = rtl.excludeSet($mod.s,$mod.i + 1);',
+    '$mod.c = rtl.includeSet($mod.c,97);',
+    '$mod.c = rtl.includeSet($mod.c,$mod.ch.charCodeAt());',
+    '$mod.c = rtl.excludeSet($mod.c,$mod.t.charCodeAt(0));',
+    '$mod.b = rtl.includeSet($mod.b,1);',
+    '$mod.b = rtl.excludeSet($mod.b,+$mod.Flag);',
     '']));
 end;
 

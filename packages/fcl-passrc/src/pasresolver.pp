@@ -2640,7 +2640,7 @@ type
     function AllowIncDecOnOrdinal(bt: TResolverBaseType; El: TPasType): Boolean; virtual;
     // True when Include/Exclude is permitted on a set whose element is a base
     // ordinal (char/int/boolean), not just an enum/subrange. Base default False;
-    // a native target allows it, like the real FPC compiler (Include(charSet,c)).
+    // native targets and pas2js allow it, like the real FPC compiler (Include(charSet,c)).
     function AllowInExcludeNonEnumSet: Boolean; virtual;
     // True when Expr accesses a bit-packed ordinal array element / record field
     // whose byte address cannot be taken. Base default False (pas2js has no

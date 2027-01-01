@@ -1848,6 +1848,7 @@ type
     function GetBaseDescription(const R: TPasResolverResult; AddPath: boolean=
       false): string; override;
     function HasTypeInfo(El: TPasType): boolean; override;
+    function AllowInExcludeNonEnumSet: Boolean; override;
     function HasExtRTTI(El: TPasMembersType): boolean; virtual;
     function ProcHasImplElements(Proc: TPasProcedure): boolean; override;
     function HasAnonymousFunctions(El: TPasImplElement): boolean;
@@ -8436,6 +8437,11 @@ begin
     Result:=Pas2jsBaseTypeNames[TResElDataPas2JSBaseType(R.LoTypeEl.CustomData).JSBaseType]
   else
     Result:=inherited GetBaseDescription(R, AddPath);
+end;
+
+function TPas2JSResolver.AllowInExcludeNonEnumSet: Boolean;
+begin
+  Result:=true;
 end;
 
 function TPas2JSResolver.HasTypeInfo(El: TPasType): boolean;
@@ -16226,7 +16232,7 @@ begin
       FunName:=GetBIName(pbifnSet_Exclude);
     Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),FunName]);
     Call.AddArg(ConvertExpression(Param0,AContext));
-    Call.AddArg(ConvertExpression(El.Params[1],AContext));
+    Call.AddArg(CreateSetLiteralElement(El.Params[1],AContext));
 
     Result:=CreateAssignStatement(Param0,AssignContext);
     Result:=ShareAssignCalls(Param0,Result,Call,AContext);
@@ -30397,6 +30403,9 @@ begin
       // aChar -> aChar.charCodeAt()
       Result:=CreateCallCharCodeAt(Result,0,Expr);
       end
+    else if bt in btAllJSBooleans then
+      // aBool -> +aBool
+      Result:=CreateUnaryPlus(Result,Expr)
     else if bt in btAllJSInteger then
       begin
       // ok
