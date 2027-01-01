@@ -2314,11 +2314,12 @@ var
   str: array[0..5] of AnsiChar;
   len: longint;
   us: UnicodeString;
+  askmanager: boolean;
 Begin
   fillchar(str[0],sizeof(str),0);
-  if IsUTF16Text(TextRec(f)) then
+  if IsUTF16Text(TextRec(f)) or (TextReadCodePage(TextRec(f))=CP_UTF8) then
     begin
-    { the buffer holds valid UTF-8: the lead byte gives the length }
+    { the lead byte gives the length }
     fpc_Read_Text_Char_intern(f,str[0]);
     case byte(str[0]) of
       $C0..$DF: len:=2;
@@ -2330,16 +2331,29 @@ Begin
     for i:=1 to len-1 do
       fpc_Read_Text_Char_intern(f,str[i]);
     BufUTF8ToUTF16(@str[0],len,us);
-    if length(us)=1 then
+    { an invalid character becomes '?' }
+    if (length(us)=1) and ((us[1]<>'?') or (str[0]='?')) then
       wc:=us[1]
     else
       inoutres:=106;
     exit;
     end;
+  { the widestring manager only knows the characters of the system's code page;
+    most other code pages have one byte for each character }
+  case TextReadCodePage(TextRec(f)) of
+    932,936,949,950,54936:
+      askmanager:=true;
+    else
+      askmanager:=TextReadCodePage(TextRec(f))=DefaultSystemCodePage;
+  end;
   for i:=low(str) to high(str) do
     begin
       fpc_Read_Text_Char_intern(f,str[i]);
-      case widestringmanager.CodePointLengthProc(@str[0],i+1) of
+      if askmanager then
+        len:=widestringmanager.CodePointLengthProc(@str[0],i+1)
+      else
+        len:=ord(str[0]<>#0);
+      case len of
         -1: { possibly incomplete code point, try with an extra character }
            ;
         0: { null character }
