@@ -3051,7 +3051,9 @@ end;
 function TIndexDefs.FindIndexForFields(const Fields: string): TIndexDef;
 
 begin
-  //!! To be implemented
+  Result := GetIndexForFields(Fields, False);
+  if Result = nil then
+    DatabaseErrorFmt(SIndexNotFound, [Fields], Dataset);
 end;
 
 

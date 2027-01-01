@@ -48,6 +48,8 @@ type
     procedure TestFindParamFirstOfName;
     // AsFMTBCD and AsBCD bind a parameter
     procedure TestParamBCDBinds;
+    // FindIndexForFields returns the index GetIndexForFields finds, or raises an exception
+    procedure TestFindIndexForFields;
   end;
 
 implementation
@@ -860,6 +862,27 @@ begin
     AssertTrue('AsBCD binds',lParam.Bound);
   finally
     lParams.Free;
+  end;
+end;
+
+procedure TTestBasics.TestFindIndexForFields;
+var
+  lDefs: TIndexDefs;
+begin
+  lDefs:=TIndexDefs.Create(nil);
+  try
+    lDefs.Add('ByName','Name;City',[]);
+    lDefs.Add('ById','Id',[ixUnique]);
+    AssertSame('Index on one field',lDefs[1],lDefs.FindIndexForFields('id'));
+    AssertSame('First field of an index',lDefs[0],lDefs.FindIndexForFields('Name'));
+    try
+      lDefs.FindIndexForFields('City');
+      Fail('No exception for fields without an index');
+    except
+      on EDatabaseError do;
+    end;
+  finally
+    lDefs.Free;
   end;
 end;
 
