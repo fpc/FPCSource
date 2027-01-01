@@ -2623,6 +2623,7 @@ function TPasResolver.FindSoleUnimplementedForward(const ProcName: string;
 // has zero args and won't match the forward by signature, so fall back to a
 // by-name search: return the SOLE same-name forward still needing a body (nil if
 // none or if ambiguous — more than one candidate). ExceptProc is the impl itself.
+// A forward marked overload needs its parameters repeated.
 var
   Ident: TPasIdentifier;
   El: TPasElement;
@@ -2640,6 +2641,7 @@ begin
       begin
       Cand:=TPasProcedure(El);
       if ProcNeedsImplProc(Cand)
+          and not Cand.IsOverload
           and (Cand.CustomData is TPasProcedureScope)
           and (TPasProcedureScope(Cand.CustomData).ImplProc=nil) then
         begin

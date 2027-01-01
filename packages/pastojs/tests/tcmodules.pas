@@ -380,6 +380,7 @@ type
     Procedure TestNestedProc;
     Procedure TestNestedProc_ResultString;
     Procedure TestForwardProc;
+    Procedure TestForwardProcOverloadNoParams;
     Procedure TestNestedForwardProc;
     Procedure TestAssignFunctionResult;
     Procedure TestFunctionResultInCondition;
@@ -4601,6 +4602,43 @@ begin
     '};'
     ]),
     '');
+end;
+
+procedure TTestModule.TestForwardProcOverloadNoParams;
+begin
+  StartProgram(false);
+  Add([
+  'function Foo(i: longint): longint; overload; forward;',
+  'function Foo: longint; overload;',
+  'begin',
+  '  Result:=2;',
+  'end;',
+  'function Foo(i: longint): longint; overload;',
+  'begin',
+  '  Result:=i;',
+  'end;',
+  'begin',
+  '  Foo();',
+  '  Foo(3);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestForwardProcOverloadNoParams',
+    LinesToStr([ // statements
+    'this.Foo$1 = function () {',
+    '  var Result = 0;',
+    '  Result = 2;',
+    '  return Result;',
+    '};',
+    'this.Foo = function (i) {',
+    '  var Result = 0;',
+    '  Result = i;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.Foo$1();',
+    '$mod.Foo(3);',
+    '']));
 end;
 
 procedure TTestModule.TestForwardProc;

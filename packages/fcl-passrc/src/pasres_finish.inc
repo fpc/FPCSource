@@ -1996,15 +1996,18 @@ begin
         if (DeclProc=nil) and (Proc.Parent.ClassType=TImplementationSection) then
           DeclProc:=FindProcSameSignature(ProcName,Proc,
             (Proc.GetModule.InterfaceSection.CustomData) as TPasIdentifierScope,true);
-        // An implementation that omits the parameter list (0 args) matches its
-        // forward/interface declaration by name — adopt its arguments (treg1).
+        // An implementation that omits the parameter list (0 args, no result type)
+        // matches its forward/interface declaration by name — adopt its arguments
+        // (treg1). The modes fpc and objfpc require repeating the parameters.
         // A GENERIC proc's empty value-argument list is NOT an omission (its
         // parameters are type parameters), so it must not be matched by name to a
         // non-generic forward — that would pair e.g. `generic procedure proc<T>`
         // with a separate `procedure proc` and wrongly report they differ. Such a
         // generic proc is a distinct overload; leave DeclProc nil (GitLab #40819).
         if (DeclProc=nil) and (Proc.ProcType.Args.Count=0)
-            and (Proc.ProcType is TPasProcedureType)
+            and (GetElModeSwitches(Proc)*[msRepeatForward,msDelphi]<>[msRepeatForward])
+            and (not (Proc.ProcType is TPasFunctionType)
+              or (TPasFunctionType(Proc.ProcType).ResultEl.ResultType=nil))
             and (GetProcTemplateTypes(Proc)=nil) then
           begin
           DeclProc:=FindSoleUnimplementedForward(ProcName,ParentScope,Proc);

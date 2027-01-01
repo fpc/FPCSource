@@ -664,6 +664,10 @@ type
     Procedure TestNestedProc_ResultString;
     Procedure TestFuncAssignFail;
     Procedure TestForwardProc;
+    Procedure TestForwardProcOverloadNoParams;
+    Procedure TestForwardProcOverloadNoParamsDelphi;
+    Procedure TestForwardProcOmitParamsDelphi;
+    Procedure TestForwardProcOmitParamsObjFPCFail;
     Procedure TestForwardProcUnresolved;
     Procedure TestNestedForwardProc;
     Procedure TestNestedForwardProcUnresolved;
@@ -11342,6 +11346,98 @@ begin
   Add('  {@A_forward}FuncA(3);');
   Add('  {@B}FuncB(3);');
   ParseProgram;
+end;
+
+procedure TTestResolver.TestForwardProcOverloadNoParams;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  'function {#a_fwd}Foo(i: longint): longint; overload; forward;',
+  'function {#b}Foo: longint; overload;',
+  'begin',
+  'end;',
+  'function Foo(i: longint): longint; overload;',
+  'begin',
+  '  Result:=i;',
+  'end;',
+  'procedure {#c_fwd}Bar(i: longint); overload; forward;',
+  'procedure {#d}Bar; overload;',
+  'begin',
+  'end;',
+  'procedure Bar(i: longint); overload;',
+  'begin',
+  'end;',
+  'var i: longint;',
+  'begin',
+  '  i:={@b}Foo();',
+  '  i:={@a_fwd}Foo(3);',
+  '  {@d}Bar;',
+  '  {@c_fwd}Bar(4);',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestForwardProcOverloadNoParamsDelphi;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'function {#a_fwd}Foo(i: longint): longint; overload; forward;',
+  'function {#b}Foo: longint; overload;',
+  'begin',
+  'end;',
+  'function Foo(i: longint): longint; overload;',
+  'begin',
+  '  Result:=i;',
+  'end;',
+  'procedure {#c_fwd}Bar(i: longint); overload; forward;',
+  'procedure {#d}Bar; overload;',
+  'begin',
+  'end;',
+  'procedure Bar(i: longint); overload;',
+  'begin',
+  'end;',
+  'var i: longint;',
+  'begin',
+  '  i:={@b}Foo();',
+  '  i:={@a_fwd}Foo(3);',
+  '  {@d}Bar;',
+  '  {@c_fwd}Bar(4);',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestForwardProcOmitParamsDelphi;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure Foo(i: longint); forward;',
+  'procedure Foo;',
+  'begin',
+  '  i:=3;',
+  'end;',
+  'begin',
+  '  Foo(4);',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestForwardProcOmitParamsObjFPCFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  'procedure Foo(i: longint); forward;',
+  'procedure Foo;',
+  'begin',
+  '  i:=3;',
+  'end;',
+  'begin',
+  '  Foo(4);',
+  '']);
+  CheckResolverException('identifier not found "i"',nIdentifierNotFound);
 end;
 
 procedure TTestResolver.TestForwardProcUnresolved;
