@@ -61,6 +61,7 @@ type
     function OptPass1Add(var p: tai): boolean;
     function OptPass1Sub(var p: tai): boolean;
     function OptPass1Fcmp(var p: tai): boolean;
+    function OptLoadForwarding(p: tai; loadop, mvop: TAsmOp): boolean;
 
     procedure RemoveInstr(var orig: tai; moveback: boolean=true);
   end;
@@ -68,7 +69,7 @@ type
 implementation
 
   uses
-    cutils,
+    cutils,cgutils,
     verbose;
 
   function MatchInstruction(const instr: tai; const ops : array of TAsmOp; const AConditions: TAsmConds = []): boolean;
@@ -396,6 +397,53 @@ implementation
 
           result:=true;
         end
+    end;
+
+
+  { Replaces a load by a register move if p loaded or stored the value shortly before and it
+    is still in a register. loadop is the load to look for, mvop the move that replaces it }
+  function TRVCpuAsmOptimizer.OptLoadForwarding(p: tai; loadop, mvop: TAsmOp): boolean;
+    var
+      hp1: tai;
+      reg: TRegister;
+      ref: preference;
+      i: longint;
+    begin
+      result:=false;
+      reg:=taicpu(p).oper[0]^.reg;
+      ref:=taicpu(p).oper[1]^.ref;
+      if not(cs_opt_level3 in current_settings.optimizerswitches) or
+        (ref^.volatility<>[]) then
+        exit;
+      hp1:=p;
+      { limit the search to a few instructions }
+      for i:=1 to 16 do
+        begin
+          if RegModifiedByInstruction(ref^.base,hp1) or
+            not(GetNextInstruction(hp1,hp1)) or
+            (hp1.typ<>ait_instruction) then
+            exit;
+          if (taicpu(hp1).opcode=loadop) and
+            references_equal(taicpu(hp1).oper[1]^.ref^,ref^) then
+            begin
+              DebugMsg('Peephole load forwarding performed',hp1);
+              AllocRegBetween(reg,p,hp1,UsedRegs);
+              taicpu(hp1).opcode:=mvop;
+              taicpu(hp1).loadreg(1,reg);
+              if getregtype(reg)=R_FPUREGISTER then
+                taicpu(hp1).loadreg(2,reg)
+              else
+                taicpu(hp1).loadconst(2,0);
+              taicpu(hp1).ops:=3;
+              exit(true);
+            end;
+          { besides branches, only instructions writing nothing but a register may be in between }
+          if ((taicpu(hp1).opcode<>A_Bxx) and
+             (is_calljmp(taicpu(hp1).opcode) or
+              (taicpu(hp1).spilling_get_operation_type(0)<>operand_write))) or
+            RegModifiedByInstruction(reg,hp1) then
+            exit;
+        end;
     end;
 
 
@@ -1108,17 +1156,28 @@ implementation
                 result:=OptPass1SLTx(p);
               A_SLTIU:
                 result:=OptPass1SLTIU(p);
-              A_LA,
-              A_LUI,
               A_LB,
               A_LBU,
               A_LH,
               A_LHU,
-              A_LW,
 {$ifdef riscv64}
               A_LWU,
               A_LD,
 {$endif riscv64}
+              A_LW:
+                result:=OptPass1OP(p) or OptLoadForwarding(p,taicpu(p).opcode,A_ADDI);
+{$ifdef riscv64}
+              A_SD:
+                result:=OptLoadForwarding(p,A_LD,A_ADDI);
+{$endif riscv64}
+              A_SW:
+                result:=OptLoadForwarding(p,A_LW,{$ifdef riscv64}A_ADDIW{$else}A_ADDI{$endif});
+              A_FSW:
+                result:=OptLoadForwarding(p,A_FLW,A_FSGNJ_S);
+              A_FSD:
+                result:=OptLoadForwarding(p,A_FLD,A_FSGNJ_D);
+              A_LA,
+              A_LUI,
               A_ADD,
 {$ifdef riscv64}
               A_ADDIW,
@@ -1181,7 +1240,6 @@ implementation
               A_FDIV_S,
               A_FSQRT_S,
               A_FNEG_S,
-              A_FLW,
               A_FCVT_D_S,
               A_FMADD_S,A_FMSUB_S,A_FNMSUB_S,A_FNMADD_S,
               A_FMIN_S,A_FMAX_S:
@@ -1192,11 +1250,14 @@ implementation
               A_FDIV_D,
               A_FSQRT_D,
               A_FNEG_D,
-              A_FLD,
               A_FCVT_S_D,
               A_FMADD_D,A_FMSUB_D,A_FNMSUB_D,A_FNMADD_D,
               A_FMIN_D,A_FMAX_D:
                 result:=OptPass1FOP(p,A_FSGNJ_D);
+              A_FLW:
+                result:=OptPass1FOP(p,A_FSGNJ_S) or OptLoadForwarding(p,A_FLW,A_FSGNJ_S);
+              A_FLD:
+                result:=OptPass1FOP(p,A_FSGNJ_D) or OptLoadForwarding(p,A_FLD,A_FSGNJ_D);
               A_FEQ_S,
               A_FLT_S,
               A_FLE_S,
