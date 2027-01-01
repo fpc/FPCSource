@@ -201,6 +201,53 @@ begin
   end;
 end;
 
+type
+  TCountedEncoding = class(TMBCSEncoding)
+  public
+    destructor Destroy; override;
+    function Clone: TEncoding; override;
+  end;
+
+var
+  Destroyed: Integer = 0;
+
+destructor TCountedEncoding.Destroy;
+begin
+  Inc(Destroyed);
+  inherited Destroy;
+end;
+
+function TCountedEncoding.Clone: TEncoding;
+begin
+  Result := TCountedEncoding.Create(CodePage, 0, 0);
+end;
+
+{ a list can be given its own encoding: to load a text like the one before }
+procedure CheckOwnEncoding;
+var
+  lList: TStringList;
+  lStream: TMemoryStream;
+  lEncoding: TEncoding;
+begin
+  lStream := StreamOfBytes([Ord('a')]);
+  lEncoding := TCountedEncoding.Create(28591, 0, 0);
+  lList := TStringList.Create;
+  try
+    lList.LoadFromStream(lStream, lEncoding);
+    lStream.Position := 0;
+    Destroyed := 0;
+    lList.LoadFromStream(lStream, lList.Encoding);
+    Check('own encoding', Destroyed = 0);
+    lList.DefaultEncoding := lEncoding;
+    lList.DefaultEncoding := lList.DefaultEncoding;
+    Check('own default encoding', Destroyed = 0);
+  finally
+    lList.Free;
+    lEncoding.Free;
+    lStream.Free;
+  end;
+end;
+
 procedure CheckStringStream(const aName: string; const aText: UnicodeString; aBytes: Integer);
 var
   lEmpty: UnicodeString;
@@ -247,6 +294,7 @@ begin
   CheckReadUnicodeString;
   CheckByteCount;
   CheckBounds;
+  CheckOwnEncoding;
   CheckLoad('ascii utf8', 'plain text', TEncoding.UTF8, TEncoding.UTF8, False);
   CheckLoad('ascii bom', 'plain text', TEncoding.UTF8, nil, True);
   CheckLoadBytes('empty', [], TEncoding.UTF8, 0, '');

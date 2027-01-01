@@ -113,6 +113,8 @@ end;
 
 Procedure TStrings.SetEncoding(const AEncoding: TEncoding);
 begin
+  if AEncoding=FEncoding then
+    exit;
   if (FEncoding<>nil) and not TEncoding.IsStandardEncoding(FEncoding) then
     FEncoding.Free;
 
@@ -714,6 +716,8 @@ end;
 
 Procedure TStrings.SetDefaultEncoding(const ADefaultEncoding: TEncoding);
 begin
+  if ADefaultEncoding=FDefaultEncoding then
+    exit;
   if (FDefaultEncoding<>nil) and not TEncoding.IsStandardEncoding(FDefaultEncoding) then
     FDefaultEncoding.Free;
 
