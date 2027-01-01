@@ -5011,7 +5011,7 @@ begin
   w('      -OoFoldConstants[-]: Compute operations on integer, boolean and string constants, e.g. 2*3. Default in -O1.');
   w('      -OoDirectReturn[-]: Omit the Result variable if it is unused or only assigned by the last statement. Default in -O1.');
   w('      -OoShareSets[-]: Create constant set literals once per module, e.g. a in [b,c]. Default in -O1.');
-  w('      -OoShareRefs[-]: Create the reference objects for var and out arguments once per local variable. Default in -O1.');
+  w('      -OoShareRefs[-]: Create the reference objects for var and out arguments once per variable, field or array element. Default in -O1.');
   w('      -OoCombineVars[-]: Combine consecutive var statements of a function, e.g. var a = 0, b = 0. Default in -O1.');
   w('      -OoSkipArrayClone[-]: Do not clone arrays that have no other reference, e.g. a returned local array. Default in -O1.');
   w('      -OoOmitConstants[-]: Omit constants that are only used as literals. Constants visible to other units are only omitted with -Jc. Default in -O1.');

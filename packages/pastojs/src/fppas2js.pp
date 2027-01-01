@@ -1493,7 +1493,7 @@ type
     coFoldConstants, // compute operations on integer, boolean and string literals
     coDirectReturn, // omit Result if it is unused or only assigned by the last statement
     coShareSets, // create constant set literals once per module
-    coShareRefs, // create reference objects of local variables once per function
+    coShareRefs, // create reference objects of variables, fields and array elements once per function
     coCombineVars, // combine consecutive var statements of a function
     coSkipArrayClone, // do not clone or share arrays that have no other reference
     coOmitConstants, // omit the declaration of constants, that are only used as literals
@@ -1513,10 +1513,12 @@ type
     ruUnused // no use, all paths end with exit(value) or raise
     );
 
-  { TPas2JSRefUse - uses of a local variable as by-reference argument }
+  { TPas2JSRefUse - uses of a variable, field or array element as by-reference argument }
 
   TPas2JSRefUse = record
-    Decl: TPasElement; // the variable
+    Path: string; // identifies the variable, e.g. declarations of Obj and Field
+    Root: TPasImplBlock; // all objects and indexes of Path are fixed within this block
+    Exprs: array of TPasExpr; // the arguments
     Block: TPasImplBlock; // innermost block containing all uses, outside of loops
     Shared: boolean; // used more than once or in a loop
   end;
@@ -1624,10 +1626,19 @@ type
     type
       TRefUseData = record
         Root: TPasImplBlock;
+        Body: TProcedureBody; // nil for initialization, finalization and main block
         RefUses: TPas2JSRefUses;
+        VarWrites: array of TPrimitiveExpr; // references modifying local variables
+        HasAsm: boolean;
+        HasExitValue: boolean; // has exit(value), which can replace the object in Result
       end;
       PRefUseData = ^TRefUseData;
+    procedure ForEachHiddenExpr(El: TPasElement; const aMethodCall: TOnForEachPasElement; arg: pointer);
+    procedure OnCollectVarWrite(El: TPasElement; arg: pointer);
     procedure OnCollectRefUse(El: TPasElement; arg: pointer);
+    procedure AddRefUse(El: TPasExpr; const Path: string; Root: TPasImplBlock; var Data: TRefUseData);
+    procedure AddRefPathUse(El: TPasExpr; var Data: TRefUseData);
+    function GetCalledProcType(El: TPasExpr): TPasProcedureType;
   protected
     type
       TInitUse = record
@@ -1957,7 +1968,7 @@ type
   { TFCSharedRef - reference object stored in a local JS variable }
 
   TFCSharedRef = record
-    Decl: TPasElement; // the referenced variable
+    RefUse: integer; // index in RefUses
     JS: string; // e.g. {get:function(){return i;},set:function(v){i=v;}}
     Name: string; // JS variable
     Block: TPasImplBlock;
@@ -3746,16 +3757,88 @@ begin
     PBoolean(arg)^:=true;
 end;
 
+procedure TPas2JSResolver.ForEachHiddenExpr(El: TPasElement;
+  const aMethodCall: TOnForEachPasElement; arg: pointer);
+// visits the inline variables and format expressions, which ForEachCall leaves out
+var
+  Decls: TFPList;
+  i: Integer;
+begin
+  if El is TPasInlineVarDeclStatement then
+    begin
+    Decls:=TPasInlineVarDeclStatement(El).Declarations;
+    for i:=0 to Decls.Count-1 do
+      TPasElement(Decls[i]).ForEachCall(aMethodCall,arg);
+    end
+  else if El is TPasExpr then
+    begin
+    if TPasExpr(El).Format1<>nil then
+      TPasExpr(El).Format1.ForEachCall(aMethodCall,arg);
+    if TPasExpr(El).Format2<>nil then
+      TPasExpr(El).Format2.ForEachCall(aMethodCall,arg);
+    end;
+end;
+
+procedure TPas2JSResolver.OnCollectVarWrite(El: TPasElement; arg: pointer);
+var
+  Data: PRefUseData absolute arg;
+  Ref: TResolvedReference;
+  Parent: TPasElement;
+  i: Integer;
+begin
+  if El is TPasImplAsmStatement then
+    Data^.HasAsm:=true
+  else if (El is TParamsExpr) and IsExitWithValue(TParamsExpr(El)) then
+    Data^.HasExitValue:=true;
+  ForEachHiddenExpr(El,@OnCollectVarWrite,arg);
+  if not (El is TPrimitiveExpr) or not (El.CustomData is TResolvedReference) then exit;
+  Ref:=TResolvedReference(El.CustomData);
+  if not IsLocalVariable(Ref.Declaration) then exit;
+  Parent:=El.Parent;
+  if Ref.Access in [rraNone,rraRead] then
+    begin
+    // an absolute variable can modify El
+    if not (Parent is TPasVariable) or (TPasVariable(Parent).AbsoluteExpr<>El) then exit;
+    end
+  else if (Parent is TParamsExpr) and (TParamsExpr(Parent).Kind=pekArrayParams)
+      and (TParamsExpr(Parent).Value=El) then
+    exit; // modifies an element
+  i:=length(Data^.VarWrites);
+  SetLength(Data^.VarWrites,i+1);
+  Data^.VarWrites[i]:=TPrimitiveExpr(El);
+end;
+
 procedure TPas2JSResolver.OnCollectRefUse(El: TPasElement; arg: pointer);
 var
   Data: PRefUseData absolute arg;
   Ref: TResolvedReference;
   Decl, Decl2: TPasElement;
   Bin: TBinaryExpr;
-  Block: TPasImplBlock;
-  InLoop, OtherInLoop: boolean;
+  Params: TParamsExpr;
+  ProcType: TPasProcedureType;
   i: Integer;
 begin
+  if (El is TParamsExpr) and (TParamsExpr(El).Kind=pekFuncParams) then
+    begin
+    Params:=TParamsExpr(El);
+    ProcType:=GetCalledProcType(Params.Value);
+    if ProcType=nil then exit;
+    for i:=0 to length(Params.Params)-1 do
+      if (i<ProcType.Args.Count)
+          and (TPasArgument(ProcType.Args[i]).Access in [argVar,argOut]) then
+        AddRefPathUse(Params.Params[i],Data^);
+    exit;
+    end;
+  if (El is TBinaryExpr) and (TBinaryExpr(El).OpCode=eopSubIdent) then
+    begin
+    // check for a type helper call, e.g. "Obj.Field.Proc"
+    Bin:=TBinaryExpr(El);
+    if (Bin.Right.CustomData is TResolvedReference)
+        and IsHelperMethod(TResolvedReference(Bin.Right.CustomData).Declaration) then
+      AddRefPathUse(Bin.Left,Data^);
+    exit;
+    end;
+
   if not (El is TPrimitiveExpr) or not (El.CustomData is TResolvedReference) then exit;
   Ref:=TResolvedReference(El.CustomData);
   Decl:=Ref.Declaration;
@@ -3779,29 +3862,303 @@ begin
         or not (Bin.Right.CustomData is TResolvedReference) then exit;
     if not IsHelperMethod(TResolvedReference(Bin.Right.CustomData).Declaration) then exit;
     end;
+  AddRefUse(TPrimitiveExpr(El),HexStr(Decl),Data^.Root,Data^);
+end;
 
-  Block:=GetRefBlock(El,Data^.Root,InLoop);
+procedure TPas2JSResolver.AddRefUse(El: TPasExpr; const Path: string;
+  Root: TPasImplBlock; var Data: TRefUseData);
+var
+  Block: TPasImplBlock;
+  InLoop, OtherInLoop: boolean;
+  i: Integer;
+begin
+  Block:=GetRefBlock(El,Root,InLoop);
   if Block=nil then exit;
-  i:=length(Data^.RefUses)-1;
-  while (i>=0) and (Data^.RefUses[i].Decl<>Decl) do
+  i:=length(Data.RefUses)-1;
+  while (i>=0) and ((Data.RefUses[i].Path<>Path) or (Data.RefUses[i].Root<>Root)) do
     dec(i);
   if i<0 then
     begin
-    i:=length(Data^.RefUses);
-    SetLength(Data^.RefUses,i+1);
-    Data^.RefUses[i].Decl:=Decl;
-    Data^.RefUses[i].Block:=Block;
-    Data^.RefUses[i].Shared:=InLoop;
+    i:=length(Data.RefUses);
+    SetLength(Data.RefUses,i+1);
+    Data.RefUses[i].Path:=Path;
+    Data.RefUses[i].Root:=Root;
+    Data.RefUses[i].Block:=Block;
+    Data.RefUses[i].Shared:=InLoop;
+    Data.RefUses[i].Exprs:=[El];
     exit;
     end;
-  Data^.RefUses[i].Shared:=true;
+  Data.RefUses[i].Shared:=true;
+  Insert(El,Data.RefUses[i].Exprs,length(Data.RefUses[i].Exprs));
   // find the innermost block containing all uses
-  while (Block<>nil) and (Block<>Data^.RefUses[i].Block)
-      and not Data^.RefUses[i].Block.HasParent(Block) do
-    Block:=GetRefBlock(Block,Data^.Root,OtherInLoop);
+  while (Block<>nil) and (Block<>Data.RefUses[i].Block)
+      and not Data.RefUses[i].Block.HasParent(Block) do
+    Block:=GetRefBlock(Block,Root,OtherInLoop);
   if Block=nil then
-    Block:=Data^.Root;
-  Data^.RefUses[i].Block:=Block;
+    Block:=Root;
+  Data.RefUses[i].Block:=Block;
+end;
+
+procedure TPas2JSResolver.AddRefPathUse(El: TPasExpr; var Data: TRefUseData);
+// adds a global, a field or an element of a local array, if the object or array
+// and the index are the same for a part of the procedure
+var
+  Path: string;
+  Vars: array of TPasElement; // local variables that must not change
+
+  function GetDecl(Expr: TPasExpr): TPasElement;
+  // returns nil for members accessed via "with"
+  begin
+    Result:=nil;
+    if not (Expr is TPrimitiveExpr) or not (Expr.CustomData is TResolvedReference) then exit;
+    if TResolvedReference(Expr.CustomData).WithExprScope<>nil then exit;
+    Result:=TResolvedReference(Expr.CustomData).Declaration;
+  end;
+
+  function IsSimpleVar(Decl: TPasElement): boolean;
+  // true if Decl is a variable, field or constant without modifiers like external
+  begin
+    if Decl=nil then exit(false);
+    Result:=((Decl.ClassType=TPasVariable) or (Decl.ClassType=TPasConst))
+      and (TPasVariable(Decl).AbsoluteExpr=nil)
+      and (TPasVariable(Decl).VarModifiers-[vmClass,vmStatic,vmPublic]=[]);
+  end;
+
+  function IsOwnLocal(Decl: TPasElement): boolean;
+  // true if Decl is a variable, argument or Result of this procedure
+  var
+    Proc, DeclProc: TPasProcedure;
+    ProcType: TPasElement;
+  begin
+    Result:=false;
+    if (Data.Body=nil) or not IsLocalVariable(Decl) or IsInlineVar(Decl) then exit;
+    if Decl.ClassType=TPasVariable then
+      exit((Decl.Parent=Data.Body) and IsSimpleVar(Decl));
+    if (Decl.ClassType=TPasResultElement) and Data.HasExitValue then exit;
+    Proc:=Data.Body.Parent as TPasProcedure;
+    DeclProc:=(Proc.CustomData as TPas2JSProcedureScope).DeclarationProc;
+    ProcType:=Decl.Parent;
+    Result:=(ProcType=Proc.ProcType)
+      or ((DeclProc<>nil) and (ProcType=DeclProc.ProcType));
+  end;
+
+  function GetDeclType(Decl: TPasElement): TPasType;
+  begin
+    if Decl is TPasVariable then
+      Result:=TPasVariable(Decl).VarType
+    else if Decl is TPasArgument then
+      Result:=TPasArgument(Decl).ArgType
+    else if Decl is TPasResultElement then
+      Result:=TPasResultElement(Decl).ResultType
+    else
+      Result:=nil;
+    Result:=ResolveAliasType(Result);
+  end;
+
+  procedure AddDecl(Decl: TPasElement; IsFixedVar: boolean);
+  begin
+    Path:=Path+'.'+HexStr(Decl);
+    if IsFixedVar then
+      Insert(Decl,Vars,length(Vars));
+  end;
+
+  function IsLoopVar(Decl: TPasElement): boolean;
+  // true if Decl is the variable of a for loop
+  var
+    i: Integer;
+  begin
+    for i:=0 to length(Data.VarWrites)-1 do
+      if (TResolvedReference(Data.VarWrites[i].CustomData).Declaration=Decl)
+          and (Data.VarWrites[i].Parent is TPasImplForLoop) then
+        exit(true);
+    Result:=false;
+  end;
+
+  function AddContainer(Expr: TPasExpr; out IsType, CanBeNil: boolean): boolean;
+  // adds the type, record or object Expr, returns false if it is not fixed
+  var
+    Decl: TPasElement;
+    aType: TPasType;
+    LeftIsType, LeftCanBeNil: boolean;
+  begin
+    Result:=false;
+    IsType:=false;
+    CanBeNil:=false;
+    if Expr is TBinaryExpr then
+      begin
+      if (TBinaryExpr(Expr).OpCode<>eopSubIdent)
+          or not AddContainer(TBinaryExpr(Expr).Left,LeftIsType,LeftCanBeNil)
+          or LeftCanBeNil then exit;
+      Decl:=GetDecl(TBinaryExpr(Expr).Right);
+      if (Decl is TPasVariable) and (vmClass in TPasVariable(Decl).VarModifiers)
+          and not LeftIsType then exit;
+      end
+    else
+      Decl:=GetDecl(Expr);
+    if Decl=nil then exit;
+    if (Decl is TPasModule) or (Decl is TPasUsesUnit) or (Decl is TPasMembersType) then
+      begin
+      IsType:=true;
+      exit(true);
+      end;
+    if (Decl.ClassType=TPasArgument) and (Decl.Parent is TPasProcedure) then
+      exit(true); // Self
+    aType:=GetDeclType(Decl);
+    if IsOwnLocal(Decl) then
+      begin
+      if aType is TPasRecordType then
+        begin
+        // assigning a record modifies the fields, a for-in loop replaces the object
+        if IsLoopVar(Decl) then exit;
+        AddDecl(Decl,false);
+        end
+      else if aType is TPasClassType then
+        begin
+        CanBeNil:=true;
+        AddDecl(Decl,true);
+        end
+      else
+        exit;
+      Result:=true;
+      end
+    else if IsSimpleVar(Decl) and (aType is TPasRecordType)
+        and ((Decl.ClassType=TPasConst) or (Decl.Parent is TPasMembersType)) then
+      begin
+      // Note: a for-in loop in any procedure can replace the object of a global variable
+      AddDecl(Decl,false);
+      Result:=true;
+      end;
+  end;
+
+  function AddPath: boolean;
+  var
+    Decl: TPasElement;
+    Params: TParamsExpr;
+    Index: TPasExpr;
+    IsType, CanBeNil: boolean;
+  begin
+    Result:=false;
+    if El is TParamsExpr then
+      begin
+      // element of a local array
+      Params:=TParamsExpr(El);
+      if (Params.Kind<>pekArrayParams) or (length(Params.Params)<>1) then exit;
+      Decl:=GetDecl(Params.Value);
+      if not IsOwnLocal(Decl) or not (GetDeclType(Decl) is TPasArrayType) then exit;
+      AddDecl(Decl,true);
+      Index:=Params.Params[0];
+      Decl:=GetDecl(Index);
+      if (Index is TPrimitiveExpr) and (TPrimitiveExpr(Index).Kind=pekNumber) then
+        Path:=Path+'['+TPrimitiveExpr(Index).Value
+      else if IsOwnLocal(Decl) then
+        AddDecl(Decl,true)
+      else
+        exit;
+      exit(true);
+      end;
+    if El is TBinaryExpr then
+      begin
+      if (TBinaryExpr(El).OpCode<>eopSubIdent)
+          or not AddContainer(TBinaryExpr(El).Left,IsType,CanBeNil) then exit;
+      Decl:=GetDecl(TBinaryExpr(El).Right);
+      if (Decl is TPasVariable) and (vmClass in TPasVariable(Decl).VarModifiers)
+          and not IsType then exit;
+      end
+    else
+      Decl:=GetDecl(El);
+    if not IsSimpleVar(Decl)
+        or not ((Decl.Parent is TPasSection) or (Decl.Parent is TPasMembersType)) then exit;
+    AddDecl(Decl,false);
+    Result:=true;
+  end;
+
+  function IsFixedIn(Block: TPasImplBlock; Child: TPasElement): boolean;
+  // true if all writes of Vars in Block are in statements of Block before Child
+  var
+    i, j, ChildIndex: Integer;
+    Write: TPrimitiveExpr;
+    Statement, ProcBody: TPasElement;
+  begin
+    Result:=false;
+    ChildIndex:=Block.Elements.IndexOf(Child);
+    for i:=0 to length(Data.VarWrites)-1 do
+      begin
+      Write:=Data.VarWrites[i];
+      j:=length(Vars)-1;
+      while (j>=0) and (Vars[j]<>TResolvedReference(Write.CustomData).Declaration) do
+        dec(j);
+      if j<0 then continue;
+      ProcBody:=Write.Parent;
+      while (ProcBody<>nil) and not (ProcBody is TProcedureBody) do
+        ProcBody:=ProcBody.Parent;
+      if (ProcBody<>Data.Body) or not Write.HasParent(Data.Root) then
+        exit; // nested function or absolute
+      if not Write.HasParent(Block) then continue;
+      Statement:=Write;
+      while Statement.Parent<>Block do
+        Statement:=Statement.Parent;
+      if not (Statement is TPasImplAssign) and not (Statement is TPasImplSimple) then exit;
+      if Block.Elements.IndexOf(Statement)>=ChildIndex then exit;
+      end;
+    Result:=true;
+  end;
+
+var
+  Root: TPasImplBlock;
+  Child, Parent: TPasElement;
+  C: TClass;
+begin
+  Path:='';
+  Vars:=nil;
+  if not AddPath then exit;
+  Root:=Data.Root;
+  if Vars<>nil then
+    begin
+    if Data.HasAsm then exit;
+    // find the outermost block, where Vars are fixed
+    Root:=nil;
+    Child:=El;
+    while Child<>Data.Root do
+      begin
+      Parent:=Child.Parent;
+      if (Parent=nil) or (Parent is TProcedureBody) then exit;
+      C:=Parent.ClassType;
+      if ((Parent=Data.Root) or (C=TPasImplBeginBlock) or (C=TPasImplTry)
+            or (C=TPasImplTryFinally) or (C=TPasImplTryExcept))
+          and (TPasImplBlock(Parent).Elements.IndexOf(Child)>=0) then
+        begin
+        if not IsFixedIn(TPasImplBlock(Parent),Child) then break;
+        Root:=TPasImplBlock(Parent);
+        end;
+      Child:=Parent;
+      end;
+    if Root=nil then exit;
+    end;
+  AddRefUse(El,Path,Root,Data);
+end;
+
+function TPas2JSResolver.GetCalledProcType(El: TPasExpr): TPasProcedureType;
+// returns nil for built-in procedures and typecasts
+var
+  Decl: TPasElement;
+  aType: TPasType;
+begin
+  Result:=nil;
+  while (El is TBinaryExpr) and (TBinaryExpr(El).OpCode=eopSubIdent) do
+    El:=TBinaryExpr(El).Right;
+  if (El=nil) or not (El.CustomData is TResolvedReference) then exit;
+  Decl:=TResolvedReference(El.CustomData).Declaration;
+  if Decl is TPasProcedure then
+    exit(TPasProcedure(Decl).ProcType);
+  if Decl is TPasVariable then
+    aType:=TPasVariable(Decl).VarType
+  else if Decl is TPasArgument then
+    aType:=TPasArgument(Decl).ArgType
+  else
+    exit;
+  aType:=ResolveAliasType(aType);
+  if aType is TPasProcedureType then
+    Result:=TPasProcedureType(aType);
 end;
 
 procedure TPas2JSResolver.OnCollectInitUse(El: TPasElement; arg: pointer);
@@ -3890,26 +4247,10 @@ var
 
 var
   Decl: TPasElement;
-  Decls: TFPList;
-  i: Integer;
 begin
   if El is TPasImplAsmStatement then
-    Data^.HasAsm:=true
-  else if El is TPasInlineVarDeclStatement then
-    begin
-    // Note: ForEachCall does not visit the declarations
-    Decls:=TPasInlineVarDeclStatement(El).Declarations;
-    for i:=0 to Decls.Count-1 do
-      TPasElement(Decls[i]).ForEachCall(@OnCollectInitUse,arg);
-    end
-  else if El is TPasExpr then
-    begin
-    // Note: ForEachCall does not visit the format expressions
-    if TPasExpr(El).Format1<>nil then
-      TPasExpr(El).Format1.ForEachCall(@OnCollectInitUse,arg);
-    if TPasExpr(El).Format2<>nil then
-      TPasExpr(El).Format2.ForEachCall(@OnCollectInitUse,arg);
-    end;
+    Data^.HasAsm:=true;
+  ForEachHiddenExpr(El,@OnCollectInitUse,arg);
 
   if not (El.CustomData is TResolvedReference) then exit;
   Decl:=TResolvedReference(El.CustomData).Declaration;
@@ -8725,6 +9066,11 @@ var
 begin
   Data:=Default(TRefUseData);
   Data.Root:=Root;
+  if Root.Parent is TProcedureBody then
+    begin
+    Data.Body:=TProcedureBody(Root.Parent);
+    Data.Body.ForEachCall(@OnCollectVarWrite,@Data);
+    end;
   Root.ForEachCall(@OnCollectRefUse,@Data);
   Result:=Data.RefUses;
 end;
@@ -21490,22 +21836,49 @@ end;
 
 function TPasToJSConverter.CreateSharedRef(El: TPasExpr;
   RefObj: TJSObjectLiteral; AContext: TConvertContext): TJSElement;
-// If the local variable El is passed by reference several times or in a loop,
+// If the variable El is passed by reference several times or in a loop,
 // RefObj is moved to a local variable in front of the first use
 //   var $ref = {get: function () {...}, set: function (v) {...}};
 // and the variable is returned, otherwise RefObj is returned.
+
+  function IsFixedPath(JS: TJSElement): boolean;
+  // true if JS only reads variables and members, no calls or brackets
+  begin
+    if (JS is TJSPrimaryExpressionIdent) or (JS is TJSLiteral) then
+      Result:=true
+    else if JS is TJSDotMemberExpression then
+      Result:=IsFixedPath(TJSDotMemberExpression(JS).MExpr)
+    else if (JS is TJSAdditiveExpressionPlus) or (JS is TJSAdditiveExpressionMinus) then
+      Result:=IsFixedPath(TJSBinaryExpression(JS).A) and IsFixedPath(TJSBinaryExpression(JS).B)
+    else
+      Result:=false;
+  end;
+
+  function HasExpr(const RefUse: TPas2JSRefUse): boolean;
+  var
+    j: Integer;
+  begin
+    for j:=0 to length(RefUse.Exprs)-1 do
+      if RefUse.Exprs[j]=El then
+        exit(true);
+    Result:=false;
+  end;
+
 var
   FuncContext: TFunctionContext;
-  Decl: TPasElement;
   Block: TPasImplBlock;
   Body: TProcedureBody;
+  Lit: TJSObjectLiteralElement;
   JS, aName: String;
-  i, Count: Integer;
+  i, Count, UseIndex: Integer;
 begin
   Result:=RefObj;
-  if not (El is TPrimitiveExpr) or not (El.CustomData is TResolvedReference) then exit;
-  Decl:=TResolvedReference(El.CustomData).Declaration;
-  if not AContext.Resolver.IsLocalVariable(Decl) then exit;
+  for i:=0 to RefObj.Elements.Count-1 do
+    begin
+    Lit:=RefObj.Elements[i];
+    if not (Lit.Expr is TJSFunctionDeclarationStatement) and not IsFixedPath(Lit.Expr) then
+      exit;
+    end;
 
   FuncContext:=AContext.GetFunctionContext;
   if not FuncContext.RefUsesValid then
@@ -21515,21 +21888,22 @@ begin
       Body:=TPasProcedure(FuncContext.PasElement).Body;
       if (Body<>nil) and (Body.Body<>nil) then
         FuncContext.RefUses:=AContext.Resolver.GetRefUses(Body.Body);
-      end;
+      end
+    else if FuncContext.PasElement is TPasImplBlock then
+      FuncContext.RefUses:=AContext.Resolver.GetRefUses(TPasImplBlock(FuncContext.PasElement));
     FuncContext.RefUsesValid:=true;
     end;
 
-  i:=length(FuncContext.RefUses)-1;
-  while (i>=0) and (FuncContext.RefUses[i].Decl<>Decl) do
-    dec(i);
-  if (i<0) or not FuncContext.RefUses[i].Shared then exit;
-  Block:=FuncContext.RefUses[i].Block;
-  if not El.HasParent(Block) then exit;
+  UseIndex:=length(FuncContext.RefUses)-1;
+  while (UseIndex>=0) and not HasExpr(FuncContext.RefUses[UseIndex]) do
+    dec(UseIndex);
+  if (UseIndex<0) or not FuncContext.RefUses[UseIndex].Shared then exit;
+  Block:=FuncContext.RefUses[UseIndex].Block;
 
   JS:=CreatePrecompiledJS(RefObj);
   Count:=length(FuncContext.SharedRefs);
   i:=0;
-  while (i<Count) and ((FuncContext.SharedRefs[i].Decl<>Decl)
+  while (i<Count) and ((FuncContext.SharedRefs[i].RefUse<>UseIndex)
       or (FuncContext.SharedRefs[i].JS<>JS)) do
     inc(i);
   if i<Count then
@@ -21541,7 +21915,7 @@ begin
     begin
     aName:=FuncContext.AddLocalJSVar(GetBIName(pbivnLocalRef),true).Name;
     SetLength(FuncContext.SharedRefs,Count+1);
-    FuncContext.SharedRefs[Count].Decl:=Decl;
+    FuncContext.SharedRefs[Count].RefUse:=UseIndex;
     FuncContext.SharedRefs[Count].JS:=JS;
     FuncContext.SharedRefs[Count].Name:=aName;
     FuncContext.SharedRefs[Count].Block:=Block;
@@ -31481,13 +31855,12 @@ var
   DotExpr: TJSDotMemberExpression;
   SetterArgName: String;
   TypeEl: TPasType;
-  aManaged, HasCustomSetter, IsLocalVar: Boolean;
+  aManaged, HasCustomSetter: Boolean;
   Call: TJSCallExpression;
   StList: TJSStatementList;
 begin
   // pass reference -> create a temporary JS object with a getter and setter
   Obj:=nil;
-  IsLocalVar:=false;
   FullGetter:=nil;
   ParamContext:=TParamContext.Create(El,nil,AContext);
   GetPathExpr:=nil;
@@ -31555,7 +31928,6 @@ begin
       else
         begin
         // local var
-        IsLocalVar:=true;
         GetExpr:=FullGetter;
         FullGetter:=nil;
         if SetExpr=nil then
@@ -31788,7 +32160,7 @@ begin
     FuncSt.AFunction.Body.A:=SetExpr;
     SetExpr:=nil;
 
-    if IsLocalVar and (Obj.Elements.Count=2) and (coShareRefs in Options) then
+    if coShareRefs in Options then
       Result:=CreateSharedRef(El,Obj,AContext)
     else
       Result:=Obj;
