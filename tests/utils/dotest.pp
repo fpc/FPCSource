@@ -1549,7 +1549,8 @@ end;
 function TestArgs:string;
 begin
   TestArgs:=Config.Args;
-  if Config.PUnit then
+  { Programs for AVR have no command line, and their punit always uses the line format }
+  if Config.PUnit and not (GetCompilerCPU and (CompilerCPU='avr')) then
     TestArgs:=Trim(TestArgs+' '+PUnitLineOption);
 end;
 
