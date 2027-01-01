@@ -1927,7 +1927,7 @@ implementation
                  tcb.emit_tai(Tai_const.Create_nil_dataptr,voidpointertype)
                else
                  begin
-                   current_asmdata.getlocaldatalabel(oplab);
+                   current_asmdata.getdatalabel(oplab);
                    tcb.emit_tai(Tai_const.Createname(
                      oplab.name,
                      AT_DATA_FORCEINDIRECT,0),voidpointertype);
