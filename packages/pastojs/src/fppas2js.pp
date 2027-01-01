@@ -32720,6 +32720,7 @@ var
   jbt: TPas2jsBaseType;
   CurEl: TPasElement;
   aName: String;
+  FuncContext: TFunctionContext;
 begin
   Result:='';
   El:=ResolveSimpleAliasType(El);
@@ -32740,9 +32741,15 @@ begin
     // referring to itself
     if El is TPasMembersType then
       begin
-      // use this
-      Result:=GetBIName(pbivnRTTILocal);
-      exit;
+      FuncContext:=AContext.GetFunctionContext;
+      if (FuncContext<>nil)
+          and (FuncContext.FindLocalVar(GetBIName(pbivnRTTILocal),false)<>nil) then
+        begin
+        // use this
+        Result:=GetBIName(pbivnRTTILocal);
+        exit;
+        end;
+      // $r is not yet defined, e.g. in a nested type -> use the name
       end
     else
       RaiseNotSupported(ErrorEl,AContext,20170905150746,'cannot typeinfo itself');

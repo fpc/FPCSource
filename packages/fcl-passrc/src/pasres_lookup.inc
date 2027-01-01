@@ -584,6 +584,9 @@ begin
     end;
   if ok and (Data^.Found<>nil) and (ElScope<>Data^.ElScope)
       and (Data^.Found is TPasProcedure)
+      // in mode Delphi an inherited parameterless overload is called
+      and not ((El is TPasProcedure)
+        and (msDelphi in GetElModeSwitches(Data^.ErrorPosEl)))
       and IsSelfRefResultName(Data^.ErrorPosEl,TPasProcedure(Data^.Found)) then
     begin
     // The enclosing function itself was found in a NEARER scope: inside its own
@@ -2203,6 +2206,21 @@ begin
     end;
 end;
 
+function TPasResolver.GetFuncResultEl(Func: TPasFunction): TPasResultElement;
+// The result element of the declaration, if Func is a separate implementation.
+var
+  DeclProc: TPasProcedure;
+begin
+  DeclProc:=nil;
+  if Func.CustomData is TPasProcedureScope then
+    DeclProc:=TPasProcedureScope(Func.CustomData).DeclarationProc;
+  if (DeclProc<>nil) and (DeclProc.ProcType is TPasFunctionType)
+      and (TPasFunctionType(DeclProc.ProcType).ResultEl<>nil) then
+    Result:=TPasFunctionType(DeclProc.ProcType).ResultEl
+  else
+    Result:=TPasFunctionType(Func.ProcType).ResultEl;
+end;
+
 function TPasResolver.SameSelfRefProcName(const EnclosingName,
   ProcName: String): boolean;
 // Whether a bare use of ProcName inside EnclosingName's body names that same
@@ -2275,7 +2293,7 @@ begin
   if not ((EnclEl is TPasFunction)
           and SameSelfRefProcName(TPasFunction(EnclEl).Name,SelfProc.Name)) then
     exit;
-  ArgRef.Declaration:=TPasFunctionType(TPasFunction(EnclEl).ProcType).ResultEl;
+  ArgRef.Declaration:=GetFuncResultEl(TPasFunction(EnclEl));
   if SetReferenceFlags then
     ComputeElement(Expr,ExprResolved,[rcSetReferenceFlags])
   else

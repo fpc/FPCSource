@@ -655,6 +655,8 @@ type
     Procedure TestProcOverloadDelphiWithObjFPC;
     Procedure TestProcOverloadDelphiOverride;
     Procedure TestProcOverloadDelphiOverrideOne;
+    Procedure TestProcOverloadDelphiCallInOverload;
+    Procedure TestProcOverloadDelphiCallInherited;
     Procedure TestProcOverloadDelphiPointerClass;
     Procedure TestProcDuplicate;
     Procedure TestNestedProc;
@@ -11047,6 +11049,62 @@ begin
   'begin',
   '  if 23=e.{@c}GetValue then ;',
   '  if 24=e.{@d}GetValue(25) then ;',
+  'end;',
+  'begin']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestProcOverloadDelphiCallInOverload;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TObject = class end;',
+  '  TBird = class',
+  '    function {#a}GetValue: longint; overload;',
+  '    function {#b}GetValue(AValue: longint): longint; overload;',
+  '  end;',
+  'function TBird.GetValue: longint;',
+  'begin',
+  'end;',
+  'function TBird.GetValue(AValue: longint): longint;',
+  'begin',
+  '  GetValue:=3;',
+  '  if 4={@a}GetValue then ;',
+  '  if 5={@b}GetValue(6) then ;',
+  'end;',
+  'function {#c}Glob: longint; overload;',
+  'begin',
+  'end;',
+  'function {#d}Glob(AValue: longint): longint; overload;',
+  'begin',
+  '  Glob:={@c}Glob+1;',
+  'end;',
+  'begin']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestProcOverloadDelphiCallInherited;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TObject = class end;',
+  '  TBird = class',
+  '    function {#a}GetValue: longint;',
+  '  end;',
+  '  TEagle = class(TBird)',
+  '    function {#b}GetValue(AValue: longint): longint; overload;',
+  '  end;',
+  'function TBird.GetValue: longint;',
+  'begin',
+  'end;',
+  'function TEagle.GetValue(AValue: longint): longint;',
+  'begin',
+  '  AValue:={@a}GetValue;',
+  '  GetValue:={@a}GetValue+1;',
   'end;',
   'begin']);
   ParseProgram;

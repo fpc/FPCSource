@@ -162,7 +162,7 @@ begin
                 Copy(TPasFunction(ParentEl).Name,1,Pos('<',TPasFunction(ParentEl).Name+'<')-1),
                 Copy(Proc.Name,1,Pos('<',Proc.Name+'<')-1)) then
             begin
-            Ref.Declaration:=TPasFunctionType(TPasFunction(ParentEl).ProcType).ResultEl;
+            Ref.Declaration:=GetFuncResultEl(TPasFunction(ParentEl));
             exit;
             end;
           end;
@@ -222,7 +222,7 @@ begin
         if (ParentEl<>nil) and (ParentEl is TPasFunction)
             and (CompareText(TPasFunction(ParentEl).Name, Proc.Name)=0) then
           begin
-          Ref.Declaration:=TPasFunctionType(TPasFunction(ParentEl).ProcType).ResultEl;
+          Ref.Declaration:=GetFuncResultEl(TPasFunction(ParentEl));
           exit;
           end;
         end;
@@ -249,7 +249,7 @@ begin
             and IsSelfRefCandidate(El)
             and IsSelfRefResultName(El,Proc) then
           begin
-          Ref.Declaration:=TPasFunctionType(TPasFunction(ParentEl).ProcType).ResultEl;
+          Ref.Declaration:=GetFuncResultEl(TPasFunction(ParentEl));
           exit;
           end;
         end;
@@ -272,7 +272,7 @@ begin
             and IsSelfRefCandidate(El)
             and IsSelfRefResultName(El,Proc) then
           begin
-          Ref.Declaration:=TPasFunctionType(TPasFunction(ParentEl).ProcType).ResultEl;
+          Ref.Declaration:=GetFuncResultEl(TPasFunction(ParentEl));
           exit;
           end;
         end;
@@ -297,8 +297,13 @@ begin
       // it (vcl-compat's TRegEx.Match does `with FRegEx do Found:=Match`, where
       // TPerlRegEx.Match: Boolean is the one meant). This block is about a
       // wrong OVERLOAD of the enclosing routine, not another type's member.
+      // In mode Delphi reading the name calls the parameterless overload.
       if (El.ClassType=TPrimitiveExpr)
           and (Ref.WithExprScope=nil)
+          and (ProcNeedsParams(Proc.ProcType)
+               or not (msDelphi in GetElModeSwitches(El))
+               or ((El.Parent is TPasImplAssign)
+                 and (TPasImplAssign(El.Parent).Left=El)))
           and ((Proc.ProcType is TPasFunctionType)
                or ProcNeedsParams(Proc.ProcType))
           and not ExprIsAddrTarget(El)
@@ -317,7 +322,7 @@ begin
                 and IsSelfRefCandidate(El)
             and SameSelfRefProcName(TPasFunction(ParentEl).Name, Proc.Name) then
               begin
-              Ref.Declaration:=TPasFunctionType(TPasFunction(ParentEl).ProcType).ResultEl;
+              Ref.Declaration:=GetFuncResultEl(TPasFunction(ParentEl));
               exit;
               end;
             ParentEl:=ParentEl.Parent;
@@ -1982,7 +1987,7 @@ begin
       // body does NOT enclose Params, so HasParent fails. Walk out to the function
       // actually being compiled and index ITS Result — rtl/linux/termio.pp writes
       // `ttyname[0]:=...` inside TTYname(Handle) while TTYname(var Text) also exists.
-      Ref.Declaration:=TPasFunctionType(EnclFunc.ProcType).ResultEl
+      Ref.Declaration:=GetFuncResultEl(EnclFunc)
     else if ProcNeedsParams(Proc.ProcType) then
       // A non-self-reference procedure that needs arguments cannot be indexed.
       RaiseMsg(20260715120000,nWrongNumberOfParametersForCallTo,

@@ -668,6 +668,8 @@ type
     Procedure TestClass_OverloadsAncestor;
     Procedure TestClass_OverloadConstructor;
     Procedure TestClass_OverloadDelphiOverride;
+    Procedure TestClass_OverloadFuncNameIsResult;
+    Procedure TestClass_OverloadFuncNameDelphi;
     Procedure TestClass_ReintroduceVarDelphi;
     Procedure TestClass_ReintroducedVar;
     Procedure TestClass_RaiseDescendant;
@@ -1011,6 +1013,7 @@ type
     Procedure TestRTTI_Class_OtherUnit_TypeAlias;
     Procedure TestRTTI_Class_OmitRTTI;
     Procedure TestRTTI_Class_Field_AnonymousArrayOfSelfClass;
+    Procedure TestRTTI_Class_NestedProcTypeOfSelfClass;
     Procedure TestRTTI_IndexModifier;
     Procedure TestRTTI_StoredModifier;
     Procedure TestRTTI_DefaultValue;
@@ -20236,6 +20239,152 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestClass_OverloadFuncNameIsResult;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  'type',
+  '  TInts = array of longint;',
+  '  TObject = class',
+  '    function GetInts: TInts; overload;',
+  '    function GetInts(Id: longint): TInts; overload;',
+  '    function Num: longint; overload;',
+  '    function Num(Id: longint): longint; overload;',
+  '  end;',
+  'function TObject.GetInts: TInts;',
+  'begin',
+  'end;',
+  'function TObject.GetInts(Id: longint): TInts;',
+  'var i: longint;',
+  'begin',
+  '  for i in GetInts do ;',
+  '  for i in GetInts() do ;',
+  'end;',
+  'function TObject.Num: longint;',
+  'begin',
+  'end;',
+  'function TObject.Num(Id: longint): longint;',
+  'begin',
+  '  Num:=Id;',
+  '  Id:=Num+1;',
+  '  Id:=Num();',
+  '  if Num=2 then ;',
+  '  Result:=Num;',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClass_OverloadFuncNameIsResult',
+    LinesToStr([ // statements
+    'rtl.createClass(this,"TObject",null,function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.GetInts = function () {',
+    '    var Result = [];',
+    '    return Result;',
+    '  };',
+    '  this.GetInts$1 = function (Id) {',
+    '    var Result = [];',
+    '    var i = 0;',
+    '    for (var $in = Result, $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) i = $in[$l];',
+    '    for (var $in1 = this.GetInts(), $l1 = 0, $end1 = rtl.length($in1) - 1; $l1 <= $end1; $l1++) i = $in1[$l1];',
+    '    return Result;',
+    '  };',
+    '  this.Num = function () {',
+    '    var Result = 0;',
+    '    return Result;',
+    '  };',
+    '  this.Num$1 = function (Id) {',
+    '    var Result = 0;',
+    '    Result = Id;',
+    '    Id = Result + 1;',
+    '    Id = this.Num();',
+    '    if (Result === 2) ;',
+    '    Result = Result;',
+    '    return Result;',
+    '  };',
+    '});',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClass_OverloadFuncNameDelphi;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TInts = array of longint;',
+  '  TObject = class',
+  '    function GetInts: TInts; overload;',
+  '    function GetInts(Id: longint): TInts; overload;',
+  '    function Num: longint; overload;',
+  '    function Num(Id: longint): longint; overload;',
+  '  end;',
+  'function TObject.GetInts: TInts;',
+  'begin',
+  'end;',
+  'function TObject.GetInts(Id: longint): TInts;',
+  'var i: longint;',
+  'begin',
+  '  for i in GetInts do ;',
+  '  for i in GetInts() do ;',
+  'end;',
+  'function TObject.Num: longint;',
+  'begin',
+  'end;',
+  'function TObject.Num(Id: longint): longint;',
+  'begin',
+  '  Num:=Id;',
+  '  Id:=Num+1;',
+  '  Id:=Num();',
+  '  if Num=2 then ;',
+  '  Result:=Num;',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClass_OverloadFuncNameDelphi',
+    LinesToStr([ // statements
+    'rtl.createClass(this,"TObject",null,function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.GetInts = function () {',
+    '    var Result = [];',
+    '    return Result;',
+    '  };',
+    '  this.GetInts$1 = function (Id) {',
+    '    var Result = [];',
+    '    var i = 0;',
+    '    for (var $in = this.GetInts(), $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) i = $in[$l];',
+    '    for (var $in1 = this.GetInts(), $l1 = 0, $end1 = rtl.length($in1) - 1; $l1 <= $end1; $l1++) i = $in1[$l1];',
+    '    return Result;',
+    '  };',
+    '  this.Num = function () {',
+    '    var Result = 0;',
+    '    return Result;',
+    '  };',
+    '  this.Num$1 = function (Id) {',
+    '    var Result = 0;',
+    '    Result = Id;',
+    '    Id = this.Num() + 1;',
+    '    Id = this.Num();',
+    '    if (this.Num() === 2) ;',
+    '    Result = this.Num();',
+    '    return Result;',
+    '  };',
+    '});',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
 procedure TTestModule.TestClass_OverloadDelphiOverride;
 begin
   StartProgram(false);
@@ -37974,6 +38123,69 @@ begin
     '  };',
     '  this.$final = function () {',
     '  };',
+    '});',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestRTTI_Class_NestedProcTypeOfSelfClass;
+begin
+  WithTypeInfo:=true;
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class',
+  '  public type',
+  '    TEvent = procedure(Sender: TObject) of object;',
+  '    TProc = procedure(Sender: TObject);',
+  '  end;',
+  '  {$M+}',
+  '  TBird = class',
+  '  public type',
+  '    TCall = function(Bird: TBird): TBird;',
+  '  private',
+  '    FCall: TCall;',
+  '    FNext: TBird;',
+  '  published',
+  '    property Call: TCall read FCall write FCall;',
+  '    property Next: TBird read FNext write FNext;',
+  '  end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRTTI_Class_NestedProcTypeOfSelfClass',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  $mod.$rtti.$MethodVar("TObject.TEvent", {',
+    '    procsig: rtl.newTIProcSig([["Sender", $mod.$rtti["TObject"]]]),',
+    '    methodkind: 0',
+    '  });',
+    '  $mod.$rtti.$ProcVar("TObject.TProc", {',
+    '    procsig: rtl.newTIProcSig([["Sender", $mod.$rtti["TObject"]]])',
+    '  });',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TBird", this.TObject, function () {',
+    '  $mod.$rtti.$ProcVar("TBird.TCall", {',
+    '    procsig: rtl.newTIProcSig([["Bird", $mod.$rtti["TBird"]]], $mod.$rtti["TBird"])',
+    '  });',
+    '  this.$init = function () {',
+    '    $mod.TObject.$init.call(this);',
+    '    this.FCall = null;',
+    '    this.FNext = null;',
+    '  };',
+    '  this.$final = function () {',
+    '    this.FCall = undefined;',
+    '    this.FNext = undefined;',
+    '    $mod.TObject.$final.call(this);',
+    '  };',
+    '  var $r = this.$rtti;',
+    '  $r.addProperty("Call", 0, $mod.$rtti["TBird.TCall"], "FCall", "FCall");',
+    '  $r.addProperty("Next", 0, $r, "FNext", "FNext");',
     '});',
     '']),
     LinesToStr([ // $mod.$main

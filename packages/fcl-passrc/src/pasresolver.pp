@@ -3046,6 +3046,8 @@ type
     { True when a bare Proc name at El sits inside a function of that same name. }
     function IsSelfRefResultName(El: TPasElement; Proc: TPasProcedure): boolean;
     function EnclosingFunctionNamed(El: TPasElement; const aName: string): TPasFunction;
+    { The element the identifier Result refers to in the body of Func. }
+    function GetFuncResultEl(Func: TPasFunction): TPasResultElement;
     function GetTopLvlProc(El: TPasElement): TPasProcedure;
     function GetParentProc(El: TPasElement; GetDeclProc: boolean): TPasProcedure;
     function GetRangeLength(RangeExpr: TPasExpr): TMaxPrecInt;
