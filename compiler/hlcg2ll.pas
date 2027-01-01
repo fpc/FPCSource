@@ -1663,7 +1663,7 @@ implementation
     var
       paraloc   : pcgparalocation;
       href      : treference;
-      sizeleft  : aint;
+      sizeleft  : tcgint;
       tempref   : treference;
       loadsize  : tcgint;
       tempreg  : tregister;

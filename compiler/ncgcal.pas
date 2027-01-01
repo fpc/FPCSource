@@ -849,7 +849,7 @@ implementation
          ppn : tcgcallparanode;
          callerparaloc,
          tmpparaloc : pcgparalocation;
-         sizeleft: aint;
+         sizeleft: tcgint;
          htempref,
          href : treference;
          calleralignment,
