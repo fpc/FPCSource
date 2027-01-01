@@ -2339,7 +2339,7 @@ var
   sp : sizeint;
   x1 : uint32;
 begin
-  result:=(9*BsrDWord(x or 1)) shr 5;
+  result:=(9*sizeint(BsrDWord(x or 1))) shr 5;
   result:=result+1+ord(x>=uint32(log10_limits[result]));
   if result>ns then
     begin
@@ -2396,7 +2396,7 @@ var
   rem,rem1 : uint32;
 {$endif}
 begin
-  result:=(19*BsrQWord(x or 1)) shr 6;
+  result:=(19*sizeint(BsrQWord(x or 1))) shr 6;
   result:=result+1+ord(x>=log10_limits[result]);
   if result>ns then
     begin
