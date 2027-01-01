@@ -126,6 +126,7 @@ test/units/windows/tyieldprocessor.pp ../rtl/tests/testwindows.pp/Windows/YieldP
 webtbs/tw0803.pp ../rtl/tests/testclasses.pp/Classes/Streams/OpenMissingFile
 webtbs/tw0877.pp ../rtl/tests/testclasses.pp/Classes/ListIndexError
 webtbs/tw1081.pp ../rtl/tests/testdos.pp/Dos/Files/FindAll
+webtbs/tw1333.pp ../rtl/tests/testgetopts.pp/GetOpts/GetLongOpts
 webtbs/tw1375.pp ../rtl/tests/testwindows.pp/Windows/InvalidateRect
 webtbs/tw1398.pp ../rtl/tests/testwindows.pp/Windows/EnumTaskWindows
 webtbs/tw1450.pp ../rtl/tests/testclasses.pp/Classes/ReadSimpleCommatext
@@ -843,3 +844,11 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 
 # test/units/windows/twinrawinput64.pp ../rtl/tests/testwindows.pp/Windows/RawInputLayout
 # test/units/windows/twinrawinput64.pp ../rtl/tests/testwindows.pp/Windows/RawInputDeviceInfoLayout
+
+# test/units/lineinfo/tbuildid.pp ../rtl/tests/testexeinfo.pp/ExeInfo/ReadBuildId
+# test/units/lineinfo/tbuildid.pp ../rtl/tests/testexeinfo.pp/ExeInfo/BuildIdSearch
+# test/units/lineinfo/tbuildid.pp ../rtl/tests/testexeinfo.pp/ExeInfo/BuildIdWithoutLink
+
+# test/units/lineinfo/tdebuglink.pp ../rtl/tests/testexeinfo.pp/ExeInfo/DebugLinkOrder
+# test/units/lineinfo/tdebuglink.pp ../rtl/tests/testexeinfo.pp/ExeInfo/DebugLinkSearchPath
+# test/units/lineinfo/tdebuglink.pp ../rtl/tests/testexeinfo.pp/ExeInfo/DebugLinkCRC
