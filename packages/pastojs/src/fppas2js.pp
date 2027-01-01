@@ -22844,6 +22844,9 @@ begin
         // array of record -> push the type reference
         DefaultValue:=CreateReferencePathExpr(ElTypeResolved.LoTypeEl,AContext);
         end
+      else if ElTypeResolved.BaseType=btSet then
+        // array of set, LoTypeEl is the type of the set elements
+        DefaultValue:=CreateValInit(aResolver.GetArrayElType(CurArrayType),nil,El,AContext)
       else
         DefaultValue:=CreateValInit(ElTypeResolved.LoTypeEl,nil,El,AContext);
       Call.AddArg(DefaultValue);

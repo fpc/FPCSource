@@ -550,6 +550,7 @@ type
     Procedure TestArray_StaticOfDynArray_ConcatCopy;
     Procedure TestArray_StaticRecord;
     Procedure TestArrayOfSet;
+    Procedure TestArray_StaticOfSetDefault;
     Procedure TestArray_DynAsParam;
     Procedure TestArray_StaticAsParam;
     Procedure TestArrayElement_AsParams;
@@ -14175,6 +14176,91 @@ begin
     '$mod.DoIt([rtl.refSet($mod.s)]);',
     '$mod.DoIt([{}, rtl.refSet($mod.s)]);',
     '$mod.DoIt([rtl.refSet($mod.s), {}]);',
+    '']));
+end;
+
+procedure TTestModule.TestArray_StaticOfSetDefault;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TEnum = (red,blue);',
+  '  TSetOfEnum = set of TEnum;',
+  '  TArr = array[0..1] of TSetOfEnum;',
+  '  TRec = record',
+  '    a: TArr;',
+  '  end;',
+  'procedure DoIt;',
+  'var l: array[0..1,0..2] of TSetOfEnum;',
+  'begin',
+  '  Include(l[0,1],red);',
+  'end;',
+  'var',
+  '  a: TArr;',
+  '  b: array[1..2] of TArr;',
+  '  c: array[1..2] of set of char;',
+  'begin',
+  '  Include(a[1],blue);',
+  '  if ''x'' in c[1] then ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticOfSetDefault',
+    LinesToStr([ // statements
+    'this.TEnum = {"0": "red", red: 0, "1": "blue", blue: 1};',
+    'this.TArr$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = rtl.refSet(a[c]);',
+    '  return b;',
+    '};',
+    'rtl.recNewT(this,"TRec",function () {',
+    '  this.$new = function () {',
+    '    var r = Object.create(this);',
+    '    r.a = rtl.arraySetLength(null,{},2);',
+    '    return r;',
+    '  };',
+    '  this.$eq = function (b) {',
+    '    return rtl.arrayEq(this.a,b.a);',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.a = $mod.TArr$clone(s.a);',
+    '    return this;',
+    '  };',
+    '});',
+    'var l$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) {',
+    '    var d = b[c] = [];',
+    '    d.length = 3;',
+    '    var e = a[c];',
+    '    for (var f = 0; f < 3; f++) d[f] = rtl.refSet(e[f]);',
+    '  };',
+    '  return b;',
+    '};',
+    'this.DoIt = function () {',
+    '  var l = rtl.arraySetLength(null,{},2,3);',
+    '  l[0][1] = rtl.includeSet(l[0][1],$mod.TEnum.red);',
+    '};',
+    'this.a = rtl.arraySetLength(null,{},2);',
+    'this.b$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = $mod.TArr$clone(a[c]);',
+    '  return b;',
+    '};',
+    'this.b = rtl.arraySetLength(null,{},2,2);',
+    'this.c$a2$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = rtl.refSet(a[c]);',
+    '  return b;',
+    '};',
+    'this.c = rtl.arraySetLength(null,{},2);',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.a[1] = rtl.includeSet($mod.a[1],$mod.TEnum.blue);',
+    'if (120 in $mod.c[0]) ;',
     '']));
 end;
 
