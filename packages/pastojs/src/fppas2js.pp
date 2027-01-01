@@ -11391,17 +11391,21 @@ Var
     end;
   end;
 
+const
+  btUnsigned32Bit = [btByte,btWord,btUIntSingle,btLongWord];
+  btSigned32Bit = [btShortInt,btSmallInt,btIntSingle,btLongint];
+
   function HasLongwordAndConst(Negative: boolean): boolean;
-  // true if one operand is a longword and the other a longint constant with
-  // the given sign
+  // true if one operand is a longword and the other a signed integer constant
+  // with the given sign
   var
     Value: TResEvalValue;
     Expr: TPasExpr;
   begin
     Result:=false;
-    if (LeftResolved.BaseType=btLongWord) and (RightResolved.BaseType=btLongint) then
+    if (LeftResolved.BaseType=btLongWord) and (RightResolved.BaseType in btSigned32Bit) then
       Expr:=El.right
-    else if (RightResolved.BaseType=btLongWord) and (LeftResolved.BaseType=btLongint) then
+    else if (RightResolved.BaseType=btLongWord) and (LeftResolved.BaseType in btSigned32Bit) then
       Expr:=El.left
     else
       exit;
@@ -11411,11 +11415,11 @@ Var
     ReleaseEvalValue(Value);
   end;
 
-  function HasLongwordAndLongintVar: boolean;
-  // true if one operand is a longword and the other a longint, neither constant
+  function HasLongwordAndSignedVar: boolean;
+  // true if one operand is a longword and the other a signed integer, neither constant
   begin
-    Result:=(((LeftResolved.BaseType=btLongWord) and (RightResolved.BaseType=btLongint))
-          or ((LeftResolved.BaseType=btLongint) and (RightResolved.BaseType=btLongWord)))
+    Result:=(((LeftResolved.BaseType=btLongWord) and (RightResolved.BaseType in btSigned32Bit))
+          or ((LeftResolved.BaseType in btSigned32Bit) and (RightResolved.BaseType=btLongWord)))
         and not HasLongwordAndConst(true) and not HasLongwordAndConst(false);
   end;
 
@@ -11498,11 +11502,11 @@ Var
 
   function BitwiseOpNeedLongwordFix: boolean;
   begin
-    // Note: "longword and nonnegative-longint" is never negative
-    Result:=((LeftResolved.BaseType=btLongWord) and (RightResolved.BaseType<=btLongWord))
-        or ((RightResolved.BaseType=btLongWord) and (LeftResolved.BaseType<=btLongWord))
+    // Note: "longword and nonnegative-integer" is never negative
+    Result:=((LeftResolved.BaseType=btLongWord) and (RightResolved.BaseType in btUnsigned32Bit))
+        or ((RightResolved.BaseType=btLongWord) and (LeftResolved.BaseType in btUnsigned32Bit))
         or HasLongwordAndConst(El.OpCode=eopAnd)
-        or (HasLongwordAndLongintVar
+        or (HasLongwordAndSignedVar
           and ((GetTargetBaseType=btLongWord)
             or ((El.OpCode=eopAnd) and (GetTargetBaseType<>btLongint))))
         or (IsNested32BitOp and (GetTargetBaseType=btLongWord));
@@ -11516,7 +11520,7 @@ Var
     Result:=(LeftResolved.BaseType in [btIntDouble,btUIntDouble])
         or (RightResolved.BaseType in [btIntDouble,btUIntDouble])
         or HasLongwordAndConst(true)
-        or (HasLongwordAndLongintVar
+        or (HasLongwordAndSignedVar
           and not (GetTargetBaseType in [btLongWord,btLongint]));
   end;
 

@@ -501,6 +501,7 @@ type
     Procedure TestBitwiseOperators;
     Procedure TestBitwiseOperatorsLongword;
     Procedure TestBitwiseOperatorsLongwordLongint;
+    Procedure TestBitwiseOperatorsLongwordSmallint;
     Procedure TestBitwiseOperatorsLongwordConst;
     Procedure TestFunctionInt;
     Procedure TestFunctionString;
@@ -4486,6 +4487,49 @@ begin
     'if (rtl.or($mod.w,$mod.i) > 0) ;',
     '$mod.i = ($mod.i & $mod.w) | ($mod.i ^ $mod.w);',
     '$mod.i = -1 - ($mod.i ^ $mod.w);',
+    '']));
+end;
+
+procedure TTestModule.TestBitwiseOperatorsLongwordSmallint;
+begin
+  StartProgram(false);
+  Add([
+  'var',
+  '  w: longword;',
+  '  h: smallint;',
+  '  b: shortint;',
+  '  n: nativeint;',
+  '  i: longint;',
+  'begin',
+  '  n:=w or h;',
+  '  n:=b xor w;',
+  '  n:=w and h;',
+  '  n:=(w or h) xor b;',
+  '  n:=w+h;',
+  '  w:=w or h;',
+  '  i:=w xor b;',
+  '  w:=(w and h) or (w xor b);',
+  '  if (w or h)<0 then ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestBitwiseOperatorsLongwordSmallint',
+    LinesToStr([ // statements
+    'this.w = 0;',
+    'this.h = 0;',
+    'this.b = 0;',
+    'this.n = 0;',
+    'this.i = 0;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.n = rtl.or($mod.w,$mod.h);',
+    '$mod.n = rtl.xor($mod.b,$mod.w);',
+    '$mod.n = rtl.lw($mod.w & $mod.h);',
+    '$mod.n = rtl.xor(rtl.or($mod.w,$mod.h),$mod.b);',
+    '$mod.n = $mod.w + $mod.h;',
+    '$mod.w = rtl.lw($mod.w | $mod.h);',
+    '$mod.i = $mod.w ^ $mod.b;',
+    '$mod.w = rtl.lw(rtl.lw($mod.w & $mod.h) | rtl.lw($mod.w ^ $mod.b));',
+    'if (rtl.or($mod.w,$mod.h) < 0) ;',
     '']));
 end;
 

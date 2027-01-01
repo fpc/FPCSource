@@ -3746,7 +3746,12 @@ begin
     begin
     if Signed1<>Signed2 then
       Precision1:=Max(Precision1,Precision2)+1;
-    end;
+    end
+  else if (Int1.BaseType=btLongWord) and Signed2 and (Precision2<Precision1) then
+    // e.g. longword and smallint need 33 bit
+    inc(Precision1)
+  else if (Int2.BaseType=btLongWord) and Signed1 and (Precision1<Precision2) then
+    inc(Precision2);
   Result:=GetIntegerBaseType(Max(Precision1,Precision2),Signed1 or Signed2,ErrorEl);
 end;
 
