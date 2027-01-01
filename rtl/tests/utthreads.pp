@@ -959,6 +959,76 @@ end;
 {$ENDIF TEST_WAITFOR}
 
 
+type
+  // Stores the id of the thread that runs it
+  TIdThread = class(TThread)
+  protected
+    procedure Execute; override;
+  public
+    CurrentId: TThreadID;
+    SystemId: TThreadID;
+  end;
+
+procedure TIdThread.Execute;
+
+begin
+  CurrentId:=GetCurrentThreadId;
+  SystemId:=GetThreadID;
+end;
+
+
+procedure TestThreadIds;
+
+var
+  lThread: TIdThread;
+
+begin
+  AssertTrue('GetThreadID is GetCurrentThreadId in the main thread',GetThreadID=GetCurrentThreadId);
+  AssertTrue('MainThreadID is the id of the main thread',MainThreadID=GetThreadID);
+  lThread:=TIdThread.Create(False);
+  lThread.WaitFor;
+  AssertTrue('GetThreadID is GetCurrentThreadId in a thread',lThread.SystemId=lThread.CurrentId);
+  AssertTrue('ThreadID is the id of the thread',lThread.ThreadID=lThread.CurrentId);
+  AssertTrue('The id of a thread is not MainThreadID',lThread.CurrentId<>MainThreadID);
+  lThread.Free;
+end;
+
+
+{$IFDEF UNIX}
+// Returns whether LeaveCriticalSection raises an exception
+function LeaveRaises(var aSection: TRTLCriticalSection): Boolean;
+
+begin
+  Result:=False;
+  try
+    LeaveCriticalSection(aSection);
+  except
+    on Exception do
+      Result:=True;
+  end;
+end;
+
+
+procedure TestLeaveCriticalSection;
+
+var
+  lSection: TRTLCriticalSection;
+
+begin
+  FillChar(lSection,SizeOf(lSection),#255);
+  AssertTrue('Leave a critical section that is not initialized',LeaveRaises(lSection));
+  InitCriticalSection(lSection);
+  AssertTrue('Leave a critical section that is not entered',LeaveRaises(lSection));
+  EnterCriticalSection(lSection);
+  EnterCriticalSection(lSection);
+  AssertFalse('Leave a critical section that is entered twice',LeaveRaises(lSection));
+  AssertFalse('Leave it a second time',LeaveRaises(lSection));
+  AssertTrue('Leave it a third time',LeaveRaises(lSection));
+  DoneCriticalSection(lSection);
+end;
+{$ENDIF UNIX}
+
+
 procedure RegisterTests;
 
 var
@@ -986,6 +1056,10 @@ begin
   AddTest('QueueAgain',@TestRequeue,P);
   AddTest('QueueRemove',@TestRemoveQueued,P);
   AddTest('QueueDelayed',@TestQueueDelayed,P);
+  AddTest('ThreadIds',@TestThreadIds,P);
+{$IFDEF UNIX}
+  AddTest('LeaveCriticalSection',@TestLeaveCriticalSection,P);
+{$ENDIF UNIX}
 {$IFDEF TEST_WAITFOR}
 {$IFNDEF ANDROID}
   AddTest('WaitForFreeOnTerminate',@TestWaitForFreeOnTerminate,P);

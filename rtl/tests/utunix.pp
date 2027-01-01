@@ -1,5 +1,5 @@
-{ Tests of the date, time and time zone routines of Unix,
-  and of the pseudo terminals of Unix98PTY. }
+{ Tests of the date, time and time zone routines of Unix, of the pseudo
+  terminals of Unix98PTY, and of the code page names of UnixCP. }
 unit utunix;
 
 {$mode objfpc}{$H+}
@@ -17,10 +17,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.PUnit, utrtl, {$IFDEF HASUNIX98PTY}UnixApi.Unix98.PTY, {$ENDIF}UnixApi.Base, UnixApi.Unix;
+  System.SysUtils, System.PUnit, utrtl, {$IFDEF HASUNIX98PTY}UnixApi.Unix98.PTY, {$ENDIF}UnixApi.Base, UnixApi.Unix, UnixApi.CP;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, punit, utrtl, {$IFDEF HASUNIX98PTY}unix98pty, {$ENDIF}BaseUnix, Unix;
+  SysUtils, punit, utrtl, {$IFDEF HASUNIX98PTY}unix98pty, {$ENDIF}BaseUnix, Unix, unixcp;
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$IFDEF HASTIMEZONES}
@@ -366,10 +366,18 @@ end;
 {$ENDIF}
 
 
-{$IF DEFINED(HASTIMEZONES) or DEFINED(HASUNIX98PTY)}
+Function TestGetCodepageByName : TTestString;
+
+begin
+  Result:='';
+  AssertEquals('cp1250',1250,GetCodepageByName('cp1250'));
+  AssertEquals('CP1250',1250,GetCodepageByName('CP1250'));
+  AssertEquals('An unknown name',CP_NONE,GetCodepageByName('cpunknown'));
+end;
+
+
 var
   Suite : PSuite;
-{$ENDIF}
 
 initialization
 {$IFDEF HASTIMEZONES}
@@ -385,4 +393,6 @@ initialization
   Suite:=EnsureSuite('Unix98PTY');
   AddTest('OpenPTY',@TestOpenPTY,Suite);
 {$ENDIF}
+  Suite:=EnsureSuite('UnixCP');
+  AddTest('GetCodepageByName',@TestGetCodepageByName,Suite);
 end.

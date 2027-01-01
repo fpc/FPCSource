@@ -286,9 +286,52 @@ begin
   CheckStrict('Strict TMBCSEncoding',TMBCSEncoding.Create(CP_UTF8,MB_ERR_INVALID_CHARS,0));
 end;
 
+type
+  TString1252 = type AnsiString(1252);
+
+// Checks the characters of a string
+procedure CheckChars(const aName: string; const aActual: RawByteString; const aExpected: array of Byte);
+
+var
+  I: Integer;
+
+begin
+  AssertEquals(aName+': length',Length(aExpected),Length(aActual));
+  for I:=0 to High(aExpected) do
+    AssertEquals(aName+': character '+IntToStr(I+1),aExpected[I],Ord(aActual[I+1]));
+end;
+
+
+procedure TestConvertCodePage;
+
+const
+  EuroSign = UnicodeChar($20AC);
+
+var
+  lUTF8: UTF8String;
+  l1252: TString1252;
+  lRaw: RawByteString;
+
+begin
+  lUTF8:=UTF8Encode(EuroSign);
+  CheckChars('UTF8Encode',lUTF8,[$E2,$82,$AC]);
+  lRaw:=lUTF8;
+  SetCodePage(lRaw,1252,True);
+  CheckChars('SetCodePage from UTF-8 to 1252',lRaw,[$80]);
+  AssertEquals('Code page after SetCodePage',1252,StringCodePage(lRaw));
+  l1252:=lUTF8;
+  CheckChars('Assign UTF-8 to 1252',l1252,[$80]);
+  AssertTrue('UTF-8 to UnicodeString',UnicodeString(lUTF8)=EuroSign);
+  AssertTrue('1252 to UnicodeString',UnicodeString(l1252)=EuroSign);
+  lUTF8:=l1252;
+  CheckChars('Assign 1252 to UTF-8',lUTF8,[$E2,$82,$AC]);
+end;
+
+
 
 begin
   SysUtilsTest('EncodingTest',@DoEncodingTest);
   SysUtilsTest('EncodingTest2',@DoEncodingTest2);
   SysUtilsTest('EncodingMalformedUTF8',@TestMalformedUTF8);
+  SysUtilsTest('ConvertCodePage',@TestConvertCodePage);
 end.
