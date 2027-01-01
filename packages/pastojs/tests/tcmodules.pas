@@ -381,6 +381,7 @@ type
     Procedure TestNestedProc_ResultString;
     Procedure TestForwardProc;
     Procedure TestForwardProcOverloadNoParams;
+    Procedure TestForwardProcMissingOverloadDelphi;
     Procedure TestMethodOmitHeaderDelphi;
     Procedure TestNestedForwardProc;
     Procedure TestAssignFunctionResult;
@@ -4691,6 +4692,38 @@ begin
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestForwardProcMissingOverloadDelphi;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure Foo(i: longint); forward;',
+  'procedure Foo(b: boolean);',
+  'begin',
+  '  Foo(2);',
+  'end;',
+  'procedure Foo(i: longint);',
+  'begin',
+  'end;',
+  'begin',
+  '  Foo(3);',
+  '  Foo(true);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestForwardProcMissingOverloadDelphi',
+    LinesToStr([ // statements
+    'this.Foo$1 = function (b) {',
+    '  $mod.Foo(2);',
+    '};',
+    'this.Foo = function (i) {',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.Foo(3);',
+    '$mod.Foo$1(true);',
     '']));
 end;
 

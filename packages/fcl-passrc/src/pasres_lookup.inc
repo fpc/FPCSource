@@ -1825,6 +1825,21 @@ var
       end;
   end;
 
+  function ForwardAllowsMissingOverload: boolean;
+  // True if mode Delphi accepts DataProc beside the earlier Proc, although one of
+  // them has no "overload": DataProc is a forward, Proc is a forward of the same section
+  // without a body yet, or Proc had a forward and one of them has "overload".
+  begin
+    if ProcIsUnimplementedForward(DataProc) then
+      exit(true);
+    if not (Proc.IsForward or (Proc.Parent is TInterfaceSection)) then
+      exit(false);
+    if TPasProcedureScope(Proc.CustomData).ImplProc=nil then
+      Result:=Proc.Parent=DataProc.Parent
+    else
+      Result:=IsProcOverload(Proc) or DataProc.IsOverload;
+  end;
+
 begin
   //writeln('TPasResolver.OnFindProc START ',El.Name,':',GetElementTypeName(El),' itself=',El=Data^.Proc);
   DataProc:=Data^.Proc;
@@ -1960,10 +1975,9 @@ begin
             Include(TPasProcedureScope(Proc.CustomData).Flags, ppsfIsGroupOverload);
             Include(TPasProcedureScope(DataProc.CustomData).Flags, ppsfIsGroupOverload);
             end
-          else if ProcIsUnimplementedForward(DataProc) then
+          else if ForwardAllowsMissingOverload then
             begin
-            // The earlier one is still a forward: fpc does not complain here
-            // either (pparautl.pas: `if not(fwpd.forwarddef)`), and openssl.pas
+            // fpc does not complain here either (pparautl.pas), and openssl.pas
             // relies on it. They overload each other from now on - without this
             // the CALL search stops at whichever is found first, and a call that
             // only the other one accepts is rejected (`BioRead(B, Result, L)`
@@ -1982,8 +1996,9 @@ begin
               or ((TPasProcedureScope(DataProc.CustomData).OverriddenProc<>nil)
                 and (ppsfIsOverrideOverload in TPasProcedureScope(DataProc.CustomData).Flags)) then
             // is override or inherited override
-          else if ProcIsUnimplementedForward(DataProc) then
-            // as above: fpc's check skips a forward declaration
+          else if ForwardAllowsMissingOverload then
+            // as above
+            Include(TPasProcedureScope(DataProc.CustomData).Flags, ppsfIsGroupOverload)
           else
             RaiseMsg(20171118222147,nOverloadedProcMissesOverload,sOverloadedProcMissesOverload,
               [GetElementSourcePosStr(Proc)],DataProc.ProcType);

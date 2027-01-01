@@ -649,6 +649,13 @@ type
     Procedure TestProcOverload_UnitSameSignature;
     Procedure TestProcOverloadDelphiMissingNextOverload;
     Procedure TestProcOverloadDelphiMissingPrevOverload;
+    Procedure TestProcOverloadDelphiForwardNoOverload;
+    Procedure TestProcOverloadDelphiForwardNextOverload;
+    Procedure TestProcOverloadDelphiForwardPrevOverload;
+    Procedure TestProcOverloadDelphiForwardNested;
+    Procedure TestProcOverloadDelphiForwardDoneFail;
+    Procedure TestProcOverloadDelphiForwardThirdFail;
+    Procedure TestProcOverloadDelphiInterfaceNoOverloadFail;
     Procedure TestProcOverloadDelphiUnit;
     Procedure TestProcOverloadDelphiUnitNoOverloadFail;
     Procedure TestProcOverloadObjFPCUnitWithoutOverloadMod;
@@ -10916,6 +10923,127 @@ begin
   'procedure DoIt(s: string); overload;',
   'begin end;',
   'begin']);
+  CheckResolverException(sPreviousDeclMissesOverload,nPreviousDeclMissesOverload);
+end;
+
+procedure TTestResolver.TestProcOverloadDelphiForwardNoOverload;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure {#a}DoIt(i: longint); forward;',
+  'procedure {#b}DoIt(b: boolean);',
+  'begin',
+  '  {@a}DoIt(2);',
+  'end;',
+  'procedure DoIt(i: longint);',
+  'begin end;',
+  'begin',
+  '  {@a}DoIt(1);',
+  '  {@b}DoIt(true);',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestProcOverloadDelphiForwardNextOverload;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure {#a}DoIt(i: longint); forward;',
+  'procedure DoIt(i: longint);',
+  'begin end;',
+  'procedure {#b}DoIt(b: boolean); overload;',
+  'begin end;',
+  'begin',
+  '  {@a}DoIt(1);',
+  '  {@b}DoIt(true);',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestProcOverloadDelphiForwardPrevOverload;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure {#a}DoIt(i: longint); overload; forward;',
+  'procedure DoIt(i: longint);',
+  'begin end;',
+  'procedure {#b}DoIt(b: boolean);',
+  'begin end;',
+  'begin',
+  '  {@a}DoIt(1);',
+  '  {@b}DoIt(true);',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestProcOverloadDelphiForwardNested;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure Run;',
+  '  procedure {#a}DoIt(i: longint); forward;',
+  '  procedure {#b}DoIt(b: boolean);',
+  '  begin end;',
+  '  procedure DoIt(i: longint);',
+  '  begin end;',
+  'begin',
+  '  {@a}DoIt(1);',
+  '  {@b}DoIt(true);',
+  'end;',
+  'begin',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestProcOverloadDelphiForwardDoneFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure DoIt(i: longint); forward;',
+  'procedure DoIt(i: longint);',
+  'begin end;',
+  'procedure DoIt(b: boolean);',
+  'begin end;',
+  'begin',
+  '']);
+  CheckResolverException(sPreviousDeclMissesOverload,nPreviousDeclMissesOverload);
+end;
+
+procedure TTestResolver.TestProcOverloadDelphiForwardThirdFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure DoIt(i: longint); forward;',
+  'procedure DoIt(b: boolean);',
+  'begin end;',
+  'procedure DoIt(s: string);',
+  'begin end;',
+  'procedure DoIt(i: longint);',
+  'begin end;',
+  'begin',
+  '']);
+  CheckResolverException(sPreviousDeclMissesOverload,nPreviousDeclMissesOverload);
+end;
+
+procedure TTestResolver.TestProcOverloadDelphiInterfaceNoOverloadFail;
+begin
+  StartUnit(false);
+  Add([
+  '{$mode delphi}',
+  'interface',
+  'procedure DoIt(i: longint);',
+  'implementation',
+  'procedure DoIt(b: boolean); overload;',
+  'begin end;',
+  'procedure DoIt(i: longint);',
+  'begin end;',
+  '']);
   CheckResolverException(sPreviousDeclMissesOverload,nPreviousDeclMissesOverload);
 end;
 
