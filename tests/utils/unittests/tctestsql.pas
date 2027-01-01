@@ -344,7 +344,7 @@ begin
   + '(T_Known = ''t'') AND '
   + '(T_Note = ''note'') AND '
   + '(T_Description = ''description'') AND '
-  + '(T_Source = ''source'') AND '
+  + '(T_Source = ''xyz'') AND '
   + '(T_Opts = ''opts'') AND '
   + '(T_DELOPTS =''deloptions'') AND '
   + '(T_SKIPCPU = ''skipcpu'') AND '
@@ -367,6 +367,8 @@ begin
   + '(T_EXPECTMSGS = ''1,2,3'')' ;
   // We should have 1 record with this filter
   AssertEquals('Updated',1,TDBHelper.CountRecords('TESTS',lFilter));
+  SQL.UpdateTest(lID,lInfo,'s:=''\'';'#0'//'#233);
+  AssertEquals('Source with special characters','s:=''\''; //'#195#169,SQL.GetTestSource(lID));
 end;
 
 

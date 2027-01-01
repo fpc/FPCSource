@@ -72,6 +72,8 @@ Type
     function FindTestID(const aName : String) : Integer;
     // Update the test configuration from aFileName or, if it is empty, from the file with the name of the test.
     procedure UpdateTestFromFile(aID : Integer; const aName : String; aAddSource : Boolean; const aFileName : String);
+    // Save the source of a test.
+    function UpdateTestSource(aID : Integer; const aSource : String) : Boolean;
     // Overload adds prefix to actual call
     procedure Verbose(aLevel : TVerboseLevel; const aMsg : string);
     { ---------------------------------------------------------------------
@@ -183,7 +185,7 @@ Type
     function GetLastTestResult(aTestID, aPlatFormID: Integer): TTestResultData;
     function GetFailCount(aRunID : Int64) : Int64;
     // Update tests
-    Function UpdateTest(ID : Integer; Info : TConfig; Const Source : String) : Boolean;
+    Function UpdateTest(ID : Integer; Info : TConfig; Const aSource : String) : Boolean;
     function UpdateTestResult(aData: TTestResultData): Int64;
     function UpdateTestRun(aData : TTestRunData): Boolean;
     Function GetFailCount(aRunID : Integer) : Int64;
@@ -227,10 +229,9 @@ begin
     FConnection.DatabaseName:=FDatabaseName;
     FConnection.Username:=FUser;
     FConnection.Password:=FPassword;
-    FConnection.Connected:=true;
     FConnection.Transaction:=TSQLTransaction.Create(FConnection);
     if (FPort<>0) then
-      FConnection.Params.Values['Port']:=IntToStr(FPort);
+      FConnection.Params.Values['port']:=IntToStr(FPort);
     FConnection.Connected:=True;
     Result:=True
   except
@@ -1046,7 +1047,7 @@ end;
 
 
 
-function TTestSQL.UpdateTest(ID: Integer; Info: TConfig; const Source: String): Boolean;
+function TTestSQL.UpdateTest(ID: Integer; Info: TConfig; const aSource: String): Boolean;
 
 Const
   SQLUpdateTest = 'Update TESTS SET '+
@@ -1125,12 +1126,44 @@ begin
     AddField(Qry,'T_WPOPASSES',WpoPasses);
     AddField(Qry,'T_DELFILES',DelFiles);
     AddField(Qry,'T_EXPECTMSGS',JoinIDS(ExpectMsgs));
-    If (Source<>'') then
-      AddField(Qry,'T_SOURCE',Source);
     end;
   Qry:=Format(SQLUpdateTest,[Qry,ID]);
   Result:=ExecuteQuery(Qry,False);
+  if Result and (aSource<>'') then
+    Result:=UpdateTestSource(ID,aSource);
 end;
+
+
+function TTestSQL.UpdateTestSource(aID: Integer; const aSource: String): Boolean;
+
+const
+  SQLUpdateSource = 'UPDATE TESTS SET T_SOURCE=:source WHERE (T_ID=:id)';
+
+var
+  lQry : TSQLQuery;
+
+begin
+  Result:=False;
+  lQry:=CreateQuery(SQLUpdateSource);
+  try
+    lQry.ParamByName('source').AsString:=TextToUTF8(aSource);
+    lQry.ParamByName('id').AsInteger:=aID;
+    try
+      lQry.ExecSQL;
+      lQry.SQLTransaction.Commit;
+      Result:=True;
+    except
+      On E : Exception do
+        begin
+        lQry.SQLTransaction.RollBack;
+        Verbose(V_WARNING,Format('Could not save the source of test %d: %s',[aID,E.Message]));
+        end;
+    end;
+  finally
+    lQry.Free;
+  end;
+end;
+
 
 function TTestSQL.UpdateTestResult(aData: TTestResultData): Int64;
 

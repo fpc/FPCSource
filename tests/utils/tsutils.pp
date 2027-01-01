@@ -31,6 +31,8 @@ procedure Verbose(lvl:TVerboseLevel; const s:string);
 function GetConfig(const logprefix,fn:string;out aConfig:TConfig):boolean;
 function GetUnitTestConfig(const logprefix,fn,SrcDir: string; out aConfig : TConfig) : Boolean;
 Function GetFileContents (FN : String) : String;
+// Convert a text to UTF-8 bytes without zero bytes, in a string with the default code page. A text that is not valid UTF-8 is read as ISO-8859-1.
+Function TextToUTF8(const aText : String) : String;
 
 const
 { Constants used in IsAbsolute function }
@@ -501,6 +503,34 @@ Function GetFileContents (FN : String) : String;
 begin
   Result:=Sysutils.GetFileAsString(FN);
 end;
+
+Function TextToUTF8(const aText : String) : String;
+
+var
+  lText : UnicodeString;
+  lUTF8 : RawByteString;
+  I : Integer;
+  lPos,lLen : SizeInt;
+
+begin
+  Result:=StringReplace(aText,#0,' ',[rfReplaceAll]);
+  lPos:=1;
+  While lPos<=Length(Result) do
+    begin
+    lLen:=Utf8CodePointLen(@Result[lPos],Length(Result)-lPos+1,False);
+    if lLen<=0 then
+      begin
+      SetLength(lText,Length(Result));
+      For I:=1 to Length(Result) do
+        lText[I]:=WideChar(Ord(Result[I]));
+      lUTF8:=UTF8Encode(lText);
+      SetCodePage(lUTF8,DefaultSystemCodePage,False);
+      Exit(lUTF8);
+      end;
+    Inc(lPos,lLen);
+    end;
+end;
+
 
 function GetUnitTestConfig(const logprefix,fn,SrcDir : string; out aConfig : TConfig) : Boolean;
 

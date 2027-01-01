@@ -68,7 +68,8 @@ Type
       'T'+ {  TaskList }
       'j'+ {  ThreadCount }
       'V'+ {  Verbose }
-      'Q'  {  SQL }
+      'Q'+ {  SQL }
+      'f'  {  Config }
      ;
 
     LongOpts : Array of string = (
@@ -93,6 +94,7 @@ Type
       'threadcount',
       'verbose',
       'sql',
+      'config',
       'compilerdate',
       'compilerfullversion',
       'svncompilerrevision',
@@ -266,6 +268,7 @@ begin
     'punit': aConfig.punit:=StrToBoolDef(aValue,aValue='');
     'T','tasklist' : ; // treated elsewhere
     'j','threadcount' : ; // treated elsewhere
+    'f','config' : ; // treated elsewhere
     'rename' : ; // treated elsewhere
     'gitdir': aConfig.gitdir:=aValue;
     'removedlimit': aConfig.removedlimit:=StrToIntDef(aValue,DefaultRemovedLimit);
