@@ -57,6 +57,22 @@ const
     begin
       getu64bit := RESULT_U64BIT;
     end;
+
+   { a value with bit 63 set has to be rounded once }
+   procedure testu64bit(value : qword; expecteddouble : double; expectedsingle : single);
+    var
+     d : double;
+     s : single;
+    begin
+      d := value;
+      s := value;
+      if (d <> expecteddouble) or (s <> expectedsingle) then
+        begin
+          writeln('got ',d:0:0,' and ',s:0:0);
+          writeln('expected ',expecteddouble:0:0,' and ',expectedsingle:0:0);
+          fail;
+        end;
+    end;
 {$endif}
 
    function gets32bit : longint;
@@ -166,6 +182,10 @@ begin
       writeln('expected ',10358279142952140800.0);
      failed:=true;
     end;
+
+  testu64bit(qword($8000000000000400),9223372036854775808.0,9223372036854775808.0);
+  testu64bit(qword($8000000000000401),9223372036854777856.0,9223372036854775808.0);
+  testu64bit(qword($8000008000100000),9223372586611638272.0,9223373136366403584.0);
 
   result_val := gets32bit;
   if trunc(result_val) <> RESULT_S32BIT then
