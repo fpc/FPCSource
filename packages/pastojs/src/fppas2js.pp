@@ -16394,7 +16394,7 @@ begin
         Call:=CreateCallExpression(SrcEl);
         // create "ref.set"
         Call.Expr:=CreateDotNameExpr(SrcEl,
-          CreateIdentifierExpr(ExprResolved.IdentEl,AContext),
+          CreatePrimitiveDotExpr(TransformArgName(ExprArg,AContext),SrcEl),
           TempRefObjSetterName);
         // create "+"
         if IsInc then
@@ -16405,7 +16405,7 @@ begin
         // create "ref.get()"
         AddJS.A:=TJSCallExpression(CreateElement(TJSCallExpression,SrcEl));
         TJSCallExpression(AddJS.A).Expr:=CreateDotNameExpr(SrcEl,
-          CreateIdentifierExpr(ExprResolved.IdentEl,AContext),
+          CreatePrimitiveDotExpr(TransformArgName(ExprArg,AContext),SrcEl),
           TJSString(TempRefObjGetterName));
         // add "b"
         AddJS.B:=ValueJS;

@@ -916,6 +916,7 @@ type
     Procedure TestTypeHelper_SetType;
     Procedure TestTypeHelper_InterfaceType;
     Procedure TestTypeHelper_NestedSelf;
+    Procedure TestTypeHelper_IncDecSelf;
 
     // proc types
     Procedure TestProcType;
@@ -33916,6 +33917,72 @@ begin
     '});',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestTypeHelper_IncDecSelf;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch typehelpers}',
+  'type',
+  '  THelper = type helper for longint',
+  '    procedure DoIt(n: longint);',
+  '    procedure DoNested;',
+  '  end;',
+  'procedure THelper.DoIt(n: longint);',
+  'begin',
+  '  inc(Self);',
+  '  inc(Self,n);',
+  '  dec(Self);',
+  '  dec(Self,2);',
+  'end;',
+  'procedure THelper.DoNested;',
+  '  procedure Sub;',
+  '  begin',
+  '    inc(Self);',
+  '    dec(Self,3);',
+  '  end;',
+  'begin',
+  '  Sub;',
+  '  inc(Self);',
+  'end;',
+  'var i: longint;',
+  'begin',
+  '  i.DoIt(3);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestTypeHelper_IncDecSelf',
+    LinesToStr([ // statements
+    'rtl.createHelper(this, "THelper", null, function () {',
+    '  this.DoIt = function (n) {',
+    '    this.set(this.get() + 1);',
+    '    this.set(this.get() + n);',
+    '    this.set(this.get() - 1);',
+    '    this.set(this.get() - 2);',
+    '  };',
+    '  this.DoNested = function () {',
+    '    var $Self = this;',
+    '    function Sub() {',
+    '      $Self.set($Self.get() + 1);',
+    '      $Self.set($Self.get() - 3);',
+    '    };',
+    '    Sub();',
+    '    $Self.set($Self.get() + 1);',
+    '  };',
+    '});',
+    'this.i = 0;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.THelper.DoIt.call({',
+    '  p: $mod,',
+    '  get: function () {',
+    '      return this.p.i;',
+    '    },',
+    '  set: function (v) {',
+    '      this.p.i = v;',
+    '    }',
+    '}, 3);',
     '']));
 end;
 
