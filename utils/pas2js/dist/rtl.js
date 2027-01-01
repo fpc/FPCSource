@@ -1432,15 +1432,25 @@ var rtl = {
     }
   },
 
-  valEnum: function(s, enumType, setCodeFn){
-    s = s.toLowerCase();
+  valEnum: function(s, enumType, setCodeFn, minval, maxval){
+    // minval and maxval are optional
+    // leading spaces are skipped, the code of an invalid name is the position of the first wrong character
+    var start = 0, matched = 0;
+    while (s.charAt(start)===' ') start++;
+    s = s.substring(start).toLowerCase();
     for (var key in enumType){
-      if((typeof(enumType[key])==='number') && (key.toLowerCase()===s)){
+      var value = enumType[key];
+      if ((typeof(value)!=='number') || (value<minval) || (value>maxval)) continue;
+      var name = key.toLowerCase();
+      if (name===s){
         setCodeFn(0);
-        return enumType[key];
+        return value;
       }
+      var i = 0;
+      while ((i<s.length) && (i<name.length) && (s[i]===name[i])) i++;
+      if (i>matched) matched = i;
     }
-    setCodeFn(1);
+    setCodeFn(start+matched+1);
     return -1;
   },
 

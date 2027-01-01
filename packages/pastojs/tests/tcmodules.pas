@@ -7352,10 +7352,10 @@ begin
     '  var s = "";',
     '  e.set(rtl.valEnum(s, $mod.TEnum, function (w) {',
     '    v = w;',
-    '  }));',
+    '  }, 1, 2));',
     '  e.set(rtl.valEnum(s, $mod.TEnum, function (v) {',
     '    i.set(v);',
-    '  }));',
+    '  }, 1, 2));',
     '};',
     'this.e = this.TEnum.Green;',
     'this.i = 0;',
@@ -7381,7 +7381,7 @@ begin
     '$mod.s = rtl.spaceLeft($mod.TEnum[$mod.e], 3)+$mod.TEnum[$mod.TEnum.Blue];',
     '$mod.e = rtl.valEnum($mod.s, $mod.TEnum, function (v) {',
     '  $mod.i = v;',
-    '});',
+    '}, 1, 2);',
     '$mod.i=$mod.e;',
     '']));
 end;

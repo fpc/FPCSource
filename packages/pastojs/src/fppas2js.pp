@@ -17382,6 +17382,8 @@ function TPasToJSConverter.ConvertBuiltIn_Val(El: TParamsExpr;
 // val(const s: string; out value: valuetype; out Code: integertype)
 // for enum it is converted to
 //   value = rtl.valEnum(s,enumType,function(c){ Code=c; })
+// for an enum subrange
+//   value = rtl.valEnum(s,enumType,function(c){ Code=c; },min,max)
 var
   aResolver: TPas2JSResolver;
   AssignContext, CodeContext: TAssignContext;
@@ -17395,11 +17397,14 @@ var
   ArgJS, CodeJS: TJSElement;
   bt: TResolverBaseType;
   LoTypeEl: TPasType;
+  RangeType: TPasRangeType;
+  Value: TResEvalValue;
 begin
   Result:=nil;
   aResolver:=AContext.Resolver;
   Params:=El.Params;
   Call:=nil;
+  RangeType:=nil;
   CodeContext:=nil;
   ArgJS:=nil;
   AssignContext:=TAssignContext.Create(El,nil,AContext);
@@ -17423,7 +17428,8 @@ begin
       LoTypeEl:=AssignContext.LeftResolved.LoTypeEl;
       if LoTypeEl.ClassType=TPasRangeType then
         begin
-        aResolver.ComputeElement(TPasRangeType(LoTypeEl).RangeExpr.left,ElTypeResolved,[rcConstant]);
+        RangeType:=TPasRangeType(LoTypeEl);
+        aResolver.ComputeElement(RangeType.RangeExpr.left,ElTypeResolved,[rcConstant]);
         LoTypeEl:=ElTypeResolved.LoTypeEl;
         end;
       if LoTypeEl.ClassType=TPasEnumType then
@@ -17463,6 +17469,19 @@ begin
       end;
     Call.AddArg(ArgJS);
     ArgJS:=nil;
+    if RangeType<>nil then
+      begin
+      // add args min, max
+      Value:=aResolver.EvalTypeRange(RangeType,[refConst]);
+      try
+        if not (Value is TResEvalRangeInt) then
+          RaiseNotSupported(ValueExpr,AContext,20270101120000);
+        Call.AddArg(CreateLiteralNumber(El,TResEvalRangeInt(Value).RangeStart));
+        Call.AddArg(CreateLiteralNumber(El,TResEvalRangeInt(Value).RangeEnd));
+      finally
+        ReleaseEvalValue(Value);
+      end;
+      end;
 
     // create 'ValueVar = rightside'
     Result:=CreateAssignStatement(ValueExpr,AssignContext);
