@@ -95,6 +95,12 @@ unit cgrv;
     TOpCG2AsmOp: Array[topcg] of TAsmOp = (A_NONE,
           A_NONE,A_ADD,A_AND,A_DIVU,A_DIV,A_MUL,A_MUL,
           A_None,A_None,A_OR,A_SRA,A_SLL,A_SRL,A_SUB,A_XOR,A_ROL,A_ROR);
+{$ifdef RISCV64}
+    { 32 bit operations, they sign extend their result }
+    TOpCG2AsmOp32: Array[topcg] of TAsmOp = (A_NONE,
+          A_NONE,A_ADDW,A_NONE,A_NONE,A_NONE,A_MULW,A_MULW,
+          A_None,A_None,A_NONE,A_SRAW,A_SLLW,A_SRLW,A_SUBW,A_NONE,A_NONE,A_NONE);
+{$endif RISCV64}
 
 {$ifdef extdebug}
      function ref2string(const ref : treference) : string;
@@ -240,6 +246,10 @@ unit cgrv;
             list.concat(taicpu.op_reg_reg_const(A_XORI,dst,src1,-1));
             maybeadjustresult(list,op,size,dst);
           end
+{$ifdef RISCV64}
+        else if (op=OP_NEG) and (size=OS_S32) and not(setflags) then
+          list.concat(taicpu.op_reg_reg_reg(A_SUBW,dst,NR_X0,src1))
+{$endif RISCV64}
         else if op=OP_NEG then
           begin
             list.concat(taicpu.op_reg_reg_reg(A_SUB,dst,NR_X0,src1));
@@ -259,33 +269,6 @@ unit cgrv;
             OP_MOVE:
               a_load_reg_reg(list,size,size,src1,dst);
           else
-{$ifdef RISCV64}
-            if (op=OP_SHL) and
-               (size=OS_S32) then
-              begin
-                list.concat(taicpu.op_reg_reg_reg(A_SLLW,dst,src2,src1));
-                maybeadjustresult(list,op,size,dst);
-              end
-            else if (op=OP_SHR) and
-               (size=OS_S32) then
-              begin
-                list.concat(taicpu.op_reg_reg_reg(A_SRLW,dst,src2,src1));
-                maybeadjustresult(list,op,size,dst);
-              end
-            else if (op=OP_SAR) and
-               (size=OS_S32) then
-              begin
-                list.concat(taicpu.op_reg_reg_reg(A_SRAW,dst,src2,src1));
-                maybeadjustresult(list,op,size,dst);
-              end
-            else if (op=OP_SUB) and not(setflags) and
-               (size in [OS_32,OS_S32]) then
-              begin
-                list.concat(taicpu.op_reg_reg_reg(A_SUBW,dst,src2,src1));
-                maybeadjustresult(list,op,size,dst);
-              end
-            else
-{$endif RISCV64}
             if (op in [OP_IMUL,OP_MUL]) and ([CPURV_HAS_MUL,CPURV_HAS_ZMMUL]*cpu_capabilities[current_settings.cputype]=[]) then
               begin
                 case size of
@@ -332,6 +315,10 @@ unit cgrv;
                 paraloc2.done;
                 paraloc1.done;
               end
+{$ifdef RISCV64}
+            else if (size=OS_S32) and (ovloc.loc=LOC_VOID) and (TOpCG2AsmOp32[op]<>A_NONE) then
+              list.concat(taicpu.op_reg_reg_reg(TOpCG2AsmOp32[op],dst,src2,src1))
+{$endif RISCV64}
             else
               begin
                 if setflags and (op=OP_MUL) and (size in [OS_32{$ifdef RISCV64},OS_64{$endif RISCV64}]) then
@@ -464,22 +451,13 @@ unit cgrv;
 {$ifdef RISCV64}
         if (op=OP_SHL) and
           (size=OS_S32) then
-          begin
-            list.concat(taicpu.op_reg_reg_const(A_SLLIW,dst,src,a));
-            maybeadjustresult(list,op,size,dst);
-          end
+          list.concat(taicpu.op_reg_reg_const(A_SLLIW,dst,src,a))
         else if (op=OP_SHR) and
           (size=OS_S32) then
-          begin
-            list.concat(taicpu.op_reg_reg_const(A_SRLIW,dst,src,a));
-            maybeadjustresult(list,op,size,dst);
-          end
+          list.concat(taicpu.op_reg_reg_const(A_SRLIW,dst,src,a))
         else if (op=OP_SAR) and
           (size=OS_S32) then
-          begin
-            list.concat(taicpu.op_reg_reg_const(A_SRAIW,dst,src,a));
-            maybeadjustresult(list,op,size,dst);
-          end
+          list.concat(taicpu.op_reg_reg_const(A_SRAIW,dst,src,a))
         else
 {$endif RISCV64}
         if (TOpCG2AsmConstOp[op]<>A_None) and

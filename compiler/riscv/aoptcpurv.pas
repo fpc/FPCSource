@@ -219,6 +219,9 @@ implementation
   function TRVCpuAsmOptimizer.OptPass1OP(var p : tai) : boolean;
     var
       hp1 : tai;
+{$ifdef riscv64}
+      reg : TRegister;
+{$endif riscv64}
     begin
       result:=false;
       { replace
@@ -245,6 +248,43 @@ implementation
               result:=true;
             end;
         end;
+{$ifdef riscv64}
+      { replace
+          <Op>    %reg1,...       (the result is a sign extended 32 bit value)
+          ...
+          addiw   %reg2,%reg1,0
+
+          by
+          <Op>    %reg1,...
+          ...
+          addi    %reg2,%reg1,0
+      }
+      if not(result) and
+        MatchInstruction(p,[A_LB,A_LBU,A_LH,A_LHU,A_LW,
+          A_ADDIW,A_SLLIW,A_SRLIW,A_SRAIW,A_ADDW,A_SUBW,A_SLLW,A_SRLW,A_SRAW,
+          A_MULW,A_DIVW,A_DIVUW,A_REMW,A_REMUW]) then
+        begin
+          reg:=taicpu(p).oper[0]^.reg;
+          hp1:=p;
+          while GetNextInstructionUsingReg(hp1,hp1,reg) and
+            (hp1.typ=ait_instruction) and
+            RegInInstruction(reg,hp1) and
+            not(is_calljmp(taicpu(hp1).opcode)) do
+            begin
+              if MatchInstruction(hp1,A_ADDIW) and
+                MatchOperand(taicpu(hp1).oper[1]^,reg) and
+                (taicpu(hp1).oper[2]^.typ=top_const) and
+                (taicpu(hp1).oper[2]^.val=0) then
+                begin
+                  DebugMsg('Peephole OpAddiw02OpAddi0 done',hp1);
+                  taicpu(hp1).opcode:=A_ADDI;
+                  result:=true;
+                end;
+              if RegModifiedByInstruction(reg,hp1) then
+                break;
+            end;
+        end;
+{$endif riscv64}
     end;
 
 
@@ -1082,6 +1122,7 @@ implementation
               A_ADD,
 {$ifdef riscv64}
               A_ADDIW,
+              A_ADDW,
               A_SUBW,
 {$endif riscv64}
               A_DIV,
