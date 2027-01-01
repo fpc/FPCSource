@@ -206,7 +206,9 @@ TEST_VERBOSE           let dotest be more verbose, only useful for debugging
 TEST_BENCH             display compilation/execution time of each test
 TEST_DELTEMP           delete temporary executable/object/ppu file,
                        default is off
-TEST_TIMEOUT           use timeout wrapper for (remote) execution
+TEST_TIMEOUT           stop a test that runs longer than 60 seconds, also in
+                       an emulator or on a remote machine
+TEST_TIMEOUT_VALUE     the same with the given number of seconds
 V                      print dotest commandline
 TEST_ABI               test a certain abi, this influences where the
                        c object files are taken from: TEST_ABI=eabi
@@ -277,6 +279,49 @@ Examples:
        EMULATOR=qemu-arm
   make TEST_FPC=~/fpc/compiler/ppcrossarm TEST_OPT=-XParm-linux- \
        EMULATOR=qemu-arm digest DBDIGESTOPT="-C qemu-arm" USESQL=YES
+
+
+Example testing of avr-embedded in a simulator
+----------------------------------------------
+Needed: fp-avrsim (https://github.com/FPK/fp-avrsim) and the AVR binutils. The
+tests are compiled for the controller avrsim (subarch avr5) or avrsim6 (subarch
+avr6). The unit of the controller is part of the RTL: the preparation runs
+without -Wp, the tests run with it.
+
+  make testprep TEST_FPC=~/fpc/compiler/ppcavr TEST_CPU_TARGET=avr \
+       TEST_OS_TARGET=embedded TEST_SUBARCH=avr5 \
+       TEST_BINUTILSPREFIX=avr-embedded- TEST_OPT="-Cpavr5 -CX -XX" \
+       EMULATOR=/path/to/avrsim QUICKTEST=1
+  make allexectests TEST_FPC=~/fpc/compiler/ppcavr TEST_CPU_TARGET=avr \
+       TEST_OS_TARGET=embedded TEST_SUBARCH=avr5 \
+       TEST_BINUTILSPREFIX=avr-embedded- \
+       TEST_OPT="-Cpavr5 -Wpavrsim -CX -XX" \
+       EMULATOR=/path/to/avrsim QUICKTEST=1 TEST_DELTEMP=1 \
+       TEST_TIMEOUT=1
+
+For avr6, use avr6 instead of avr5, -Wpavrsim6 instead of -Wpavrsim, and add
+EMULATOR_OPTS=-6.
+
+
+Example testing of i8086-msdos in DOSBox
+----------------------------------------
+Needed: DOSBox and nasm. The memory model is set with -Wm in TEST_OPT. The
+programs are started by utils/dosbox/dosbox_wrapper, which is built by
+testprep. Run make testprep first, with the same options as allexectests. The
+wrapper uses these environment variables:
+
+DOSBOX                 the DOSBox executable
+DOSBOX_REDIRECT_OUTPUT set to 1 for a DOSBox that does not support the setting
+                       copy_con_to_file, which only a modified DOSBox has
+DOSBOX_TIMEOUT         stop a test after this number of seconds, default 400
+SDL_VIDEODRIVER        set to dummy to run without a display
+
+  export DOSBOX=/usr/bin/dosbox DOSBOX_REDIRECT_OUTPUT=1 DOSBOX_TIMEOUT=60
+  export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+  make allexectests TEST_FPC=~/fpc/compiler/ppc8086 \
+       TEST_CPU_TARGET=i8086 TEST_OS_TARGET=msdos \
+       TEST_OPT="-WmSmall -CX -XX" QUICKTEST=1 TEST_DELTEMP=1 \
+       EMULATOR=$PWD/utils/dosbox/dosbox_wrapper
 
 
 Example cross testing of target Mac OS with driver Darwin
