@@ -18876,17 +18876,136 @@ Var
     Add(RetSt,El);
   end;
 
+  procedure AddClearValue(PosEl: TPasElement; const Resolved: TPasResolverResult;
+    const Path: string; IsRef: boolean; var First, Last: TJSStatementList);
+  // clear the strings, dynamic arrays and COM interfaces of a variable
+  // Path: variable or if IsRef a reference object
+  var
+    aResolver: TPas2JSResolver;
+    LoType: TPasType;
+    Value, Expr: TJSElement;
+    Call: TJSCallExpression;
+    AssignSt: TJSSimpleAssignStatement;
+    Fun: TJSFunctionDeclarationStatement;
+    BodyFirst, BodyLast: TJSStatementList;
+    ElResolved, FieldResolved: TPasResolverResult;
+    Members: TFPList;
+    Field: TPasVariable;
+    Dims, i: Integer;
+    ItemName: String;
+  begin
+    aResolver:=AContext.Resolver;
+    LoType:=Resolved.LoTypeEl;
+    Value:=nil;
+    if Resolved.BaseType in btAllJSStrings then
+      Value:=CreateLiteralString(PosEl,'')
+    else if (Resolved.BaseType<>btContext) or (LoType=nil) then
+      exit
+    else if LoType is TPasRecordType then
+      begin
+      Members:=TPasRecordType(LoType).Members;
+      for i:=0 to Members.Count-1 do
+        begin
+        if TPasElement(Members[i]).ClassType<>TPasVariable then continue;
+        Field:=TPasVariable(Members[i]);
+        if (ClassVarModifiersType*Field.VarModifiers<>[]) or not IsElementUsed(Field) then continue;
+        aResolver.ComputeElement(Field,FieldResolved,[rcNoImplicitProc]);
+        AddClearValue(PosEl,FieldResolved,Path+'.'+TransformElToJSName(Field,AContext),false,First,Last);
+        end;
+      exit;
+      end
+    else if LoType is TPasClassType then
+      begin
+      if not aResolver.IsManagedJSType(LoType) then exit;
+      Value:=CreateLiteralNull(PosEl);
+      end
+    else if not (LoType is TPasArrayType) or aResolver.IsOpenArray(LoType) then
+      exit
+    else if aResolver.IsDynArray(LoType) then
+      begin
+      if aResolver.IsManagedJSType(LoType) then
+        Value:=CreateLiteralNull(PosEl)
+      else
+        Value:=CreateElement(TJSArrayLiteral,PosEl);
+      end
+    else
+      begin
+      // static array -> find the type of the elements
+      ElResolved:=Resolved;
+      Dims:=0;
+      while (ElResolved.BaseType=btContext) and (ElResolved.LoTypeEl is TPasArrayType)
+          and not aResolver.IsDynArray(ElResolved.LoTypeEl) do
+        begin
+        inc(Dims,length(TPasArrayType(ElResolved.LoTypeEl).Ranges));
+        aResolver.ComputeElement(TPasArrayType(ElResolved.LoTypeEl).ElType,ElResolved,[rcType]);
+        end;
+      if (ElResolved.BaseType=btContext) and (ElResolved.LoTypeEl is TPasRecordType) then
+        begin
+        // Path.forEach(function (v){ v.field = ""; })
+        BodyFirst:=nil;
+        BodyLast:=nil;
+        ItemName:=TempRefObjSetterArgName;
+        AddClearValue(PosEl,ElResolved,ItemName,false,BodyFirst,BodyLast);
+        if BodyFirst=nil then exit;
+        Value:=BodyFirst;
+        for i:=Dims downto 1 do
+          begin
+          Fun:=CreateFunctionSt(PosEl);
+          Fun.AFunction.TypedParams.AddParam(TJSString(ItemName));
+          Fun.AFunction.Body.A:=Value;
+          if i>1 then
+            Expr:=CreatePrimitiveDotExpr(ItemName,PosEl)
+          else
+            begin
+            Expr:=CreatePrimitiveDotExpr(Path,PosEl);
+            if IsRef then
+              begin
+              Call:=CreateCallExpression(PosEl);
+              Call.Expr:=CreateDotNameExpr(PosEl,Expr,TempRefObjGetterName);
+              Expr:=Call;
+              end;
+            end;
+          Call:=CreateCallExpression(PosEl);
+          Call.Expr:=CreateDotNameExpr(PosEl,Expr,'forEach');
+          Call.AddArg(Fun);
+          Value:=Call;
+          end;
+        AddToStatementList(First,Last,Value,PosEl);
+        exit;
+        end
+      else if (ElResolved.BaseType in btAllJSStrings)
+          or ((ElResolved.BaseType=btContext) and aResolver.IsDynArray(ElResolved.LoTypeEl)) then
+        Value:=CreateArrayInit(TPasArrayType(LoType),nil,PosEl,AContext)
+      else
+        exit;
+      end;
+
+    if IsRef then
+      begin
+      // Path.set(Value)
+      Call:=CreateCallExpression(PosEl);
+      Call.Expr:=CreateDotNameExpr(PosEl,CreatePrimitiveDotExpr(Path,PosEl),TempRefObjSetterName);
+      Call.AddArg(Value);
+      AddToStatementList(First,Last,Call,PosEl);
+      end
+    else
+      begin
+      // Path.Field = Value
+      AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,PosEl));
+      AssignSt.LHS:=CreatePrimitiveDotExpr(Path,PosEl);
+      AssignSt.Expr:=Value;
+      AddToStatementList(First,Last,AssignSt,PosEl);
+      end;
+  end;
+
   procedure CreateClearOutArgs(out First, Last: TJSStatementList);
-  // clear every out argument with a COM interface, a dynamic array or a string:
-  // "Arg.set(null);", "Arg.set([]);" or "Arg.set("");"
+  // clear the strings, dynamic arrays and COM interfaces of every out argument,
+  // e.g. "Arg.set("");", "Arg.set([]);" or for a record "Arg.Field = "";"
   var
     Proc: TPasProcedure;
     ProcScope: TPas2JSProcedureScope;
     Arg: TPasArgument;
     ArgResolved: TPasResolverResult;
-    Call: TJSCallExpression;
-    Value: TJSElement;
-    LoType: TPasType;
     i: Integer;
   begin
     First:=nil;
@@ -18901,23 +19020,8 @@ Var
       Arg:=TPasArgument(Proc.ProcType.Args[i]);
       if (Arg.Access<>argOut) or (Arg.ArgType=nil) then continue;
       AContext.Resolver.ComputeElement(Arg,ArgResolved,[rcType]);
-      LoType:=ArgResolved.LoTypeEl;
-      if ArgResolved.BaseType in btAllJSStrings then
-        Value:=CreateLiteralString(Arg,'')
-      else if AContext.Resolver.IsOpenArray(LoType)
-          or not ((LoType is TPasArrayType) or (LoType is TPasClassType)) then
-        continue
-      else if AContext.Resolver.IsManagedJSType(LoType) then
-        Value:=CreateLiteralNull(Arg)
-      else if (ArgResolved.BaseType=btContext) and AContext.Resolver.IsDynArray(LoType) then
-        Value:=CreateElement(TJSArrayLiteral,Arg)
-      else
-        continue;
-      Call:=CreateCallExpression(Arg);
-      Call.Expr:=CreateDotNameExpr(Arg,
-        CreatePrimitiveDotExpr(TransformArgName(Arg,AContext),Arg),TempRefObjSetterName);
-      Call.AddArg(Value);
-      AddToStatementList(First,Last,Call,Arg);
+      AddClearValue(Arg,ArgResolved,TransformArgName(Arg,AContext),
+        not (ArgResolved.LoTypeEl is TPasRecordType),First,Last);
       end;
   end;
 
