@@ -1367,6 +1367,8 @@ unit nx86add;
                                     is_integer(ThisDef) and
                                     { Byte-sized multiplications can cause problems }
                                     (ThisDef.size>=2) and
+                                    { a conversion to a smaller type changes the value }
+                                    is_in_limit(ThisDef,ThisNode.resultdef) and
                                     { Make sure the divisor is in range }
                                     (divisor>=TOrdDef(ThisDef).low) and
                                     (divisor<=TOrdDef(ThisDef).high) then
@@ -1502,6 +1504,8 @@ unit nx86add;
                                     is_integer(ThisDef) and
                                     { Byte-sized multiplications can cause problems }
                                     (ThisDef.size>=2) and
+                                    { a conversion to a smaller type changes the value }
+                                    is_in_limit(ThisDef,ThisNode.resultdef) and
                                     { Make sure the divisor is in range }
                                     (divisor>=TOrdDef(ThisDef).low) and
                                     (divisor<=TOrdDef(ThisDef).high) then
