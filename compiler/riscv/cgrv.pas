@@ -64,6 +64,10 @@ unit cgrv;
         procedure g_proc_entry(list : TAsmList;localsize : longint;nostackframe:boolean);override;
         procedure g_proc_exit(list : TAsmList;parasize : longint;nostackframe:boolean); override;
 
+        { integer registers which are saved by the procedure, except for the return
+          address register if it is only needed to allocate a big stack frame }
+        function saved_intregs: tcpuregisterset;
+
         procedure g_save_registers(list: TAsmList); override;
         procedure g_restore_registers(list: TAsmList); override;
 
@@ -81,7 +85,7 @@ unit cgrv;
       protected
         function  fixref(list: TAsmList; var ref: treference): boolean;
         procedure maybeadjustresult(list: TAsmList; op: topcg; size: tcgsize; dst: tregister);
-        function saved_fpuregs_ref(list: TAsmList): treference;
+        function saved_fpuregs_ref(list: TAsmList; localsize: longint): treference;
       end;
 
   const
@@ -649,19 +653,38 @@ unit cgrv;
 
     { returns where a routine saves the floating point registers: calc_stackframe_size
       reserves room for them between the parameters of the called routines and the
-      locals. The stack pointer must have its final value. If the parameters take too
-      much room for an immediate offset, the return address register is used: a
-      routine that passes parameters has saved it }
-    function tcgrv.saved_fpuregs_ref(list: TAsmList): treference;
+      locals or, if the locals are addressed by the stack pointer, behind the locals.
+      The stack pointer must have its final value. If the offset is too big for an
+      immediate value, the return address register is used: a routine with such a big
+      stack frame has saved it }
+    function tcgrv.saved_fpuregs_ref(list: TAsmList; localsize: longint): treference;
+      var
+        offset: longint;
       begin
-        if is_imm12(current_procinfo.maxpushedparasize+32*8) then
-          reference_reset_base(result,NR_STACK_POINTER_REG,current_procinfo.maxpushedparasize,ctempposinvalid,0,[])
+        if tg.direction=1 then
+          offset:=align(tg.lasttemp,max(current_settings.alignment.localalignmin,8))
+        else
+          offset:=current_procinfo.maxpushedparasize;
+        if is_imm12(offset+32*8) or is_imm12(localsize) then
+          reference_reset_base(result,NR_STACK_POINTER_REG,offset,ctempposinvalid,0,[])
         else
           begin
-            a_load_const_reg(list,OS_INT,current_procinfo.maxpushedparasize,NR_RETURN_ADDRESS_REG);
+            a_load_const_reg(list,OS_INT,offset,NR_RETURN_ADDRESS_REG);
             list.concat(taicpu.op_reg_reg_reg(A_ADD,NR_RETURN_ADDRESS_REG,NR_STACK_POINTER_REG,NR_RETURN_ADDRESS_REG));
             reference_reset_base(result,NR_RETURN_ADDRESS_REG,0,ctempposinvalid,0,[]);
           end;
+      end;
+
+
+    function tcgrv.saved_intregs: tcpuregisterset;
+      begin
+        result:=rg[R_INTREGISTER].used_in_proc-paramanager.get_volatile_registers_int(pocall_stdcall);
+
+        if current_procinfo.framepointer<>NR_STACK_POINTER_REG then
+          result:=result+[RS_FRAME_POINTER_REG,RS_RETURN_ADDRESS_REG];
+
+        if (pi_do_call in current_procinfo.flags) then
+          result:=result+[RS_RETURN_ADDRESS_REG];
       end;
 
 
@@ -676,7 +699,7 @@ unit cgrv;
         regs, fregs: tcpuregisterset;
         r: TSuperRegister;
         href: treference;
-        stackAdjust: longint;
+        framesize, stackAdjust: longint;
       begin
         if not(nostackframe) then
           begin
@@ -685,18 +708,13 @@ unit cgrv;
               a_reg_alloc(list,NR_FRAME_POINTER_REG);
 
             { Int registers }
-            regs:=rg[R_INTREGISTER].used_in_proc-paramanager.get_volatile_registers_int(pocall_stdcall);
-
-            if current_procinfo.framepointer<>NR_STACK_POINTER_REG then
-              regs:=regs+[RS_FRAME_POINTER_REG,RS_RETURN_ADDRESS_REG];
-
-            if (pi_do_call in current_procinfo.flags) then
-              regs:=regs+[RS_RETURN_ADDRESS_REG];
+            regs:=saved_intregs;
 
             { localsize has room for all registers that a routine can save, see
               set_first_temp_offset and calc_stackframe_size. The frame is allocated at
               once if possible, otherwise in two steps that keep the alignment }
             localsize:=align(localsize,frame_alignment);
+            framesize:=localsize;
             if is_imm12(localsize) then
               stackAdjust:=localsize
             else
@@ -740,7 +758,7 @@ unit cgrv;
             fregs:=rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
             if fregs<>[] then
               begin
-                href:=saved_fpuregs_ref(list);
+                href:=saved_fpuregs_ref(list,framesize);
                 for r:=RS_F0 to RS_F31 do
                   if r in fregs then
                     begin
@@ -767,13 +785,7 @@ unit cgrv;
       begin
         if not(nostackframe) then
           begin
-            regs:=rg[R_INTREGISTER].used_in_proc-paramanager.get_volatile_registers_int(pocall_stdcall);
-
-            if current_procinfo.framepointer<>NR_STACK_POINTER_REG then
-              regs:=regs+[RS_FRAME_POINTER_REG,RS_RETURN_ADDRESS_REG];
-
-            if (pi_do_call in current_procinfo.flags) then
-              regs:=regs+[RS_RETURN_ADDRESS_REG];
+            regs:=saved_intregs;
 
             { the same calculation as in g_proc_entry }
             localsize:=align(current_procinfo.calc_stackframe_size,frame_alignment);
@@ -793,7 +805,7 @@ unit cgrv;
             fregs:=rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
             if fregs<>[] then
               begin
-                href:=saved_fpuregs_ref(list);
+                href:=saved_fpuregs_ref(list,localsize);
                 for r:=RS_F0 to RS_F31 do
                   if r in fregs then
                     begin

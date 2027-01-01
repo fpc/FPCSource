@@ -1028,7 +1028,7 @@ implementation
       begin
         tg:=tgobjclass.create;
 
-{$if defined(i386) or defined(x86_64) or defined(arm) or defined(aarch64) or defined(m68k)}
+{$if defined(i386) or defined(x86_64) or defined(arm) or defined(aarch64) or defined(m68k) or defined(riscv)}
 {$if defined(arm)}
         { frame and stack pointer must be always the same on arm thumb so it makes no
           sense to fiddle with a frame pointer }
@@ -1063,11 +1063,16 @@ implementation
               - stack frame cannot be optimized if using Win64 SEH
                 (at least with the current state of our codegenerator).
             }
-            if ((po_assembler in procdef.procoptions) and
+            if
+{$if not defined(riscv)}
+               { on RISC-V, the return address is only saved if it is known that there are
+                 calls, this is not the case for assembler routines }
+               ((po_assembler in procdef.procoptions) and
                (m_delphi in current_settings.modeswitches) and
                { localst at main_program_level is a staticsymtable }
                 (procdef.localst.symtablelevel<>main_program_level) and
                 (tabstractlocalsymtable(procdef.localst).count_locals = 0)) or
+{$endif not defined(riscv)}
                ((cs_opt_stackframe in current_settings.optimizerswitches) and
                 not(cs_generate_stackframes in current_settings.localswitches) and
                 not(cs_profile in current_settings.moduleswitches) and
@@ -1078,10 +1083,10 @@ implementation
                   until some shortcomings of the CG itself can be addressed. (KB) }
                 (CPUM68K_HAS_BASEDISP in cpu_capabilities[current_settings.cputype]) and
 {$endif defined(m68k)}
-{$if defined(aarch64)}
-               { on aarch64, it must be a leaf subroutine }
+{$if defined(aarch64) or defined(riscv)}
+               { on aarch64 and RISC-V, it must be a leaf subroutine }
                 not(pi_do_call in flags) and
-{$endif defined(aarch64)}
+{$endif defined(aarch64) or defined(riscv)}
                 not ((pi_has_stackparameter in flags)
 {$if defined(i386) or defined(x86_64)}
                { Outgoing parameter(s) on stack do not need stackframe on x86 targets

@@ -60,7 +60,7 @@ unit cpupi;
        tgobj,
        symconst,symtype,symsym,symcpu,paramgr,
        cgutils,
-       cgobj,
+       cgobj,cgrv,
        defutil,
        aasmcpu;
 
@@ -105,12 +105,26 @@ unit cpupi;
           if r in regs then
             inc(floatsavesize,8);
         floatsavesize:=align(floatsavesize,max(current_settings.alignment.localalignmin,4));
-        result:=Align(tg.direction*tg.lasttemp,max(current_settings.alignment.localalignmin,4))+maxpushedparasize+aint(floatsavesize);
-
+        { Without a frame pointer, the locals are addressed by the stack pointer. The floating
+          point registers are saved behind them, followed by the integer registers, see
+          tcgrv.g_proc_entry }
         if tg.direction=1 then
-          floatregstart:=result-aint(floatsavesize)
-        else
-          floatregstart:=-result+maxpushedparasize;
+          begin
+            result:=align(tg.lasttemp,max(current_settings.alignment.localalignmin,8));
+            floatregstart:=result;
+            inc(result,floatsavesize);
+            regs:=tcgrv(cg).saved_intregs;
+            { needed to allocate a big stack frame }
+            if result>1024 then
+              include(regs,RS_RETURN_ADDRESS_REG);
+            for r:=RS_X0 to RS_X31 do
+              if r in regs then
+                inc(result,sizeof(pint));
+            exit;
+          end;
+
+        result:=Align(-tg.lasttemp,max(current_settings.alignment.localalignmin,4))+maxpushedparasize+aint(floatsavesize);
+        floatregstart:=-result+maxpushedparasize;
       end;
 
 

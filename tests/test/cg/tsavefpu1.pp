@@ -15,6 +15,17 @@ type
   end;
   tsmall = array[0..7] of ptruint;
   tlarge = array[0..4999] of ptruint;
+  { together with the saved registers, these are around the biggest stack frame that
+    can be allocated by one instruction }
+  tmedium1 = array[0..1700 div sizeof(ptruint)] of ptruint;
+  tmedium2 = array[0..1800 div sizeof(ptruint)] of ptruint;
+  tmedium3 = array[0..1950 div sizeof(ptruint)] of ptruint;
+
+var
+  floats: array[0..23] of double = (
+    1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24);
+  ints: array[0..17] of ptrint = (
+    1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18);
 
 function id(d: double): double; noinline;
 begin
@@ -85,6 +96,70 @@ begin
   result:=specialize usesregisters<tlarge>;
 end;
 
+{ calls no other routine, so it needs neither a frame pointer nor to save the
+  return address, but it uses more registers than it may change }
+
+generic function leaf<t>: double; noinline;
+var
+  d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16,d17,d18,d19,d20,d21,d22,d23: double;
+  i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10,i11,i12,i13,i14,i15,i16,i17: ptrint;
+  data: t;
+  i: longint;
+begin
+  d0:=floats[0]; d1:=floats[1]; d2:=floats[2]; d3:=floats[3]; d4:=floats[4];
+  d5:=floats[5]; d6:=floats[6]; d7:=floats[7]; d8:=floats[8]; d9:=floats[9];
+  d10:=floats[10]; d11:=floats[11]; d12:=floats[12]; d13:=floats[13]; d14:=floats[14];
+  d15:=floats[15]; d16:=floats[16]; d17:=floats[17]; d18:=floats[18]; d19:=floats[19];
+  d20:=floats[20]; d21:=floats[21]; d22:=floats[22]; d23:=floats[23];
+  i0:=ints[0]; i1:=ints[1]; i2:=ints[2]; i3:=ints[3]; i4:=ints[4]; i5:=ints[5];
+  i6:=ints[6]; i7:=ints[7]; i8:=ints[8]; i9:=ints[9]; i10:=ints[10]; i11:=ints[11];
+  i12:=ints[12]; i13:=ints[13]; i14:=ints[14]; i15:=ints[15]; i16:=ints[16];
+  i17:=ints[17];
+  for i:=low(data) to high(data) do
+    data[i]:=ptruint(i);
+  for i:=1 to 3 do
+    begin
+      d0:=d0+d1; d1:=d1+d2; d2:=d2+d3; d3:=d3+d4; d4:=d4+d5; d5:=d5+d6; d6:=d6+d7;
+      d7:=d7+d8; d8:=d8+d9; d9:=d9+d10; d10:=d10+d11; d11:=d11+d12; d12:=d12+d13;
+      d13:=d13+d14; d14:=d14+d15; d15:=d15+d16; d16:=d16+d17; d17:=d17+d18; d18:=d18+d19;
+      d19:=d19+d20; d20:=d20+d21; d21:=d21+d22; d22:=d22+d23; d23:=d23+d0;
+      i0:=i0+i1; i1:=i1+i2; i2:=i2+i3; i3:=i3+i4; i4:=i4+i5; i5:=i5+i6; i6:=i6+i7;
+      i7:=i7+i8; i8:=i8+i9; i9:=i9+i10; i10:=i10+i11; i11:=i11+i12; i12:=i12+i13;
+      i13:=i13+i14; i14:=i14+i15; i15:=i15+i16; i16:=i16+i17; i17:=i17+i0;
+    end;
+  result:=
+    d0+d1+d2+d3+d4+d5+d6+d7+d8+d9+d10+d11+d12+d13+d14+d15+d16+d17+d18+d19+d20+d21+d22+d23+
+    i0+i1+i2+i3+i4+i5+i6+i7+i8+i9+i10+i11+i12+i13+i14+i15+i16+i17;
+  for i:=low(data) to high(data) do
+    if data[i]<>ptruint(i) then
+      result:=-1;
+end;
+
+function leafsmall: double; noinline;
+begin
+  result:=specialize leaf<tsmall>;
+end;
+
+function leafmedium1: double; noinline;
+begin
+  result:=specialize leaf<tmedium1>;
+end;
+
+function leafmedium2: double; noinline;
+begin
+  result:=specialize leaf<tmedium2>;
+end;
+
+function leafmedium3: double; noinline;
+begin
+  result:=specialize leaf<tmedium3>;
+end;
+
+function leaflarge: double; noinline;
+begin
+  result:=specialize leaf<tlarge>;
+end;
+
 function usesparameters: double; noinline;
 var
   d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11: double;
@@ -140,6 +215,11 @@ begin
   check('small frame',@smallframe,133);
   check('large frame',@largeframe,133);
   check('many parameters',@usesparameters,208);
+  check('small leaf',@leafsmall,3828);
+  check('medium leaf 1',@leafmedium1,3828);
+  check('medium leaf 2',@leafmedium2,3828);
+  check('medium leaf 3',@leafmedium3,3828);
+  check('large leaf',@leaflarge,3828);
   if exitcode=0 then
     writeln('ok');
 end.
