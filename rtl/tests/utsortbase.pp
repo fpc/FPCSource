@@ -1,7 +1,7 @@
 { Unit tests for the default sorting algorithm of SortBase. }
 unit utsortbase;
 
-{$mode objfpc}{$H+}
+{$mode objfpc}{$H-}
 
 interface
 
@@ -9,10 +9,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  utrtl, System.SysUtils, System.SortBase, System.PUnit;
+  utrtl, System.SortBase, System.PUnit;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  utrtl, SysUtils, sortbase, punit;
+  utrtl, sortbase, punit;
 {$ENDIF FPC_DOTTEDUNITS}
 
 const
@@ -73,48 +73,55 @@ end;
 
 
 // Returns the first aCount elements as text
-function ElementsToStr(const aElements: TElements; aCount: Integer): string;
+function ElementsToStr(const aElements: TElements; aCount: Integer): TTestString;
 
 var
   i: Integer;
+  lValue: string[11];
 
 begin
   Result:='';
   for i:=0 to aCount-1 do
-    Result:=Result+' '+IntToStr(aElements[i]);
+    begin
+    Str(aElements[i],lValue);
+    Result:=Result+' '+lValue;
+    end;
 end;
 
 
-// Fails when the first aCount elements of aActual differ from aExpected
-procedure CheckElements(const aSorter: string; const aOriginal, aExpected, aActual: TElements; aCount: Integer);
+// Fails and returns False when the first aCount elements of aActual differ from aExpected
+function CheckElements(const aSorter: TTestString; const aOriginal, aExpected, aActual: TElements; aCount: Integer): Boolean;
 
 var
   i: Integer;
 
 begin
+  Result:=True;
   for i:=0 to aCount-1 do
     if aActual[i]<>aExpected[i] then
-      FailExit(aSorter+' of'+ElementsToStr(aOriginal,aCount)+' gives'+ElementsToStr(aActual,aCount));
+      exit(Fail(aSorter+' of'+ElementsToStr(aOriginal,aCount)+' gives'+ElementsToStr(aActual,aCount)));
 end;
 
 
 // Checks that the pointers are in sorted order and that the elements did not move
-procedure CheckPointers(const aSorter: string; const aOriginal, aExpected, aElements: TElements; const aPointers: TPointers; aCount: Integer);
+function CheckPointers(const aSorter: TTestString; const aOriginal, aExpected, aElements: TElements; const aPointers: TPointers; aCount: Integer): Boolean;
 
 var
   i: Integer;
   lActual: TElements;
 
 begin
-  CheckElements(aSorter+' moves elements, sort',aOriginal,aOriginal,aElements,aCount);
+  Result:=CheckElements(aSorter+' moves elements, sort',aOriginal,aOriginal,aElements,aCount);
+  if not Result then
+    exit;
   for i:=0 to aCount-1 do
     lActual[i]:=PInteger(aPointers[i])^;
-  CheckElements(aSorter,aOriginal,aExpected,lActual,aCount);
+  Result:=CheckElements(aSorter,aOriginal,aExpected,lActual,aCount);
 end;
 
 
-// Sorts the first aCount elements with all sorters of the default algorithm
-procedure CheckSorters(const aOriginal: TElements; aCount: Integer);
+// Sorts the first aCount elements with all sorters of the default algorithm. Returns False after a failure
+function CheckSorters(const aOriginal: TElements; aCount: Integer): Boolean;
 
 var
   lExpected, lElements: TElements;
@@ -122,63 +129,71 @@ var
   i: Integer;
 
 begin
+  Result:=False;
   lExpected:=aOriginal;
   ReferenceSort(lExpected,aCount);
 
   lElements:=aOriginal;
   DefaultSortingAlgorithm^.ItemListSorter_ContextComparer(@lElements[0],aCount,SizeOf(Integer),@CompareElementsContext,nil);
-  CheckElements('ItemListSorter_ContextComparer',aOriginal,lExpected,lElements,aCount);
+  if not CheckElements('ItemListSorter_ContextComparer',aOriginal,lExpected,lElements,aCount) then
+    exit;
 
   lElements:=aOriginal;
   DefaultSortingAlgorithm^.ItemListSorter_CustomItemExchanger_ContextComparer(@lElements[0],aCount,SizeOf(Integer),
     @CompareElementsContext,@ExchangeElements,nil);
-  CheckElements('ItemListSorter_CustomItemExchanger_ContextComparer',aOriginal,lExpected,lElements,aCount);
+  if not CheckElements('ItemListSorter_CustomItemExchanger_ContextComparer',aOriginal,lExpected,lElements,aCount) then
+    exit;
 
   lElements:=aOriginal;
   for i:=0 to aCount-1 do
     lPointers[i]:=@lElements[i];
   DefaultSortingAlgorithm^.PtrListSorter_ContextComparer(@lPointers[0],aCount,@CompareElementsContext,nil);
-  CheckPointers('PtrListSorter_ContextComparer',aOriginal,lExpected,lElements,lPointers,aCount);
+  if not CheckPointers('PtrListSorter_ContextComparer',aOriginal,lExpected,lElements,lPointers,aCount) then
+    exit;
 
   for i:=0 to aCount-1 do
     lPointers[i]:=@lElements[i];
   DefaultSortingAlgorithm^.PtrListSorter_NoContextComparer(@lPointers[0],aCount,@CompareElements);
-  CheckPointers('PtrListSorter_NoContextComparer',aOriginal,lExpected,lElements,lPointers,aCount);
+  Result:=CheckPointers('PtrListSorter_NoContextComparer',aOriginal,lExpected,lElements,lPointers,aCount);
 end;
 
 
-// Checks all arrays of aCount elements with the values 0 to aCount-1, from position aPos on
-procedure CheckVariations(var aElements: TElements; aPos, aCount: Integer);
+// Checks all arrays of aCount elements with the values 0 to aCount-1, from position aPos on. Returns False after a failure
+function CheckVariations(var aElements: TElements; aPos, aCount: Integer): Boolean;
 
 var
   i: Integer;
 
 begin
+  Result:=True;
   if aPos=aCount then
-    CheckSorters(aElements,aCount)
+    Result:=CheckSorters(aElements,aCount)
   else
     for i:=0 to aCount-1 do
       begin
       aElements[aPos]:=i;
-      CheckVariations(aElements,aPos+1,aCount);
+      if not CheckVariations(aElements,aPos+1,aCount) then
+        exit(False);
       end;
 end;
 
 
-// Checks all permutations of the first aCount elements, from position aPos on
-procedure CheckPermutations(var aElements: TElements; aPos, aCount: Integer);
+// Checks all permutations of the first aCount elements, from position aPos on. Returns False after a failure
+function CheckPermutations(var aElements: TElements; aPos, aCount: Integer): Boolean;
 
 var
   i: Integer;
 
 begin
+  Result:=True;
   if aPos=aCount then
-    CheckSorters(aElements,aCount)
+    Result:=CheckSorters(aElements,aCount)
   else
     for i:=aPos to aCount-1 do
       begin
       ExchangeElements(@aElements[aPos],@aElements[i],nil);
-      CheckPermutations(aElements,aPos+1,aCount);
+      if not CheckPermutations(aElements,aPos+1,aCount) then
+        exit(False);
       ExchangeElements(@aElements[aPos],@aElements[i],nil);
       end;
 end;
@@ -193,7 +208,8 @@ var
 begin
   lElements:=Default(TElements);
   for lCount:=1 to 6 do
-    CheckVariations(lElements,0,lCount);
+    if not CheckVariations(lElements,0,lCount) then
+      exit;
 end;
 
 
@@ -231,21 +247,26 @@ begin
     lCount:=Sizes[lSize];
     for i:=0 to lCount-1 do
       lElements[i]:=i;
-    CheckSorters(lElements,lCount);
+    if not CheckSorters(lElements,lCount) then
+      exit;
     for i:=0 to lCount-1 do
       lElements[i]:=lCount-1-i;
-    CheckSorters(lElements,lCount);
+    if not CheckSorters(lElements,lCount) then
+      exit;
     for i:=0 to lCount-1 do
       lElements[i]:=5;
-    CheckSorters(lElements,lCount);
+    if not CheckSorters(lElements,lCount) then
+      exit;
     for lTrial:=1 to 100 do
       begin
       for i:=0 to lCount-1 do
         lElements[i]:=Random(lCount);
-      CheckSorters(lElements,lCount);
+      if not CheckSorters(lElements,lCount) then
+        exit;
       for i:=0 to lCount-1 do
         lElements[i]:=Random(4);
-      CheckSorters(lElements,lCount);
+      if not CheckSorters(lElements,lCount) then
+        exit;
       end;
     end;
 end;

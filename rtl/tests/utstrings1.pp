@@ -81,7 +81,7 @@ begin
   if not AssertEquals('Max 13 chars equal',13,L) then exit;
   if not AssertTrue('Different strings',StrLComp (P1,P2,255)<>0) then exit;
   if not AssertEquals('Equal strings, different pointers',0,StrLComp (P1,P3,100)) then exit;
-  if not AssertTrue('P1<P2 negative',StrLComp (P1,P2,65535)<0) then exit;
+  if not AssertTrue('P1<P2 negative',StrLComp (P1,P2,High(SizeInt))<0) then exit;
   if not AssertTrue('P2>P1, positive',StrLComp (P2,P1,12341234)>0) then exit;
 end;
 

@@ -3,7 +3,7 @@
   test and restored after it. }
 unit utrtl;
 
-{$mode objfpc}{$H+}
+{$mode objfpc}{$H-}
 
 interface
 
@@ -34,7 +34,7 @@ Type
     DirSeparators : Set of AnsiChar;
     DriveSeparators : Set of AnsiChar;
     CaseSensitive : Boolean;
-    CurrentDir : String;
+    CurrentDir : TTestString;
     SystemCodePage : TSystemCodePage;
     FileSystemCodePage : TSystemCodePage;
     RTLFileSystemCodePage : TSystemCodePage;
@@ -67,7 +67,7 @@ end;
 Procedure RestoreState(ATest : PTest; ASuite : PSuite; Const AResult : PResultRecord);
 
 var
-  lDir : String;
+  lDir : TTestString;
 
 begin
   DefaultSystemCodePage:=State.SystemCodePage;
