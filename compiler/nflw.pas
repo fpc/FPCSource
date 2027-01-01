@@ -592,8 +592,8 @@ implementation
 
         { create a loop counter: signed integer with size of string length }
         loopvar := ctempcreatenode.create(
-          sinttype,
-          sinttype.size,
+          sizesinttype,
+          sizesinttype.size,
           tt_persistent,true);
 
         addstatement(loopstatement,loopvar);

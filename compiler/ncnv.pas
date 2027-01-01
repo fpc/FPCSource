@@ -2258,7 +2258,7 @@ implementation
         addstatement(newstatement,temp);
 
         { get temp for array of lengths }
-        temp2:=ctempcreatenode.create(sinttype,sinttype.size,tt_persistent,false);
+        temp2:=ctempcreatenode.create(sizesinttype,sizesinttype.size,tt_persistent,false);
         addstatement(newstatement,temp2);
 
         { one dimensional }
@@ -2362,7 +2362,7 @@ implementation
           end;
 
         { get temp for array of lengths }
-        temp2:=ctempcreatenode.create_value(sinttype,sinttype.size,tt_persistent,false,cordconstnode.create(paracount,s32inttype,true));
+        temp2:=ctempcreatenode.create_value(sizesinttype,sizesinttype.size,tt_persistent,false,cordconstnode.create(paracount,s32inttype,true));
         addstatement(newstatement,temp2);
 
         { create call to fpc_dynarr_setlength }
@@ -2434,7 +2434,7 @@ implementation
           end;
 
         { get temp for array of lengths }
-        temp2:=ctempcreatenode.create_value(sinttype,sinttype.size,tt_persistent,false,cordconstnode.create(paracount,s32inttype,true));
+        temp2:=ctempcreatenode.create_value(sizesinttype,sizesinttype.size,tt_persistent,false,cordconstnode.create(paracount,s32inttype,true));
         addstatement(newstatement,temp2);
 
         { add assignment statements }

@@ -2316,7 +2316,7 @@ implementation
             assnode:=nil;
 
           { get temp for array of lengths }
-          temp2:=ctempcreatenode.create(sinttype,sinttype.size,tt_persistent,false);
+          temp2:=ctempcreatenode.create(sizesinttype,sizesinttype.size,tt_persistent,false);
           addstatement(newstatement,temp2);
 
           { one dimensional }

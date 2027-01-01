@@ -1896,7 +1896,7 @@ implementation
            while assigned(ppn.right) do
             begin
               set_varstate(ppn.left,vs_read,[vsf_must_be_valid]);
-              inserttypeconv(ppn.left,sinttype);
+              inserttypeconv(ppn.left,sizesinttype);
               inc(dims);
               ppn:=tcallparanode(ppn.right);
             end;
@@ -2690,7 +2690,7 @@ implementation
                         if (left.nodetype=stringconstn) then
                           begin
                             result:=cordconstnode.create(
-                              tstringconstnode(left).len,sinttype,true);
+                              tstringconstnode(left).len,sizesinttype,true);
                           end;
                       end;
                     orddef :
@@ -2707,7 +2707,7 @@ implementation
                         if (left.nodetype=stringconstn) then
                           begin
                             result:=cordconstnode.create(
-                              tstringconstnode(left).len,sinttype,true);
+                              tstringconstnode(left).len,sizesinttype,true);
                           end
                         else if not is_open_array(left.resultdef) and
                            not is_array_of_const(left.resultdef) and
@@ -5345,7 +5345,7 @@ implementation
            newblock:=internalstatements(newstatement);
 
            { get temp for array of lengths }
-           temp:=ctempcreatenode.create(carraydef.getreusable(sinttype,dims),dims*sinttype.size,tt_persistent,false);
+           temp:=ctempcreatenode.create(carraydef.getreusable(sizesinttype,dims),dims*sizesinttype.size,tt_persistent,false);
            addstatement(newstatement,temp);
 
            { load array of lengths }
@@ -5373,7 +5373,7 @@ implementation
                        genintconstnode(0)
                      )),
                   ccallparanode.create(cordconstnode.create
-                     (dims,sinttype,true),
+                     (dims,sizesinttype,true),
                   ccallparanode.create(caddrnode.create_internal
                      (crttinode.create(tstoreddef(destppn.resultdef),initrtti,rdt_normal)),
                   ccallparanode.create(ctypeconvnode.create_internal(destppn,voidpointertype),nil))));
@@ -5440,7 +5440,7 @@ implementation
         { fill up third parameter }
         if counter=2 then
           begin
-            paras:=ccallparanode.create(cordconstnode.create(torddef(sinttype).high,sinttype,false),paras);
+            paras:=ccallparanode.create(cordconstnode.create(torddef(sizesinttype).high,sizesinttype,false),paras);
             counter:=3;
           end;
 
@@ -5458,7 +5458,7 @@ implementation
         else if is_dynamic_array(resultdef) then
           begin
             { create statements with call }
-            elesizeppn:=cordconstnode.create(tarraydef(paradef).elesize,sinttype,false);
+            elesizeppn:=cordconstnode.create(tarraydef(paradef).elesize,sizesinttype,false);
             if is_managed_type(tarraydef(paradef).elementdef) then
               eletypeppn:=caddrnode.create_internal(
                 crttinode.create(tstoreddef(tarraydef(paradef).elementdef),initrtti,rdt_normal))
@@ -5482,13 +5482,13 @@ implementation
               1:
                 begin
                   { copy the whole array using [0..high(sizeint)] range }
-                  countppn:=cordconstnode.create(torddef(sinttype).high,sinttype,false);
-                  lowppn:=cordconstnode.create(0,sinttype,false);
+                  countppn:=cordconstnode.create(torddef(sizesinttype).high,sizesinttype,false);
+                  lowppn:=cordconstnode.create(0,sizesinttype,false);
                 end;
               2:
                 begin
                   { copy the array using [low..high(sizeint)] range }
-                  countppn:=cordconstnode.create(torddef(sinttype).high,sinttype,false);
+                  countppn:=cordconstnode.create(torddef(sizesinttype).high,sizesinttype,false);
                   lowppn:=tcallparanode(paras).left.getcopy;
                 end;
               3:
