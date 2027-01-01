@@ -2432,6 +2432,11 @@ begin
             and (ParamResolved.LoTypeEl.ClassType=TPasRecordType) then
           // typecast record
           KeepWriteFlags:=true
+        else if (ToLoType.ClassType=TPasSetType)
+            and (ParamResolved.BaseType=btSet)
+            and IsSameType(ResolvedEl.LoTypeEl,ParamResolved.LoTypeEl,prraAlias) then
+          // typecast set to a set of the same element type
+          KeepWriteFlags:=true
         else if (ToLoType.ClassType=TPasRecordType)
             and (ParamResolved.BaseType in [btFile,btText]) then
           // typecast a file variable to its control record: TextRec(F):=... in the

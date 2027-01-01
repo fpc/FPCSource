@@ -1529,6 +1529,32 @@ begin
     end;
 end;
 
+function TPasResolver.GetSetTypeOfExpr(Expr: TPasExpr;
+  const ResolvedSet: TPasResolverResult): TPasType;
+// like GetSetType, a typecast has the type of the cast, an operation the type of its left operand
+var
+  OperandResolved: TPasResolverResult;
+  Ref: TResolvedReference;
+begin
+  if (Expr.ClassType=TParamsExpr) and IsTypeCast(TParamsExpr(Expr)) then
+    begin
+    Ref:=GetParamsValueRef(TParamsExpr(Expr));
+    if (Ref<>nil) and (Ref.Declaration is TPasType) then
+      begin
+      Result:=ResolveAliasType(TPasType(Ref.Declaration),false);
+      if ResolveAliasType(Result) is TPasSetType then exit;
+      end;
+    end
+  else if (Expr.ClassType=TBinaryExpr)
+      and (TBinaryExpr(Expr).OpCode in [eopAdd,eopSubtract,eopMultiply,eopSymmetricaldifference]) then
+    begin
+    Expr:=TBinaryExpr(Expr).Left;
+    ComputeElement(Expr,OperandResolved,[]);
+    exit(GetSetTypeOfExpr(Expr,OperandResolved));
+    end;
+  Result:=GetSetType(ResolvedSet);
+end;
+
 function TPasResolver.StringElementIsWritable: boolean;
 begin
   Result:=false;
@@ -2284,6 +2310,7 @@ begin
       or (C=TPasClassOfType)
       or (C=TPasEnumType)
       or (C=TPasRecordType)
+      or (C=TPasSetType)
       or (C=TPasArrayType)
       or (C=TPasSpecializeType)
       or (C=TPasGenericTemplateType) then

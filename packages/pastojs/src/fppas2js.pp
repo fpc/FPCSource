@@ -14960,6 +14960,7 @@ begin
         or (C=TPasRecordType)
         or (C=TPasEnumType)
         or (C=TPasRangeType)
+        or (C=TPasSetType)
         or (C=TPasArrayType)
         or (C=TPasPointerType) then
       begin
@@ -31952,7 +31953,7 @@ var
   DotExpr: TJSDotMemberExpression;
   SetterArgName: String;
   TypeEl: TPasType;
-  aManaged, HasCustomSetter: Boolean;
+  aManaged, HasCustomSetter, IsSetValue: Boolean;
   Call: TJSCallExpression;
   StList: TJSStatementList;
 begin
@@ -31967,12 +31968,23 @@ begin
   SetterArgName:=TempRefObjSetterArgName;
   RgCheck:=nil;
   try
+    // a set literal, the result of a set operation or the typecast of a constant
+    IsSetValue:=(ResolvedEl.BaseType=btSet)
+      and ((ResolvedEl.IdentEl=nil)
+        or (not (rrfWritable in ResolvedEl.Flags) and (El is TParamsExpr)
+          and AContext.Resolver.IsTypeCast(TParamsExpr(El))));
     // create FullGetter and setter
-    ParamContext.Access:=caByReference;
+    if IsSetValue then
+      ParamContext.Access:=caRead
+    else
+      ParamContext.Access:=caByReference;
     ParamContext.Arg:=TargetArg;
     ParamContext.Expr:=El;
     ParamContext.ResolvedExpr:=ResolvedEl;
     FullGetter:=ConvertExpression(El,ParamContext);
+    if IsSetValue and (ResolvedEl.IdentEl<>nil) then
+      // create  rtl.refSet(FullGetter)
+      FullGetter:=CreateReferencedSet(El,FullGetter);
     // FullGetter is now a full JS expression to retrieve the value.
     if ParamContext.ReusingReference then
       begin
@@ -32000,7 +32012,28 @@ begin
     // create "{p:path,get:function(){return this.p.Getter},set:function(v){this.p.Setter(v);}}"
     Obj:=TJSObjectLiteral(CreateElement(TJSObjectLiteral,El));
 
-    if FullGetter.ClassType=TJSPrimaryExpressionIdent then
+    if (FullGetter.ClassType=TJSCallExpression)
+        or IsSetValue then
+      begin
+      if ParamContext.Setter<>nil then
+        RaiseNotSupported(El,AContext,20190210094430);
+      // convert  func()  to
+      // {a:func(),
+      //  get:function{return this.a;},
+      //  set:function(v){this.a=v;}
+      // }
+
+      // create "p:FullGetter"
+      AddVar(TempRefParamName,FullGetter);
+      FullGetter:=nil;
+
+      // GetExpr  "this.a"
+      GetExpr:=CreatePrimitiveDotExpr('this.'+TempRefParamName,El);
+
+      // SetExpr  "this.a"
+      SetExpr:=CreatePrimitiveDotExpr('this.'+TempRefParamName,El);
+      end
+    else if FullGetter.ClassType=TJSPrimaryExpressionIdent then
       begin
       // create "{get:function(){return FullGetter;},set:function(v){FullGetter=v;}}"
       SetExpr:=IfReadOnlyCreateRaiseE(ParamContext);
@@ -32118,26 +32151,6 @@ begin
       SetExpr:=BracketExpr;
       BracketExpr.MExpr:=CreatePrimitiveDotExpr('this.'+TempRefGetPathName,El);
       BracketExpr.Name:=SetIndexExpr;
-      end
-    else if FullGetter.ClassType=TJSCallExpression then
-      begin
-      if ParamContext.Setter<>nil then
-        RaiseNotSupported(El,AContext,20190210094430);
-      // convert  func()  to
-      // {a:func(),
-      //  get:function{return this.a;},
-      //  set:function(v){this.a=v;}
-      // }
-
-      // create "p:FullGetter"
-      AddVar(TempRefParamName,FullGetter);
-      FullGetter:=nil;
-
-      // GetExpr  "this.a"
-      GetExpr:=CreatePrimitiveDotExpr('this.'+TempRefParamName,El);
-
-      // SetExpr  "this.a"
-      SetExpr:=CreatePrimitiveDotExpr('this.'+TempRefParamName,El);
       end
     else if FullGetter.ClassType=TJSLiteral then
       begin

@@ -1382,6 +1382,9 @@ type
     Procedure TestTypeHelper_Set;
     Procedure TestTypeHelper_SetAlias;
     Procedure TestTypeHelper_SetStrictAliasFail;
+    Procedure TestTypeHelper_SetCastAndOperation;
+    Procedure TestTypeHelper_SetCastOtherTypeFail;
+    Procedure TestTypeHelper_SetOperationOtherTypeFail;
     Procedure TestTypeHelper_Enumerator;
     Procedure TestTypeHelper_String;
     Procedure TestTypeHelper_StringOtherUnit;
@@ -26439,6 +26442,109 @@ begin
   '  o.Fly;',
   '']);
   CheckResolverException('illegal qualifier "." after "o:set of TEnum"',nIllegalQualifierAfter);
+end;
+
+procedure TTestResolver.TestTypeHelper_SetCastAndOperation;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}{$modeswitch typehelpers}',
+  'type',
+  '  TEnum = (Red, Green, Blue);',
+  '  TSetOfEnum = set of TEnum;',
+  '  TColors = TSetOfEnum;',
+  '  TOtherSet = set of TEnum;',
+  '  TOwnColors = type TSetOfEnum;',
+  '  THelper = type helper for TSetOfEnum',
+  '    procedure Fly;',
+  '  end;',
+  '  TOwnHelper = type helper for TOwnColors',
+  '    procedure Swim;',
+  '  end;',
+  'procedure THelper.Fly;',
+  'begin',
+  'end;',
+  'procedure TOwnHelper.Swim;',
+  'begin',
+  'end;',
+  'function GetColors: TColors;',
+  'begin',
+  'end;',
+  'procedure DoVar(var c: TSetOfEnum);',
+  'begin',
+  'end;',
+  'var',
+  '  e: TEnum;',
+  '  s: TSetOfEnum;',
+  '  c: TColors;',
+  '  t: TOtherSet;',
+  '  o: TOwnColors;',
+  'begin',
+  '  TSetOfEnum(s).Fly;',
+  '  TColors(s).Fly;',
+  '  TSetOfEnum(t).Fly;',
+  '  TSetOfEnum(o).Fly;',
+  '  TSetOfEnum(GetColors()).Fly;',
+  '  TSetOfEnum([red]).Fly;',
+  '  TSetOfEnum(t+[e]).Fly;',
+  '  TOwnColors(s).Swim;',
+  '  (s+[e]).Fly;',
+  '  (c-t).Fly;',
+  '  (s*c+[green]).Fly;',
+  '  (s><c).Fly;',
+  '  (o+s).Swim;',
+  '  DoVar(TSetOfEnum(t));',
+  '  TSetOfEnum(t):=s;',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestTypeHelper_SetCastOtherTypeFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}{$modeswitch typehelpers}',
+  'type',
+  '  TEnum = (Red, Green, Blue);',
+  '  TSetOfEnum = set of TEnum;',
+  '  TOtherSet = set of TEnum;',
+  '  THelper = type helper for TSetOfEnum',
+  '    procedure Fly;',
+  '  end;',
+  'procedure THelper.Fly;',
+  'begin',
+  'end;',
+  'var',
+  '  s: TSetOfEnum;',
+  '  t: TOtherSet;',
+  'begin',
+  '  TOtherSet(s).Fly;',
+  '']);
+  CheckResolverException('illegal qualifier "." after "s:set of TEnum"',nIllegalQualifierAfter);
+end;
+
+procedure TTestResolver.TestTypeHelper_SetOperationOtherTypeFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}{$modeswitch typehelpers}',
+  'type',
+  '  TEnum = (Red, Green, Blue);',
+  '  TSetOfEnum = set of TEnum;',
+  '  TOtherSet = set of TEnum;',
+  '  THelper = type helper for TSetOfEnum',
+  '    procedure Fly;',
+  '  end;',
+  'procedure THelper.Fly;',
+  'begin',
+  'end;',
+  'var',
+  '  s: TSetOfEnum;',
+  '  t: TOtherSet;',
+  'begin',
+  '  (t+s).Fly;',
+  '']);
+  CheckResolverException('illegal qualifier "." after "set of TEnum"',nIllegalQualifierAfter);
 end;
 
 procedure TTestResolver.TestTypeHelper_Enumerator;

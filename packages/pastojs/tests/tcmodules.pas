@@ -917,6 +917,7 @@ type
     Procedure TestTypeHelper_EnumType;
     Procedure TestTypeHelper_SetType;
     Procedure TestTypeHelper_SetTypeAlias;
+    Procedure TestTypeHelper_SetCastAndOperation;
     Procedure TestTypeHelper_InterfaceType;
     Procedure TestTypeHelper_NestedSelf;
     Procedure TestTypeHelper_IncDecSelf;
@@ -34034,6 +34035,75 @@ begin
     '  }, set: function (v) {',
     '    this.a = v;',
     '  }});',
+    '']));
+end;
+
+procedure TTestModule.TestTypeHelper_SetCastAndOperation;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch typehelpers}',
+  'type',
+  '  TEnum = (red,blue);',
+  '  TSetOfEnum = set of TEnum;',
+  '  TOtherSet = set of TEnum;',
+  '  THelper = type helper for TSetOfEnum',
+  '    procedure DoIt;',
+  '  end;',
+  'procedure THelper.DoIt;',
+  'begin',
+  '  Include(Self,blue);',
+  'end;',
+  'const c = [red];',
+  'var',
+  '  s: TSetOfEnum;',
+  '  t: TOtherSet;',
+  'begin',
+  '  TSetOfEnum(t).DoIt;',
+  '  TSetOfEnum([red]).DoIt;',
+  '  TSetOfEnum(c).DoIt;',
+  '  (s+[red]).DoIt;',
+  '  s:=TSetOfEnum(t);',
+  '  TSetOfEnum(t):=s;',
+  '  Include(TSetOfEnum(t),red);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestTypeHelper_SetCastAndOperation',
+    LinesToStr([ // statements
+    'this.TEnum = {"0": "red", red: 0, "1": "blue", blue: 1};',
+    'rtl.createHelper(this,"THelper",null,function () {',
+    '  this.DoIt = function () {',
+    '    this.set(rtl.includeSet(this.get(),$mod.TEnum.blue));',
+    '  };',
+    '});',
+    'this.c = rtl.createSet(this.TEnum.red);',
+    'this.s = {};',
+    'this.t = {};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.THelper.DoIt.call({p: $mod, get: function () {',
+    '    return this.p.t;',
+    '  }, set: function (v) {',
+    '    this.p.t = v;',
+    '  }});',
+    '$mod.THelper.DoIt.call({a: rtl.createSet($mod.TEnum.red), get: function () {',
+    '    return this.a;',
+    '  }, set: function (v) {',
+    '    this.a = v;',
+    '  }});',
+    '$mod.THelper.DoIt.call({a: rtl.refSet($mod.c), get: function () {',
+    '    return this.a;',
+    '  }, set: function (v) {',
+    '    this.a = v;',
+    '  }});',
+    '$mod.THelper.DoIt.call({a: rtl.unionSet($mod.s,rtl.createSet($mod.TEnum.red)), get: function () {',
+    '    return this.a;',
+    '  }, set: function (v) {',
+    '    this.a = v;',
+    '  }});',
+    '$mod.s = rtl.refSet($mod.t);',
+    '$mod.t = rtl.refSet($mod.s);',
+    '$mod.t = rtl.includeSet($mod.t,$mod.TEnum.red);',
     '']));
 end;
 

@@ -1140,7 +1140,7 @@ begin
       end
     else if LeftResolved.BaseType=btSet then
       begin
-      SetType:=GetSetType(LeftResolved);
+      SetType:=GetSetTypeOfExpr(Left,LeftResolved);
       if SearchInTypeHelpers(SetType,LeftResolved) then exit;
       end;
     end;
