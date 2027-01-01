@@ -984,6 +984,7 @@ type
     // RTTI
     Procedure TestRTTI_IntRange;
     Procedure TestRTTI_Double;
+    Procedure TestRTTI_Currency;
     Procedure TestRTTI_ProcType;
     Procedure TestRTTI_ProcType_ArgFromOtherUnit;
     Procedure TestRTTI_ProcTypeAnonymous;
@@ -36979,6 +36980,42 @@ begin
     '$mod.p = $mod.$rtti["TColor"];',
     '$mod.k = 1;',
     '$mod.k = 1;',
+    '']));
+end;
+
+procedure TTestModule.TestRTTI_Currency;
+begin
+  WithTypeInfo:=true;
+  StartProgram(true,[supTypeInfo]);
+  Add([
+  '{$modeswitch externalclass}',
+  'type',
+  '  TCoin = type currency;',
+  '  TCoins = array of currency;',
+  '  TCounts = array of nativeint;',
+  'var',
+  '  p: TTypeInfo;',
+  'begin',
+  '  p:=typeinfo(currency);',
+  '  p:=typeinfo(TCoin);',
+  '  p:=typeinfo(nativeint);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRTTI_Currency',
+    LinesToStr([ // statements
+    'this.$rtti.$inherited("TCoin", rtl.currency, {});',
+    'this.$rtti.$DynArray("TCoins", {',
+    '  eltype: rtl.currency',
+    '});',
+    'this.$rtti.$DynArray("TCounts", {',
+    '  eltype: rtl.nativeint',
+    '});',
+    'this.p = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.p = rtl.currency;',
+    '$mod.p = $mod.$rtti["TCoin"];',
+    '$mod.p = rtl.nativeint;',
     '']));
 end;
 

@@ -32765,7 +32765,6 @@ begin
       case bt of
       btWideChar: bt:=btChar;
       btUnicodeString: bt:=btString;
-      btCurrency: bt:=btIntDouble;
       end;
 
       case bt of
@@ -32773,6 +32772,7 @@ begin
       btSmallInt,btWord,
       btLongint,btLongWord,
       btIntDouble,btUIntDouble,
+      btCurrency,
       btString,btChar,
       btDouble,
       btBoolean,
