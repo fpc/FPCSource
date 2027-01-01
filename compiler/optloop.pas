@@ -45,7 +45,7 @@ unit optloop;
       cpuinfo,
 {$endif i386}
       verbose,
-      symbase,symconst,symdef,symsym,symtype,
+      symbase,symconst,symdef,symsym,symtable,symtype,
       defutil,defcmp,
       nutils,
       nadd,nbas,nflw,ncon,ninl,ncal,nld,nmem,ncnv,
@@ -799,7 +799,11 @@ unit optloop;
 
         { Record promotion }
         if (n.nodetype=whilerepeatn) and
-          not (nf_internal in n.flags) then
+          not (nf_internal in n.flags) and
+          { the fields are loaded before the loop and written back behind it, so
+            it may not be entered or left in another way. Break ends in front of
+            the write back, and nobody reads the record after exit }
+          (current_procinfo.flags*[pi_uses_exceptions,pi_has_label]=[]) then
           begin
             if foreachnodestatic(pm_postprocess,n,@discount_temprefs,@record_limit) and
               (record_limit<=0) then
@@ -826,6 +830,11 @@ unit optloop;
                           begin
                             { TODO: Support unions in a limited fashion later }
                             if df_union in TRecordDef(TAbstractVarSym(CurrentSym).vardef).defoptions then
+                              Continue;
+
+                            { A Finalize operator reads the record after exit or
+                              an exception }
+                            if mop_finalize in TRecordSymtable(TRecordDef(TAbstractVarSym(CurrentSym).vardef).symtable).managementoperators then
                               Continue;
 
                             { Ignore records with only a single field, but
