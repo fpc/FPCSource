@@ -657,6 +657,7 @@ type
     Procedure TestProcOverloadDelphiOverrideOne;
     Procedure TestProcOverloadDelphiCallInOverload;
     Procedure TestProcOverloadDelphiCallInherited;
+    Procedure TestProcOverloadDelphiIndexed;
     Procedure TestProcOverloadDelphiPointerClass;
     Procedure TestProcDuplicate;
     Procedure TestNestedProc;
@@ -11105,6 +11106,38 @@ begin
   'begin',
   '  AValue:={@a}GetValue;',
   '  GetValue:={@a}GetValue+1;',
+  'end;',
+  'begin']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestProcOverloadDelphiIndexed;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TRec = record X: longint; end;',
+  '  TRecs = array of TRec;',
+  '  TObject = class end;',
+  '  TBird = class',
+  '    function {#a}GetRecs: TRecs; overload;',
+  '    function {#b}GetRecs(Id: longint): TRecs; overload;',
+  '  end;',
+  'function TBird.GetRecs: TRecs;',
+  'begin',
+  'end;',
+  'function TBird.GetRecs(Id: longint): TRecs;',
+  'begin',
+  '  GetRecs[0].X:=3;',
+  '  Id:={@a}GetRecs[1].X;',
+  'end;',
+  'function {#c}Glob: TRecs; overload;',
+  'begin',
+  'end;',
+  'function {#d}Glob(Id: longint): TRecs; overload;',
+  'begin',
+  '  Id:={@c}Glob[2].X;',
   'end;',
   'begin']);
   ParseProgram;

@@ -1930,25 +1930,21 @@ var
   ResolvedEl: TPasResolverResult;
   EnclFunc: TPasFunction;
 
-  function FindEnclosingFuncNamed(El: TPasElement; const aFuncName: String;
-    out Found: TPasFunction): boolean;
-  // The function being compiled around El, when it has aFuncName. Used to
-  // recover from FindFirstEl picking the wrong same-named overload.
+  function IsAssigned(Expr: TPasExpr): boolean;
+  // True for the left side of an assignment, including Expr[] := and Expr.Field :=
   var
     P: TPasElement;
   begin
-    Found:=nil;
-    P:=El;
-    while P<>nil do
+    P:=Expr.Parent;
+    while ((P is TParamsExpr) and (TParamsExpr(P).Value=Expr))
+        or ((P is TBinaryExpr) and (TBinaryExpr(P).OpCode=eopSubIdent)
+          and (TBinaryExpr(P).left=Expr))
+        or ((P is TUnaryExpr) and (TUnaryExpr(P).OpCode=eopDeref)) do
       begin
-      if (P is TPasFunction) and SameText(TPasFunction(P).Name,aFuncName) then
-        begin
-        Found:=TPasFunction(P);
-        exit(true);
-        end;
-      P:=P.Parent;
+      Expr:=TPasExpr(P);
+      P:=Expr.Parent;
       end;
-    Result:=false;
+    Result:=(P is TPasImplAssign) and (TPasImplAssign(P).Left=Expr);
   end;
 
 begin
@@ -1976,17 +1972,24 @@ begin
     ImplProc:=ProcScope.ImplProc;
     if ImplProc=nil then
       ImplProc:=Proc;
+    EnclFunc:=nil;
+    if (Proc.ProcType is TPasFunctionType) and (Ref.WithExprScope=nil)
+        and IsSelfRefCandidate(NameExpr) and IsSelfRefCandidate(Params) then
+      EnclFunc:=EnclosingFunctionNamed(Params,Proc.Name);
     if (Proc.ProcType is TPasFunctionType) and Params.HasParent(ImplProc) then
       // "FuncA[i]" (read, write or by-reference) within FuncA's own body -> the
       // function name denotes its Result variable, so index Result. FPC allows this
       // for any access (tspace: `space[0]:=` and `FillChar(Space[1],..)`).
       Ref.Declaration:=TPasFunctionType(Proc.ProcType).ResultEl
-    else if (Proc.ProcType is TPasFunctionType)
-        and FindEnclosingFuncNamed(Params,Proc.Name,EnclFunc) then
+    else if (EnclFunc<>nil)
+        and (ProcNeedsParams(Proc.ProcType)
+          or not (msDelphi in GetElModeSwitches(Params))
+          or IsAssigned(Params)) then
       // Overloaded case: FindFirstEl may have picked a same-named overload whose
       // body does NOT enclose Params, so HasParent fails. Walk out to the function
       // actually being compiled and index ITS Result — rtl/linux/termio.pp writes
       // `ttyname[0]:=...` inside TTYname(Handle) while TTYname(var Text) also exists.
+      // In mode Delphi reading Name[i] calls the parameterless overload.
       Ref.Declaration:=GetFuncResultEl(EnclFunc)
     else if ProcNeedsParams(Proc.ProcType) then
       // A non-self-reference procedure that needs arguments cannot be indexed.

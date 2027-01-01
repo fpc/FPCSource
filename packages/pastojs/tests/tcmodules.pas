@@ -670,6 +670,8 @@ type
     Procedure TestClass_OverloadDelphiOverride;
     Procedure TestClass_OverloadFuncNameIsResult;
     Procedure TestClass_OverloadFuncNameDelphi;
+    Procedure TestClass_OverloadFuncNameIndexed;
+    Procedure TestClass_OverloadFuncNameIndexedDelphi;
     Procedure TestClass_ReintroduceVarDelphi;
     Procedure TestClass_ReintroducedVar;
     Procedure TestClass_RaiseDescendant;
@@ -20378,6 +20380,120 @@ begin
     '    Id = this.Num();',
     '    if (this.Num() === 2) ;',
     '    Result = this.Num();',
+    '    return Result;',
+    '  };',
+    '});',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClass_OverloadFuncNameIndexed;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  'type',
+  '  TInts = array of longint;',
+  '  TObject = class',
+  '    function GetInts: TInts; overload;',
+  '    function GetInts(Id: longint): TInts; overload;',
+  '  end;',
+  'function TObject.GetInts: TInts;',
+  'begin',
+  'end;',
+  'function TObject.GetInts(Id: longint): TInts;',
+  '  procedure Sub;',
+  '  begin',
+  '    Id:=GetInts[1];',
+  '  end;',
+  'begin',
+  '  GetInts[2]:=Id;',
+  '  Id:=GetInts[3];',
+  '  Id:=GetInts()[4];',
+  '  Id:=Self.GetInts[5];',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClass_OverloadFuncNameIndexed',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.GetInts = function () {',
+    '    var Result = [];',
+    '    return Result;',
+    '  };',
+    '  this.GetInts$1 = function (Id) {',
+    '    var $Self = this;',
+    '    var Result = [];',
+    '    function Sub() {',
+    '      Id = Result[1];',
+    '    };',
+    '    Result[2] = Id;',
+    '    Id = Result[3];',
+    '    Id = this.GetInts()[4];',
+    '    Id = $Self.GetInts()[5];',
+    '    return Result;',
+    '  };',
+    '});',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClass_OverloadFuncNameIndexedDelphi;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TInts = array of longint;',
+  '  TObject = class',
+  '    function GetInts: TInts; overload;',
+  '    function GetInts(Id: longint): TInts; overload;',
+  '  end;',
+  'function TObject.GetInts: TInts;',
+  'begin',
+  'end;',
+  'function TObject.GetInts(Id: longint): TInts;',
+  '  procedure Sub;',
+  '  begin',
+  '    Id:=GetInts[1];',
+  '  end;',
+  'begin',
+  '  GetInts[2]:=Id;',
+  '  Id:=GetInts[3];',
+  '  Id:=GetInts()[4];',
+  '  Id:=Self.GetInts[5];',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClass_OverloadFuncNameIndexedDelphi',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.GetInts = function () {',
+    '    var Result = [];',
+    '    return Result;',
+    '  };',
+    '  this.GetInts$1 = function (Id) {',
+    '    var $Self = this;',
+    '    var Result = [];',
+    '    function Sub() {',
+    '      Id = $Self.GetInts()[1];',
+    '    };',
+    '    Result[2] = Id;',
+    '    Id = this.GetInts()[3];',
+    '    Id = this.GetInts()[4];',
+    '    Id = $Self.GetInts()[5];',
     '    return Result;',
     '  };',
     '});',
