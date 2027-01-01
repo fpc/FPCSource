@@ -130,6 +130,7 @@ interface
          ,addr_lo8_gs
          ,addr_hi8
          ,addr_hi8_gs
+         ,addr_hh8
          {$ENDIF}
          {$IFDEF Z80}
          ,addr_lo8

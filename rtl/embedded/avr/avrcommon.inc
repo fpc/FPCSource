@@ -58,20 +58,30 @@
     {$else CPUAVR_16_REGS}
         ldi ZH,hi8(_etext)
     {$endif CPUAVR_16_REGS}
+    {$ifdef CPUAVR_HAS_ELPMX}
+        // Third byte of the address for elpm
+        ldi r16,hh8(_etext)
+        out 0x3b,r16
+    {$endif CPUAVR_HAS_ELPMX}
 
         rjmp .LCopyDataLoopEntry
       .LCopyDataLoop:
-    {$ifdef CPUAVR_16_REGS}
+    {$if defined(CPUAVR_16_REGS)}
         ld r16, Z+
-    {$else CPUAVR_16_REGS}
+    {$elseif defined(CPUAVR_HAS_ELPMX)}
+        elpm r16, Z+
+    {$else}
         lpm r16, Z+
-    {$endif CPUAVR_16_REGS}
+    {$endif}
         st X+, r16
 
       .LCopyDataLoopEntry:
         cpi XL, lo8(_edata)
         cpc XH, YH
         brne .LCopyDataLoop
+    {$ifdef CPUAVR_HAS_ELPMX}
+        out 0x3b,r1
+    {$endif CPUAVR_HAS_ELPMX}
 
         // Zero .bss section
         ldi XL,lo8(_bss_start)

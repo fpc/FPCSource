@@ -70,6 +70,9 @@ unit avrsim;
         ldi ZH,hi8(_etext)+(0x40) // program memory mapped to $4000 in data space
 {$else CPUAVR_16_REGS}
         ldi ZH,hi8(_etext)
+        // Third byte of the address for elpm
+        ldi r16,hh8(_etext)
+        out 0x3b,r16
 {$endif CPUAVR_16_REGS}
 
         rjmp .LCopyDataLoopEntry
@@ -77,7 +80,7 @@ unit avrsim;
 {$ifdef CPUAVR_16_REGS}
         ld r16, Z+
 {$else CPUAVR_16_REGS}
-        lpm r16, Z+
+        elpm r16, Z+
 {$endif CPUAVR_16_REGS}
         st X+, r16
 
@@ -85,6 +88,9 @@ unit avrsim;
         cpi XL, lo8(_edata)
         cpc XH, YH
         brne .LCopyDataLoop
+{$ifndef CPUAVR_16_REGS}
+        out 0x3b,r1
+{$endif CPUAVR_16_REGS}
 
         // Zero .bss section
         ldi XL,lo8(_bss_start)

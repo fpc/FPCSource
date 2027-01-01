@@ -389,13 +389,15 @@ Unit raavrgas;
 
           AS_ID: { A constant expression, or a Variable ref.  }
             Begin
-              if (actasmpattern='LO8') or (actasmpattern='HI8') then
+              if (actasmpattern='LO8') or (actasmpattern='HI8') or (actasmpattern='HH8') then
                 begin
-                  { Low or High part of a constant (or constant
+                  { Low, High or third byte of a constant (or constant
                     memory location) }
                   oper.InitRef;
                   if actasmpattern='LO8' then
                     oper.opr.ref.refaddr:=addr_lo8
+                  else if actasmpattern='HH8' then
+                    oper.opr.ref.refaddr:=addr_hh8
                   else
                     oper.opr.ref.refaddr:=addr_hi8;
                   Consume(actasmtoken);

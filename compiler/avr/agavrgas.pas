@@ -135,6 +135,8 @@ unit agavrgas;
                       s:='hi8('+s+')';
                     addr_hi8_gs:
                       s:='hi8(gs('+s+'))';
+                    addr_hh8:
+                      s:='hh8('+s+')';
                     addr_lo8:
                       s:='lo8('+s+')';
                     addr_lo8_gs:
