@@ -1,3 +1,6 @@
+{ %PUNIT }
+{ %TARGET=linux,freebsd,openbsd,netbsd,dragonfly,darwin,solaris,haiku,aix,android,win32,win64 }
+{ Unit tests of fcl-base }
 program testfclbase;
 
 {$mode objfpc}{$H+}
@@ -6,6 +9,7 @@ uses
   {$ifdef unix}
   cthreads,
   {$ENDIf}
+  resstrfinal, // finalized after gettext and sysutils
   punit,
   utcbasenenc,
   utcascii85,

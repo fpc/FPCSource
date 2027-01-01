@@ -38,6 +38,16 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="UTCCocoaConstants"/>
       </Unit>
+      <Unit>
+        <Filename Value="utcobjcclasses.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="UTCObjCClasses"/>
+      </Unit>
+      <Unit>
+        <Filename Value="objccontroller.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="ObjCController"/>
+      </Unit>
     </Units>
   </ProjectOptions>
   <CompilerOptions>

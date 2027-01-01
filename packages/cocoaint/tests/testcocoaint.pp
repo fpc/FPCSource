@@ -7,7 +7,7 @@ program testcocoaint;
 {$mode objfpc}{$H+}
 
 uses
-  consoletestrunner, utccocoaconstants;
+  consoletestrunner, utccocoaconstants, utcobjcclasses;
 
 var
   Application: TTestRunner;

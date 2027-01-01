@@ -2627,14 +2627,12 @@ LOGEXT=.testlog .tbslog .tbflog .webtbslog .webtbflog
 TESTUNITDIRS=system dos crt objects strings sysutils math sharemem strutils matrix lineinfo ucomplex fpwidestring cpu fmtbcd windows classes character dateutil fpcunit softfpu variants sortbase sortalgs linux unixutil types nullable convutils fgl
 TESTDIRECTDIRS=../rtl/tests
 TESTSUBDIRS=cg cg/variants cg/cdecl cpu8/avr cpu16 cpu16/i8086 library opt wasm $(addprefix units/,$(TESTUNITDIRS))
-TESTPACKAGESDIRS=cocoaint fcl-base fcl-xml rtl-extra rtl-unicode univint webtbs win-base unzip zlib
-TESTPACKAGESUBDIRS=$(addprefix packages/,$(TESTPACKAGESDIRS))
-TESTPACKAGESDIRECTDIRS=rtl-objpas rtl-extra rtl-generics hash regexpr fcl-registry fcl-passrc fcl-json fcl-image fcl-yaml pastojs fcl-process libtar paszlib bzip2 chm sqlite ibase winunits-base graph cocoaint
+TESTPACKAGESDIRECTDIRS=rtl-objpas rtl-extra rtl-generics hash regexpr fcl-registry fcl-passrc fcl-json fcl-image fcl-yaml pastojs fcl-process libtar paszlib bzip2 chm sqlite ibase winunits-base graph cocoaint fcl-base rtl-unicode univint unzip zlib
 TESTPACKAGESDIRECTSUBDIRS=$(addprefix ../packages/,$(addsuffix /tests,$(TESTPACKAGESDIRECTDIRS)))
 ifdef QUICKTEST
 export QUICKTEST
 else
-override TESTSUBDIRS+=$(TESTPACKAGESUBDIRS) alglib
+override TESTSUBDIRS+=alglib
 override TESTDIRECTDIRS+=$(TESTPACKAGESDIRECTSUBDIRS)
 endif
 ifndef CHUNKSIZE

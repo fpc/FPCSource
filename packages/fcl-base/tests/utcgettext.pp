@@ -6,7 +6,7 @@ unit utcGetText;
 interface
 
 uses
-  Classes, SysUtils, Types, GetText, punit;
+  Classes, SysUtils, Types, GetText, resstrfinal, punit;
 
 // Registers the GetText suite
 procedure RegisterTests;
@@ -383,6 +383,7 @@ begin
   TranslateResourceStrings(TempDir+'test.%s.mo',['de_AT','de']);
   AssertEquals('Country file overrides the language file','Servus',rsHello);
   AssertEquals('Language file fills strings missing in the country file','Tschuess',rsBye);
+  AssertEquals('Untranslated string of another unit keeps its value','Checked in finalization',rsFinal);
   AssertEquals('No translation errors',0,ErrorCount);
   ResetTranslations;
 end;

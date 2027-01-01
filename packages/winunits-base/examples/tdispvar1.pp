@@ -1,8 +1,4 @@
-{ %TARGET=win32,win64 }
-{ %NOTE=This test requires an installed OpenOffice }
-{ %INTERACTIVE }
-{ This test does create Open Office crashes.
-  So we restrict it to interactive mode }
+{ Creates an OpenOffice document through late-bound calls, requires an installed OpenOffice }
 program ttt;
 
 {$ifdef fpc}

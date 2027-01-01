@@ -68,6 +68,11 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="UTCAutoIntf"/>
       </Unit>
+      <Unit>
+        <Filename Value="utcwinimports.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="UTCWinImports"/>
+      </Unit>
     </Units>
   </ProjectOptions>
   <CompilerOptions>

@@ -291,7 +291,7 @@ var
   Stream: TStream;
 begin
   Stream := nil;
-  Filename := ExpandFileName('~/66E9541B9C0D482BBDB98D911E6E3415.tst');
+  Filename := ExpandFileName('66E9541B9C0D482BBDB98D911E6E3415.tst');
   try
     Stream := TBufferedFileStream.Create(Filename, fmCreate);
     Stream.Size := 1024;
@@ -338,8 +338,8 @@ begin
         exit;
 
   finally
-    DeleteFile(TestFile);
     fs.Free;
+    DeleteFile(TestFile);
   end;
 end;
 
@@ -368,8 +368,8 @@ begin
 
     AssertEquals('Write to empty file succeeded',val,readval);
   finally
-    DeleteFile(TestFile);
     fs.Free;
+    DeleteFile(TestFile);
   end;
 
 end;

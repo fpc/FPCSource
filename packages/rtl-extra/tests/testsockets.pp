@@ -1,17 +1,17 @@
 { %PUNIT }
 { %TARGET=linux,freebsd,openbsd,netbsd,dragonfly,darwin,solaris }
 { Unit tests of Sockets: the socket address records, and connections
-  with fpAccept and fpAccept4. }
+  with fpAccept and fpAccept4. On Linux also the control messages of UnixSockets. }
 program testsockets;
 
 {$mode objfpc}{$H+}
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.PUnit, UnixApi.Base, System.Net.Sockets;
+  System.PUnit, UnixApi.Base, System.Net.Sockets{$IFDEF LINUX}, UnixApi.Sockets{$ENDIF};
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  punit, BaseUnix, Sockets;
+  punit, BaseUnix, Sockets{$IFDEF LINUX}, UnixSockets{$ENDIF};
 {$ENDIF FPC_DOTTEDUNITS}
 
 
@@ -149,6 +149,136 @@ end;
 {$ENDIF}
 
 
+{$IFDEF LINUX}
+// Checks CMSG_FIRSTHDR, CMSG_NXTHDR and CMSG_DATA on a hand-built control buffer
+Function TestControlBuffer : TTestString;
+
+var
+  lBuf: array[0..255] of Byte;
+  lMsg: msghdr;
+  lFirst, lSecond: Pcmsghdr;
+
+begin
+  Result:='';
+  FillChar(lBuf,SizeOf(lBuf),0);
+  FillChar(lMsg,SizeOf(lMsg),0);
+  lMsg.msg_control:=@lBuf;
+  lMsg.msg_controllen:=2*CMSG_SPACE(4);
+  lFirst:=CMSG_FIRSTHDR(@lMsg);
+  AssertEquals('CMSG_FIRSTHDR returns the start of msg_control',Pointer(@lBuf),Pointer(lFirst));
+  lFirst^.cmsg_len:=CMSG_LEN(4);
+  AssertEquals('CMSG_DATA points right after the header',Pointer(PByte(@lBuf)+SizeOf(cmsghdr)),Pointer(CMSG_DATA(lFirst)));
+  lSecond:=CMSG_NXTHDR(@lMsg,lFirst);
+  AssertEquals('CMSG_NXTHDR returns the second header',Pointer(PByte(@lBuf)+CMSG_SPACE(4)),Pointer(lSecond));
+  lSecond^.cmsg_len:=CMSG_LEN(4);
+  AssertNull('CMSG_NXTHDR returns nil after the last header',CMSG_NXTHDR(@lMsg,lSecond));
+  lMsg.msg_controllen:=CMSG_SPACE(4);
+  AssertNull('CMSG_NXTHDR returns nil when no room is left for a next header',CMSG_NXTHDR(@lMsg,lFirst));
+  lMsg.msg_controllen:=2*CMSG_SPACE(4);
+  lFirst^.cmsg_len:=SizeOf(cmsghdr)-1;
+  AssertNull('CMSG_NXTHDR returns nil for a cmsg_len shorter than the header',CMSG_NXTHDR(@lMsg,lFirst));
+  lFirst^.cmsg_len:=2*CMSG_SPACE(4)+1;
+  AssertNull('CMSG_NXTHDR returns nil for a cmsg_len past the buffer end',CMSG_NXTHDR(@lMsg,lFirst));
+  lMsg.msg_controllen:=SizeOf(cmsghdr)-1;
+  AssertNull('CMSG_FIRSTHDR returns nil for a buffer shorter than a header',CMSG_FIRSTHDR(@lMsg));
+end;
+
+
+// Sends a datagram over ::1 and reads the IPV6_PKTINFO and IPV6_HOPLIMIT control messages
+Function TestPacketInfo : TTestString;
+
+const
+  Payload: AnsiString = 'packet info';
+
+type
+  in6_pktinfo = record
+    ipi6_addr: in6_addr;
+    ipi6_ifindex: cuint;
+  end;
+  Pin6_pktinfo = ^in6_pktinfo;
+
+var
+  lRx, lTx, lOne: cint;
+  lAddr, lFrom: TInetSockAddr6;
+  lLen: TSockLen;
+  lData: array[0..63] of AnsiChar;
+  lControl: array[0..255] of Byte;
+  lIov: iovec;
+  lMsg: msghdr;
+  lCmsg: Pcmsghdr;
+  lCount: Integer;
+  lPktInfo, lHopLimit: Boolean;
+  lInfo: Pin6_pktinfo;
+
+begin
+  Result:='';
+  lRx:=fpSocket(AF_INET6,SOCK_DGRAM,0);
+  if lRx<0 then
+    begin
+    Ignore('IPv6 sockets not available');
+    Exit;
+    end;
+  FillChar(lAddr,SizeOf(lAddr),0);
+  lAddr.sin6_family:=AF_INET6;
+  lAddr.sin6_addr.u6_addr8[15]:=1;
+  if fpBind(lRx,@lAddr,SizeOf(lAddr))<>0 then
+    begin
+    CloseSocket(lRx);
+    Ignore('Cannot bind to ::1');
+    Exit;
+    end;
+  lLen:=SizeOf(lAddr);
+  AssertEquals('fpGetSockName',0,fpGetSockName(lRx,@lAddr,@lLen));
+  lOne:=1;
+  AssertEquals('fpSetSockOpt IPV6_RECVPKTINFO',0,fpSetSockOpt(lRx,IPPROTO_IPV6,IPV6_RECVPKTINFO,@lOne,SizeOf(lOne)));
+  AssertEquals('fpSetSockOpt IPV6_RECVHOPLIMIT',0,fpSetSockOpt(lRx,IPPROTO_IPV6,IPV6_RECVHOPLIMIT,@lOne,SizeOf(lOne)));
+  lTx:=fpSocket(AF_INET6,SOCK_DGRAM,0);
+  AssertEquals('fpSendTo ::1',Int64(Length(Payload)),
+    Int64(fpSendTo(lTx,PAnsiChar(Payload),Length(Payload),0,@lAddr,SizeOf(lAddr))));
+  FillChar(lData,SizeOf(lData),0);
+  FillChar(lControl,SizeOf(lControl),0);
+  lIov.iov_base:=@lData;
+  lIov.iov_len:=SizeOf(lData);
+  FillChar(lMsg,SizeOf(lMsg),0);
+  lMsg.msg_name:=@lFrom;
+  lMsg.msg_namelen:=SizeOf(lFrom);
+  lMsg.msg_iov:=@lIov;
+  lMsg.msg_iovlen:=1;
+  lMsg.msg_control:=@lControl;
+  lMsg.msg_controllen:=SizeOf(lControl);
+  AssertEquals('recvmsg returns the datagram length',Int64(Length(Payload)),Int64(recvmsg(lRx,@lMsg,0)));
+  AssertTrue('recvmsg returns the payload',AnsiString(PAnsiChar(@lData))=Payload);
+  lCount:=0;
+  lPktInfo:=False;
+  lHopLimit:=False;
+  lCmsg:=CMSG_FIRSTHDR(@lMsg);
+  while lCmsg<>nil do
+    begin
+    Inc(lCount);
+    if (lCmsg^.cmsg_level=IPPROTO_IPV6) and (lCmsg^.cmsg_type=IPV6_PKTINFO) then
+      begin
+      lPktInfo:=True;
+      lInfo:=Pin6_pktinfo(CMSG_DATA(lCmsg));
+      AssertTrue('IPV6_PKTINFO destination is ::1',
+        (lInfo^.ipi6_addr.u6_addr8[15]=1) and (lInfo^.ipi6_addr.u6_addr32[0]=0));
+      AssertTrue('IPV6_PKTINFO has an interface index',lInfo^.ipi6_ifindex>0);
+      end
+    else if (lCmsg^.cmsg_level=IPPROTO_IPV6) and (lCmsg^.cmsg_type=IPV6_HOPLIMIT) then
+      begin
+      lHopLimit:=True;
+      AssertTrue('IPV6_HOPLIMIT is positive',Pcint(CMSG_DATA(lCmsg))^>0);
+      end;
+    lCmsg:=CMSG_NXTHDR(@lMsg,lCmsg);
+    end;
+  AssertTrue('IPV6_PKTINFO control message received',lPktInfo);
+  AssertTrue('IPV6_HOPLIMIT control message received',lHopLimit);
+  AssertEquals('Control messages walked with CMSG_NXTHDR',2,lCount);
+  CloseSocket(lTx);
+  CloseSocket(lRx);
+end;
+{$ENDIF}
+
+
 var
   Suite : PSuite;
 
@@ -158,6 +288,11 @@ begin
   AddTest('Connect',@TestConnect,Suite);
 {$IFNDEF DARWIN}
   AddTest('Accept4',@TestAccept4,Suite);
+{$ENDIF}
+{$IFDEF LINUX}
+  Suite:=AddSuite('UnixSockets');
+  AddTest('ControlBuffer',@TestControlBuffer,Suite);
+  AddTest('PacketInfo',@TestPacketInfo,Suite);
 {$ENDIF}
   StopOnFailure:=True;
   RunAllSysTests;

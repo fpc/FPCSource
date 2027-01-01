@@ -53,9 +53,9 @@ webtbs...........Tests for web-bug-database bugs (should compile/run)
 webtbf...........Tests for web-bug-database bugs (should not compile/run)
                    Digits in filename refer to bug database entry
 test.............Test suites for different aspects of the compiler/rtl etc
-test/packages....Tests depending on packages. The tests are sorted by package
-                 though this is not mandatory because tests can depend on
-                 multiple packages
+../packages/<package>/tests
+.................Unit tests of the packages, based on fpcunit or punit. The
+                 packages are listed in TESTPACKAGESDIRECTDIRS in Makefile.fpc
 tbs..............Tests for other bugs, added by the fpc core team
                    (success in compilation) Digits in filename is a serial no
 tbf..............Tests for other bugs, added by the fpc core team
