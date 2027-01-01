@@ -758,6 +758,7 @@ function TestBuiltins_TestFunctionbooltostr: TTestString;
 begin
   Result := '';
   AssertExpression('booltostr(True)','True');
+  AssertExpression('booltostr(False)','False');
 end;
 
 function TestBuiltins_TestFunctionstrtobool: TTestString;

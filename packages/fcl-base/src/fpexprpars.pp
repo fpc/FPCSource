@@ -4569,7 +4569,7 @@ end;
 Procedure BuiltInBoolToStr(Var Result : TFPExpressionResult; Const Args : TExprParameterArray);
 
 begin
-  Result.resString:=BoolToStr(Args[0].resBoolean);
+  Result.resString:=BoolToStr(Args[0].resBoolean,True);
 end;
 
 Procedure BuiltInStrToBool(Var Result : TFPExpressionResult; Const Args : TExprParameterArray);
