@@ -498,6 +498,7 @@ type
     Procedure TestLogicalOperators;
     Procedure TestBitwiseOperators;
     Procedure TestBitwiseOperatorsLongword;
+    Procedure TestBitwiseOperatorsLongwordLongint;
     Procedure TestBitwiseOperatorsLongwordConst;
     Procedure TestFunctionInt;
     Procedure TestFunctionString;
@@ -4380,9 +4381,105 @@ begin
     '$mod.c = rtl.lw($mod.a >>> 24);',
     '$mod.c = rtl.lw($mod.a >>> $mod.b);',
     '$mod.c = rtl.lw(rtl.lw($mod.b & $mod.c) | rtl.lw($mod.a & $mod.b));',
-    '$mod.c = $mod.i & $mod.a;',
-    '$mod.c = $mod.i | $mod.a;',
-    '$mod.c = $mod.i ^ $mod.a;',
+    '$mod.c = rtl.lw($mod.i & $mod.a);',
+    '$mod.c = rtl.lw($mod.i | $mod.a);',
+    '$mod.c = rtl.lw($mod.i ^ $mod.a);',
+    '']));
+end;
+
+procedure TTestModule.TestBitwiseOperatorsLongwordLongint;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TBird = record',
+  '    i: longint;',
+  '  end;',
+  'procedure RunInt(a: longint);',
+  'begin',
+  'end;',
+  'procedure RunWord(a: longword);',
+  'begin',
+  'end;',
+  'procedure RunNative(a: nativeint);',
+  'begin',
+  'end;',
+  'var',
+  '  w: longword;',
+  '  i: longint;',
+  '  n: nativeint;',
+  '  r: TBird;',
+  'function GetInt: longint;',
+  'begin',
+  '  exit(w xor i);',
+  'end;',
+  'function GetNative: nativeint;',
+  'begin',
+  '  exit(w xor i);',
+  'end;',
+  'begin',
+  '  i:=i xor w;',
+  '  i:=w and i;',
+  '  r.i:=w or i;',
+  '  w:=i or w;',
+  '  n:=w or i;',
+  '  n:=i xor w;',
+  '  n:=w and i;',
+  '  RunInt(w or i);',
+  '  RunWord(w or i);',
+  '  RunNative(w or i);',
+  '  if (w or i)>0 then ;',
+  '  i:=(i and w) or (i xor w);',
+  '  i:=not (i xor w);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestBitwiseOperatorsLongwordLongint',
+    LinesToStr([ // statements
+    'rtl.recNewT(this,"TBird",function () {',
+    '  this.i = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.i === b.i;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.i = s.i;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.RunInt = function (a) {',
+    '};',
+    'this.RunWord = function (a) {',
+    '};',
+    'this.RunNative = function (a) {',
+    '};',
+    'this.w = 0;',
+    'this.i = 0;',
+    'this.n = 0;',
+    'this.r = this.TBird.$new();',
+    'this.GetInt = function () {',
+    '  var Result = 0;',
+    '  return $mod.w ^ $mod.i;',
+    '  return Result;',
+    '};',
+    'this.GetNative = function () {',
+    '  var Result = 0;',
+    '  return rtl.xor($mod.w,$mod.i);',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.i = $mod.i ^ $mod.w;',
+    '$mod.i = $mod.w & $mod.i;',
+    '$mod.r.i = $mod.w | $mod.i;',
+    '$mod.w = rtl.lw($mod.i | $mod.w);',
+    '$mod.n = rtl.or($mod.w,$mod.i);',
+    '$mod.n = rtl.xor($mod.i,$mod.w);',
+    '$mod.n = rtl.lw($mod.w & $mod.i);',
+    '$mod.RunInt($mod.w | $mod.i);',
+    '$mod.RunWord(rtl.lw($mod.w | $mod.i));',
+    '$mod.RunNative(rtl.or($mod.w,$mod.i));',
+    'if (rtl.or($mod.w,$mod.i) > 0) ;',
+    '$mod.i = ($mod.i & $mod.w) | ($mod.i ^ $mod.w);',
+    '$mod.i = -1 - ($mod.i ^ $mod.w);',
     '']));
 end;
 

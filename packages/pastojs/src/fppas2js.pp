@@ -11405,20 +11405,113 @@ Var
     ReleaseEvalValue(Value);
   end;
 
+  function HasLongwordAndLongintVar: boolean;
+  // true if one operand is a longword and the other a longint, neither constant
+  begin
+    Result:=(((LeftResolved.BaseType=btLongWord) and (RightResolved.BaseType=btLongint))
+          or ((LeftResolved.BaseType=btLongint) and (RightResolved.BaseType=btLongWord)))
+        and not HasLongwordAndConst(true) and not HasLongwordAndConst(false);
+  end;
+
+  function GetTargetBaseType: TResolverBaseType;
+  // the type of the variable, argument or function result, in which El is stored
+  // directly or via and, or, xor, not, without range checks, otherwise btNone
+  var
+    aResolver: TPas2JSResolver;
+    TargetResolved: TPasResolverResult;
+    Target, Decl: TPasElement;
+    Params: TParamsExpr;
+    Expr: TPasExpr;
+    Args: TFPList;
+    i: Integer;
+  begin
+    Result:=btNone;
+    if bsRangeChecks in AContext.ScannerBoolSwitches then exit;
+    aResolver:=AContext.Resolver;
+    Target:=nil;
+    Expr:=El;
+    while ((Expr.Parent is TBinaryExpr) or (Expr.Parent is TUnaryExpr))
+        and (TPasExpr(Expr.Parent).OpCode in [eopAnd,eopOr,eopXor,eopNot]) do
+      Expr:=TPasExpr(Expr.Parent);
+    if Expr.Parent is TPasImplAssign then
+      begin
+      if (TPasImplAssign(Expr.Parent).Right=Expr)
+          and (TPasImplAssign(Expr.Parent).Kind=akDefault) then
+        Target:=TPasImplAssign(Expr.Parent).Left;
+      end
+    else if (Expr.Parent is TParamsExpr) and (TParamsExpr(Expr.Parent).Kind=pekFuncParams) then
+      begin
+      Params:=TParamsExpr(Expr.Parent);
+      if aResolver.GetParamsValueRef(Params)=nil then exit;
+      Decl:=aResolver.GetParamsValueRef(Params).Declaration;
+      if Decl is TPasProcedure then
+        begin
+        Args:=TPasProcedure(Decl).ProcType.Args;
+        for i:=0 to length(Params.Params)-1 do
+          if (Params.Params[i]=Expr) and (i<Args.Count) then
+            Target:=TPasArgument(Args[i]);
+        end
+      else if (Decl.CustomData is TResElDataBuiltInProc)
+          and (TResElDataBuiltInProc(Decl.CustomData).BuiltIn=bfExit) then
+        begin
+        // exit(Expr)
+        Target:=Expr;
+        while (Target<>nil) and not (Target is TPasProcedure) do
+          Target:=Target.Parent;
+        if (Target=nil) or not (TPasProcedure(Target).ProcType is TPasFunctionType) then exit;
+        Target:=TPasFunctionType(TPasProcedure(Target).ProcType).ResultEl;
+        end;
+      end;
+    if Target=nil then exit;
+    if (Target is TPasArgument) and (TPasArgument(Target).ArgType=nil) then exit;
+    aResolver.ComputeElement(Target,TargetResolved,[rcNoImplicitProc]);
+    Result:=TargetResolved.BaseType;
+  end;
+
+  function Is32BitOperand(Expr: TPasExpr): boolean;
+  // true if Expr has up to 32 bit or consists only of such operands and bitwise operators
+  var
+    ExprResolved: TPasResolverResult;
+  begin
+    if (Expr is TBinaryExpr) and (Expr.OpCode in [eopAnd,eopOr,eopXor]) then
+      exit(Is32BitOperand(TBinaryExpr(Expr).left) and Is32BitOperand(TBinaryExpr(Expr).right));
+    if (Expr is TUnaryExpr) and (Expr.OpCode=eopNot) then
+      exit(Is32BitOperand(TUnaryExpr(Expr).Operand));
+    AContext.Resolver.ComputeElement(Expr,ExprResolved,[]);
+    Result:=ExprResolved.BaseType in [btByte,btShortInt,btWord,btSmallInt,btLongWord,btLongint];
+  end;
+
+  function IsNested32BitOp: boolean;
+  // true if an operand is a nested bitwise operation and the result is stored in 32 bit
+  begin
+    Result:=((LeftResolved.BaseType in [btIntDouble,btUIntDouble])
+          or (RightResolved.BaseType in [btIntDouble,btUIntDouble]))
+        and (GetTargetBaseType in [btLongWord,btLongint])
+        and Is32BitOperand(El.left) and Is32BitOperand(El.right);
+  end;
+
   function BitwiseOpNeedLongwordFix: boolean;
   begin
     // Note: "longword and nonnegative-longint" is never negative
     Result:=((LeftResolved.BaseType=btLongWord) and (RightResolved.BaseType<=btLongWord))
         or ((RightResolved.BaseType=btLongWord) and (LeftResolved.BaseType<=btLongWord))
-        or HasLongwordAndConst(El.OpCode=eopAnd);
+        or HasLongwordAndConst(El.OpCode=eopAnd)
+        or (HasLongwordAndLongintVar
+          and ((GetTargetBaseType=btLongWord)
+            or ((El.OpCode=eopAnd) and (GetTargetBaseType<>btLongint))))
+        or (IsNested32BitOp and (GetTargetBaseType=btLongWord));
   end;
 
   function BitwiseOrXorNeedNativeInt: boolean;
   // true if the result can be outside of 32 bit
   begin
+    if IsNested32BitOp then
+      exit(false);
     Result:=(LeftResolved.BaseType in [btIntDouble,btUIntDouble])
         or (RightResolved.BaseType in [btIntDouble,btUIntDouble])
-        or HasLongwordAndConst(true);
+        or HasLongwordAndConst(true)
+        or (HasLongwordAndLongintVar
+          and not (GetTargetBaseType in [btLongWord,btLongint]));
   end;
 
   function CreateBitwiseLongwordOp(A, B: TJSElement; C: TJSBinaryClass): TJSElement;
@@ -11595,10 +11688,11 @@ begin
                      or (RightResolved.BaseType in btAllJSInteger));
           if UseBitwiseOp then
             begin
-            if ((LeftResolved.BaseType in [btIntDouble,btUIntDouble])
+            if (((LeftResolved.BaseType in [btIntDouble,btUIntDouble])
                   and not IsNonNegative31Bit(RightResolved,El.right))
                 or ((RightResolved.BaseType in [btIntDouble,btUIntDouble])
-                  and not IsNonNegative31Bit(LeftResolved,El.left)) then
+                  and not IsNonNegative31Bit(LeftResolved,El.left)))
+                and not IsNested32BitOp then
               begin
               Call:=CreateCallExpression(El);
               Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnBitwiseNativeIntAnd)]);
