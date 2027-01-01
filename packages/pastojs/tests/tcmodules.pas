@@ -916,6 +916,7 @@ type
     Procedure TestTypeHelper_Array;
     Procedure TestTypeHelper_EnumType;
     Procedure TestTypeHelper_SetType;
+    Procedure TestTypeHelper_SetTypeAlias;
     Procedure TestTypeHelper_InterfaceType;
     Procedure TestTypeHelper_NestedSelf;
     Procedure TestTypeHelper_IncDecSelf;
@@ -33965,6 +33966,74 @@ begin
     '      this.p.s = v;',
     '    }',
     '}, $mod.TEnum.blue));',
+    '']));
+end;
+
+procedure TTestModule.TestTypeHelper_SetTypeAlias;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch typehelpers}',
+  'type',
+  '  TEnum = (red,blue);',
+  '  TSetOfEnum = set of TEnum;',
+  '  TColors = TSetOfEnum;',
+  '  THelper = type helper for TSetOfEnum',
+  '    procedure DoIt;',
+  '  end;',
+  'procedure THelper.DoIt;',
+  'begin',
+  '  Include(Self,blue);',
+  'end;',
+  'function GetColors: TColors;',
+  'begin',
+  '  Result.DoIt;',
+  'end;',
+  'var',
+  '  c: TColors;',
+  '  a: array of TColors;',
+  'begin',
+  '  c.DoIt;',
+  '  a[1].DoIt;',
+  '  GetColors().DoIt;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestTypeHelper_SetTypeAlias',
+    LinesToStr([ // statements
+    'this.TEnum = {"0": "red", red: 0, "1": "blue", blue: 1};',
+    'rtl.createHelper(this,"THelper",null,function () {',
+    '  this.DoIt = function () {',
+    '    this.set(rtl.includeSet(this.get(),$mod.TEnum.blue));',
+    '  };',
+    '});',
+    'this.GetColors = function () {',
+    '  var Result = {};',
+    '  $mod.THelper.DoIt.call({get: function () {',
+    '      return Result;',
+    '    }, set: function (v) {',
+    '      Result = v;',
+    '    }});',
+    '  return Result;',
+    '};',
+    'this.c = {};',
+    'this.a = [];',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.THelper.DoIt.call({p: $mod, get: function () {',
+    '    return this.p.c;',
+    '  }, set: function (v) {',
+    '    this.p.c = v;',
+    '  }});',
+    '$mod.THelper.DoIt.call({a: 1, p: $mod.a, get: function () {',
+    '    return this.p[this.a];',
+    '  }, set: function (v) {',
+    '    this.p[this.a] = v;',
+    '  }});',
+    '$mod.THelper.DoIt.call({a: $mod.GetColors(), get: function () {',
+    '    return this.a;',
+    '  }, set: function (v) {',
+    '    this.a = v;',
+    '  }});',
     '']));
 end;
 

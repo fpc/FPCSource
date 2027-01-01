@@ -810,7 +810,7 @@ var
   RecordScope: TPasDotClassOrRecordScope;
   LLoTypeEl, LHiTypeEl, DestEl: TPasType;
   DotScope: TPasDotBaseScope;
-  SetType: TPasSetType;
+  SetType: TPasType;
   LitPrim: TPrimitiveExpr;
   LitVal: TResEvalValue;
   LitBt: TResolverBaseType;

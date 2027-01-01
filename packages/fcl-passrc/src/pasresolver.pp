@@ -2902,7 +2902,7 @@ type
     function ParentNeedsExprResult(El: TPasExpr): boolean;
     function GetReference_ConstructorType(Ref: TResolvedReference; Expr: TPasExpr): TPasResolverResult;
     function GetParamsValueRef(Params: TParamsExpr): TResolvedReference;
-    function GetSetType(const ResolvedSet: TPasResolverResult): TPasSetType;
+    function GetSetType(const ResolvedSet: TPasResolverResult): TPasType; // TPasSetType or TPasTypeAliasType
     function GetRecordValuesMembersType(TypeEl: TPasType): TPasMembersType;
     function ObjectHasVMT(TypeEl: TPasType): boolean;
     // True when a string element (s[i]) is a writable l-value whose address can

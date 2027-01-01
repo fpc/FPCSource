@@ -1482,10 +1482,10 @@ begin
 end;
 
 function TPasResolver.GetSetType(const ResolvedSet: TPasResolverResult
-  ): TPasSetType;
+  ): TPasType;
 var
   IdentEl: TPasElement;
-  aType: TPasType;
+  aType, LoType: TPasType;
   C: TClass;
 begin
   Result:=nil;
@@ -1504,20 +1504,28 @@ begin
     else if C.InheritsFrom(TPasProcedure)
         and (TPasProcedure(IdentEl).ProcType is TPasFunctionType) then
       aType:=TPasFunctionType(TPasProcedure(IdentEl).ProcType).ResultEl.ResultType
-    else if C=TPasSetType then
-      exit(TPasSetType(IdentEl))
+    else if C=TPasResultElement then
+      aType:=TPasResultElement(IdentEl).ResultType
+    else if C.InheritsFrom(TPasType) then
+      aType:=TPasType(IdentEl)
     else
       exit;
-    if aType.ClassType=TPasSetType then
-      Result:=TPasSetType(aType);
+    // IdentEl of an array element is the array
+    repeat
+      LoType:=ResolveAliasType(aType);
+      if not (LoType is TPasArrayType) then break;
+      aType:=TPasArrayType(LoType).ElType;
+    until false;
+    if LoType is TPasSetType then
+      Result:=ResolveAliasType(aType,false);
     end
   else if ResolvedSet.BaseType=btContext then
     begin
     if ResolvedSet.LoTypeEl.ClassType=TPasSetType then
       if ResolvedSet.HiTypeEl.ClassType=TPasSetType then
-        Result:=TPasSetType(ResolvedSet.HiTypeEl)
+        Result:=ResolvedSet.HiTypeEl
       else
-        Result:=TPasSetType(ResolvedSet.LoTypeEl);
+        Result:=ResolvedSet.LoTypeEl;
     end;
 end;
 

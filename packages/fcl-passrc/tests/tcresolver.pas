@@ -1380,6 +1380,8 @@ type
     Procedure TestTypeHelper_EnumDotValueFail;
     Procedure TestTypeHelper_EnumHelperDotProcFail;
     Procedure TestTypeHelper_Set;
+    Procedure TestTypeHelper_SetAlias;
+    Procedure TestTypeHelper_SetStrictAliasFail;
     Procedure TestTypeHelper_Enumerator;
     Procedure TestTypeHelper_String;
     Procedure TestTypeHelper_StringOtherUnit;
@@ -26341,6 +26343,102 @@ begin
   //'  [green].Fly', not supported
   '']);
   ParseProgram;
+end;
+
+procedure TTestResolver.TestTypeHelper_SetAlias;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch typehelpers}',
+  'type',
+  '  TEnum = (Red, Green, Blue);',
+  '  TSetOfEnum = set of TEnum;',
+  '  TColors = TSetOfEnum;',
+  '  TAliasColors = TColors;',
+  '  TOwnColors = type TSetOfEnum;',
+  '  THelper = type helper for TColors',
+  '    procedure Fly;',
+  '    class procedure Run; static;',
+  '  end;',
+  '  TOwnHelper = type helper for TOwnColors',
+  '    procedure Swim;',
+  '  end;',
+  '  TColorsArr = array of TColors;',
+  '  TObject = class',
+  '  end;',
+  '  TBird = class',
+  '    FColors: TColors;',
+  '    property Colors: TColors read FColors;',
+  '  end;',
+  'procedure THelper.Fly;',
+  'begin',
+  'end;',
+  'class procedure THelper.Run;',
+  'begin',
+  'end;',
+  'procedure TOwnHelper.Swim;',
+  'begin',
+  'end;',
+  'function GetColors(a: TColors): TAliasColors;',
+  'begin',
+  '  a.Fly;',
+  '  Result.Fly;',
+  'end;',
+  'function GetArr: TColorsArr;',
+  'begin',
+  'end;',
+  'function GetOwn: TOwnColors;',
+  'begin',
+  'end;',
+  'var',
+  '  s: TSetOfEnum;',
+  '  c: TColors;',
+  '  a: TAliasColors;',
+  '  d: TColorsArr;',
+  '  m: array[1..2,boolean] of TSetOfEnum;',
+  '  b: TBird;',
+  '  o: TOwnColors;',
+  '  p: array[1..2] of TOwnColors;',
+  'begin',
+  '  s.Fly;',
+  '  c.Fly;',
+  '  a.Fly;',
+  '  d[0].Fly;',
+  '  m[1,true].Fly;',
+  '  m[1][true].Fly;',
+  '  b.FColors.Fly;',
+  '  b.Colors.Fly;',
+  '  GetColors([]).Fly;',
+  '  GetArr()[0].Fly;',
+  '  TSetOfEnum.Run;',
+  '  TAliasColors.Run;',
+  '  o.Swim;',
+  '  p[1].Swim;',
+  '  GetOwn().Swim;',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestTypeHelper_SetStrictAliasFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch typehelpers}',
+  'type',
+  '  TEnum = (Red, Green, Blue);',
+  '  TSetOfEnum = set of TEnum;',
+  '  TOwnColors = type TSetOfEnum;',
+  '  THelper = type helper for TSetOfEnum',
+  '    procedure Fly;',
+  '  end;',
+  'procedure THelper.Fly;',
+  'begin',
+  'end;',
+  'var o: TOwnColors;',
+  'begin',
+  '  o.Fly;',
+  '']);
+  CheckResolverException('illegal qualifier "." after "o:set of TEnum"',nIllegalQualifierAfter);
 end;
 
 procedure TTestResolver.TestTypeHelper_Enumerator;
