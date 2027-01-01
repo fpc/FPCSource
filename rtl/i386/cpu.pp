@@ -106,6 +106,7 @@ type
         cpuid24_0_ebx : dword;
         AVXSupport,
         AVX512Support,
+        APXSupport,
         LZCNTSupport: boolean;
       end;
 
@@ -266,6 +267,12 @@ type
               { opmask and zmm state enabled? Darwin enables them when they are first used }
               data.AVXSupport{$ifndef darwin} and ((XGETBV(0) and %11100000)=%11100000){$endif};
 
+            data.APXSupport:=
+              { cpuid(1).ecx[27]: XGETBV support, cpuid(7,1).edx[21]: APX support }
+              ((data.cpuid1.ecx and (1 shl 27))<>0) and ((data.cpuid7_1.edx and (1 shl 21))<>0) and
+              { extended general purpose register state enabled? }
+              ((XGETBV(0) and (1 shl 19))<>0);
+
             if data.AVX512Support and ((data.cpuid7_1.edx and (1 shl 19))<>0) then { CPUID.(EAX=24H) leaf is supported }
               data.cpuid24_0_ebx:=CPUID($24, 0).ebx;
 
@@ -344,7 +351,7 @@ type
 
     function APXSupport: boolean;inline;  { APX_F Advanced Performance Extension Foundation }
       begin
-        result:=(data.cpuid7_1.edx and (1 shl 21))<>0;
+        result:=data.APXSupport;
       end;
 
 
@@ -416,13 +423,13 @@ type
 
     function VAESSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ecx and (1 shl 9))<>0;
+        result:=data.AVXSupport and ((data.cpuid7_0.ecx and (1 shl 9))<>0);
       end;
 
 
     function VCLMULSupport: boolean;inline;
       begin
-        result:=(data.cpuid7_0.ecx and (1 shl 10))<>0;
+        result:=data.AVXSupport and ((data.cpuid7_0.ecx and (1 shl 10))<>0);
       end;
 
 
@@ -494,19 +501,19 @@ type
 
     function SHA512Support: boolean;inline;
       begin
-        result:=(data.cpuid7_1.eax and 1)<>0;
+        result:=data.AVXSupport and ((data.cpuid7_1.eax and 1)<>0);
       end;
 
 
     function SM3Support: boolean;inline;
       begin
-        result:=(data.cpuid7_1.eax and (1 shl 1))<>0;
+        result:=data.AVXSupport and ((data.cpuid7_1.eax and (1 shl 1))<>0);
       end;
 
 
     function SM4Support: boolean;inline;
       begin
-        result:=(data.cpuid7_1.eax and (1 shl 2))<>0;
+        result:=data.AVXSupport and ((data.cpuid7_1.eax and (1 shl 2))<>0);
       end;
 
 
@@ -572,7 +579,7 @@ type
 
     function F16CSupport: boolean;inline;
       begin
-        result:=(data.cpuid1.ecx and (1 shl 29))<>0;
+        result:=data.AVXSupport and ((data.cpuid1.ecx and (1 shl 29))<>0);
       end;
 
 
