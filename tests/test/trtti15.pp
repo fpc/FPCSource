@@ -24,7 +24,8 @@ type
     function Test7(arg1: LongInt; arg2: String): String; pascal;
     {$endif}
     function Test8(arg1: LongInt; arg2: String): String; cdecl;
-    procedure Test9(var arg1; out arg2; constref arg3);
+    { an overload is not listed beside the first one }
+    procedure Test(var arg1; out arg2; constref arg3);
     property T: LongInt read Test2;
     property T2: LongInt read Test2;
   end;
@@ -230,7 +231,7 @@ begin
           MakeParam('arg1', [], TypeInfo(LongInt)),
           MakeParam('arg2', [], TypeInfo(String))
         ]),
-      MakeMethod('Test9', DefaultCallingConvention, mkProcedure, Nil, [
+      MakeMethod('Test', DefaultCallingConvention, mkProcedure, Nil, [
           MakeParam('$self', [pfHidden, pfSelf, pfAddress], TypeInfo(ITest)),
           MakeParam('arg1', [pfVar], Nil),
           MakeParam('arg2', [pfOut], Nil),

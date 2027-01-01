@@ -253,8 +253,7 @@ implementation
       var
         rtticount,
         totalcount,
-        i,j,k : longint;
-        sym : tprocsym;
+        i,k : longint;
         def : tprocdef;
         para : tparavarsym;
       begin
@@ -264,17 +263,13 @@ implementation
 
         totalcount:=0;
         rtticount:=0;
-        for i:=0 to st.symlist.count-1 do
-          if tsym(st.symlist[i]).typ=procsym then
+        for i:=0 to st.deflist.count-1 do
+          if tdef(st.deflist[i]).typ=procdef then
             begin
-              sym:=tprocsym(st.symlist[i]);
-              inc(totalcount,sym.procdeflist.count);
-              for j:=0 to sym.procdeflist.count-1 do
-                begin
-                def:=tprocdef(sym.procdeflist[j]);
-                if (def.visibility in visibilities) and not (def.is_generic) then
-                  inc(rtticount);
-                end;
+              inc(totalcount);
+              def:=tprocdef(st.deflist[i]);
+              if (def.visibility in visibilities) and not (def.is_generic) then
+                inc(rtticount);
             end;
 
         { write the count section for non-extended methods }
@@ -289,77 +284,75 @@ implementation
               tcb.emit_ord_const(rtticount,u16inttype);
           end;
 
+        { in the order of the declarations: the methods of an interface are in
+          the order of its method table, also if overloads are not adjacent }
         if rtticount>0 then
-          for i:=0 to st.symlist.count-1 do
-            if tsym(st.symlist[i]).typ=procsym then
+          for i:=0 to st.deflist.count-1 do
+            if tdef(st.deflist[i]).typ=procdef then
               begin
-                sym:=tprocsym(st.symlist[i]);
-                for j:=0 to sym.procdeflist.count-1 do
+                def:=tprocdef(st.deflist[i]);
+
+                if (def.is_generic) or not (def.visibility in visibilities) then
+                  continue;
+
+                def.init_paraloc_info(callerside);
+
+                maybe_add_comment(tcb,'RTTI: begin method '+def.fullprocname(false));
+                tcb.begin_anonymous_record('',defaultpacking,min(reqalign,SizeOf(PInt)),
+                  targetinfos[target_info.system]^.alignment.recordalignmin);
+
+                maybe_add_comment(tcb,#9'return type');
+                write_rtti_reference(tcb,def.returndef,fullrtti);
+                maybe_add_comment(tcb,#9'calling convention');
+                write_callconv(tcb,def);
+                maybe_add_comment(tcb,#9'method kind');
+                write_methodkind(tcb,def);
+                maybe_add_comment(tcb,#9'param count');
+                tcb.emit_ord_const(def.paras.count,u16inttype);
+                maybe_add_comment(tcb,#9'caller args size');
+                tcb.emit_ord_const(def.callerargareasize,sizesinttype);
+                maybe_add_comment(tcb,#9'invoke helper');
+                if def.invoke_helper=nil then
+                  tcb.emit_tai(Tai_const.Create_nil_dataptr,voidcodepointertype)
+                else
+                  tcb.emit_procdef_const(def.invoke_helper);
+                maybe_add_comment(tcb,#9'name');
+                tcb.emit_pooled_shortstring_const_ref(def.procsym.realname);
+
+                if extended_rtti then
                   begin
-                    def:=tprocdef(sym.procdeflist[j]);
-
-                    if (def.is_generic) or not (def.visibility in visibilities) then
-                      continue;
-
-                    def.init_paraloc_info(callerside);
-
-                    maybe_add_comment(tcb,'RTTI: begin method '+def.fullprocname(false));
-                    tcb.begin_anonymous_record('',defaultpacking,min(reqalign,SizeOf(PInt)),
-                      targetinfos[target_info.system]^.alignment.recordalignmin);
-
-                    maybe_add_comment(tcb,#9'return type');
-                    write_rtti_reference(tcb,def.returndef,fullrtti);
-                    maybe_add_comment(tcb,#9'calling convention');
-                    write_callconv(tcb,def);
-                    maybe_add_comment(tcb,#9'method kind');
-                    write_methodkind(tcb,def);
-                    maybe_add_comment(tcb,#9'param count');
-                    tcb.emit_ord_const(def.paras.count,u16inttype);
-                    maybe_add_comment(tcb,#9'caller args size');
-                    tcb.emit_ord_const(def.callerargareasize,sizesinttype);
-                    maybe_add_comment(tcb,#9'invoke helper');
-                    if def.invoke_helper=nil then
-                      tcb.emit_tai(Tai_const.Create_nil_dataptr,voidcodepointertype)
-                    else
-                      tcb.emit_procdef_const(def.invoke_helper);
-                    maybe_add_comment(tcb,#9'name');
-                    tcb.emit_pooled_shortstring_const_ref(sym.realname);
-
-                    if extended_rtti then
+                    { write visibility section for extended RTTI }
+                    maybe_add_comment(tcb,#9'visibility');
+                    tcb.emit_ord_const(visibility_to_rtti_flags(def.visibility),u8inttype);
+                    { for objects and classes write a VMT index }
+                    if st.defowner.typ=objectdef then
                       begin
-                        { write visibility section for extended RTTI }
-                        maybe_add_comment(tcb,#9'visibility');
-                        tcb.emit_ord_const(visibility_to_rtti_flags(def.visibility),u8inttype);
-                        { for objects and classes write a VMT index }
-                        if st.defowner.typ=objectdef then
-                          begin
-                            maybe_add_comment(tcb,#9'VMT index');
-                            tcb.emit_ord_const(def.extnumber,u16inttype);
-                          end;
-                        maybe_add_comment(tcb,#9'Code Address');
-                        tcb.emit_procdef_const(def);
-                        maybe_add_comment(tcb,#9'Attribute table');
-                        write_attribute_data(tcb,def.rtti_attribute_list);
-                      end
-                    else
-                      begin
-                        { an interface's method }
-                        maybe_add_comment(tcb,#9'Attribute table');
-                        write_attribute_data(tcb,def.rtti_attribute_list);
+                        maybe_add_comment(tcb,#9'VMT index');
+                        tcb.emit_ord_const(def.extnumber,u16inttype);
                       end;
-
-                    for k:=0 to def.paras.count-1 do
-                        write_param(tcb,tparavarsym(def.paras[k]));
-
-                    if not is_void(def.returndef) then
-                      begin
-                      maybe_add_comment(tcb,#9'return loc');
-                      write_paralocs(tcb,@def.funcretloc[callerside]);
-                      end;
-
-                    tcb.end_anonymous_record;
-                    maybe_add_comment(tcb,'RTTI: end method '+def.fullprocname(false));
+                    maybe_add_comment(tcb,#9'Code Address');
+                    tcb.emit_procdef_const(def);
+                    maybe_add_comment(tcb,#9'Attribute table');
+                    write_attribute_data(tcb,def.rtti_attribute_list);
+                  end
+                else
+                  begin
+                    { an interface's method }
+                    maybe_add_comment(tcb,#9'Attribute table');
+                    write_attribute_data(tcb,def.rtti_attribute_list);
                   end;
+
+                for k:=0 to def.paras.count-1 do
+                    write_param(tcb,tparavarsym(def.paras[k]));
+
+                if not is_void(def.returndef) then
+                  begin
+                  maybe_add_comment(tcb,#9'return loc');
+                  write_paralocs(tcb,@def.funcretloc[callerside]);
+                  end;
+
+                tcb.end_anonymous_record;
+                maybe_add_comment(tcb,'RTTI: end method '+def.fullprocname(false));
               end;
 
         tcb.end_anonymous_record;
