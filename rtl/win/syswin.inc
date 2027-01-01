@@ -376,6 +376,16 @@ begin
     Result:='';
 end;
 
+// Exchanges two arguments of ParamStrU and ParamStrA
+Procedure SwapParamStr(aIndex1,aIndex2:Longint); [public,alias:'_FPC_SwapParamStr'];
+var
+  lArg: PWideChar;
+begin
+  lArg:=argvw[aIndex1];
+  argvw[aIndex1]:=argvw[aIndex2];
+  argvw[aIndex2]:=lArg;
+end;
+
 Function ParamStrA(l:Longint): AnsiString; [public,alias:'_FPC_ParamStrA'];
 begin
   Result:=AnsiString(ParamStrU(l));

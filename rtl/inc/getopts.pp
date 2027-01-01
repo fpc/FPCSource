@@ -56,6 +56,12 @@ Function GetLongOpts (ShortOpts : String;LongOpts : POption;var Longind : Longin
 
 Implementation
 
+{$if defined(FPC) and (defined(WIN32) or defined(WIN64))}
+  {$define HASARGVW}
+
+procedure SwapParamStr(aIndex1,aIndex2 : longint); external name '_FPC_SwapParamStr';
+{$endif}
+
 
 
 {$IFNDEF FPC}
@@ -173,12 +179,25 @@ Var
   last_nonopt   : Longint;
   Ordering      : Orderings;
 
+// Exchanges two arguments in argv, and in the arguments of ParamStr where they are separate
+Procedure SwapArguments(aIndex1,aIndex2 : longint);
+var
+  temp : pansichar;
+begin
+  temp:=argv[aIndex1];
+  argv[aIndex1]:=argv[aIndex2];
+  argv[aIndex2]:=temp;
+{$ifdef HASARGVW}
+  SwapParamStr(aIndex1,aIndex2);
+{$endif}
+end;
+
+
 Procedure Exchange;
 var
   bottom,
   middle,
   top,i,len : longint;
-  temp      : pansichar;
 begin
   bottom:=first_nonopt;
   middle:=last_nonopt;
@@ -189,22 +208,14 @@ begin
       begin
       len:=middle-bottom;
       for i:=0 to len-1 do
-        begin
-        temp:=argv[bottom+i];
-        argv[bottom+i]:=argv[top-(middle-bottom)+i];
-        argv[top-(middle-bottom)+i]:=temp;
-        end;
+        SwapArguments(bottom+i,top-(middle-bottom)+i);
       top:=top-len;
       end
     else
       begin
       len:=top-middle;
       for i:=0 to len-1 do
-        begin
-        temp:=argv[bottom+i];
-        argv[bottom+i]:=argv[middle+i];
-        argv[middle+i]:=temp;
-        end;
+        SwapArguments(bottom+i,middle+i);
       bottom:=bottom+len;
       end;
     end;
