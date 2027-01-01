@@ -668,6 +668,14 @@ type
     Procedure TestForwardProcOverloadNoParamsDelphi;
     Procedure TestForwardProcOmitParamsDelphi;
     Procedure TestForwardProcOmitParamsObjFPCFail;
+    Procedure TestForwardProcOmitResultDelphi;
+    Procedure TestForwardProcOmitHeaderGenericDelphi;
+    Procedure TestForwardProcOmitHeaderOverloadDelphiFail;
+    Procedure TestForwardProcOmitResultOnlyDelphiFail;
+    Procedure TestFuncMissingResultTypeDelphiFail;
+    Procedure TestMethodOmitHeaderDelphi;
+    Procedure TestMethodOmitHeaderOverloadDelphiFail;
+    Procedure TestMethodOmitParamsOnlyDelphiFail;
     Procedure TestForwardProcUnresolved;
     Procedure TestNestedForwardProc;
     Procedure TestNestedForwardProcUnresolved;
@@ -11438,6 +11446,193 @@ begin
   '  Foo(4);',
   '']);
   CheckResolverException('identifier not found "i"',nIdentifierNotFound);
+end;
+
+procedure TTestResolver.TestForwardProcOmitResultDelphi;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'function Foo(i: longint): longint; forward;',
+  'function Bar: longint; forward;',
+  'function Foo;',
+  'begin',
+  '  Result:=i;',
+  'end;',
+  'function Bar;',
+  'begin',
+  '  Bar:=3;',
+  'end;',
+  'var i: longint;',
+  'begin',
+  '  i:=Foo(4);',
+  '  i:=Bar();',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestForwardProcOmitHeaderGenericDelphi;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure Foo(i: longint); forward;',
+  'function Foo<T>(a: T): T; forward;',
+  'procedure Foo;',
+  'begin',
+  '  i:=3;',
+  'end;',
+  'function Foo<T>;',
+  'begin',
+  '  Result:=a;',
+  'end;',
+  'var i: longint;',
+  'begin',
+  '  Foo(4);',
+  '  i:=Foo<longint>(5);',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestForwardProcOmitHeaderOverloadDelphiFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'function Foo(i: longint): longint; overload; forward;',
+  'function Foo;',
+  'begin',
+  'end;',
+  'begin',
+  '']);
+  CheckResolverException('result type expected, but ; found',nXExpectedButYFound);
+end;
+
+procedure TTestResolver.TestForwardProcOmitResultOnlyDelphiFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'function Foo(i: longint): longint; forward;',
+  'function Foo(i: longint);',
+  'begin',
+  'end;',
+  'begin',
+  '']);
+  CheckResolverException('Result type mismatch, expected Longint, but found untyped',nResultTypeMismatchExpectedButFound);
+end;
+
+procedure TTestResolver.TestFuncMissingResultTypeDelphiFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'function Foo;',
+  'begin',
+  'end;',
+  'begin',
+  '']);
+  CheckResolverException('result type expected, but ; found',nXExpectedButYFound);
+end;
+
+procedure TTestResolver.TestMethodOmitHeaderDelphi;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TObject = class',
+  '    constructor Create(i: longint);',
+  '    procedure Fly; virtual;',
+  '    function Run(i: longint): longint;',
+  '    class function Jump(i: longint): longint;',
+  '  end;',
+  '  TBird = class',
+  '    procedure Fly(i: longint);',
+  '  end;',
+  '  TRec = record',
+  '    X: longint;',
+  '    procedure SetX(i: longint);',
+  '    function GetX: longint;',
+  '  end;',
+  '  TGen<T> = class',
+  '    function Get(a: T): T;',
+  '  end;',
+  'constructor TObject.Create;',
+  'begin',
+  '  i:=1;',
+  'end;',
+  'procedure TObject.Fly;',
+  'begin',
+  'end;',
+  'function TObject.Run;',
+  '  function Sub(k: longint): longint; forward;',
+  '  function Sub;',
+  '  begin',
+  '    Result:=k+i;',
+  '  end;',
+  'begin',
+  '  Run:=Sub(2);',
+  'end;',
+  'class function TObject.Jump;',
+  'begin',
+  '  Result:=i;',
+  'end;',
+  'procedure TBird.Fly;',
+  'begin',
+  '  i:=3;',
+  'end;',
+  'procedure TRec.SetX;',
+  'begin',
+  '  X:=i;',
+  'end;',
+  'function TRec.GetX;',
+  'begin',
+  '  Result:=X;',
+  'end;',
+  'function TGen<T>.Get;',
+  'begin',
+  '  Result:=a;',
+  'end;',
+  'var g: TGen<longint>;',
+  'begin',
+  '  g.Run(g.Get(3));',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestMethodOmitHeaderOverloadDelphiFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TObject = class',
+  '    procedure Fly(i: longint); overload;',
+  '  end;',
+  'procedure TObject.Fly;',
+  'begin',
+  'end;',
+  'begin',
+  '']);
+  CheckResolverException('identifier not found "TObject.Fly"',nIdentifierNotFound);
+end;
+
+procedure TTestResolver.TestMethodOmitParamsOnlyDelphiFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TObject = class',
+  '    function Fly(i: longint): longint;',
+  '  end;',
+  'function TObject.Fly: longint;',
+  'begin',
+  'end;',
+  'begin',
+  '']);
+  CheckResolverException('identifier not found "TObject.Fly"',nIdentifierNotFound);
 end;
 
 procedure TTestResolver.TestForwardProcUnresolved;

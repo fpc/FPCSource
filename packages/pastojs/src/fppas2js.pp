@@ -5324,7 +5324,7 @@ begin
     if FuncType.ResultEl<>nil then
       begin
       TypeEl:=ResolveAliasType(FuncType.ResultEl.ResultType);
-      if TypeEl.ClassType=TPasPointerType then
+      if (TypeEl<>nil) and (TypeEl.ClassType=TPasPointerType) then
         begin
         ElTypeEl:=ResolveAliasType(TPasPointerType(TypeEl).DestType);
         if ElTypeEl.ClassType=TPasRecordType then

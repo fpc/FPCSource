@@ -389,7 +389,9 @@ begin
     // Restating the result that way is allowed; rtl-objpas' rtti.pp and
     // fcl-base's streamex both declare `function ToString: String; override;`
     // over a TObject.ToString that returns AnsiString.
-    if (CheckElTypeCompatibility(ImplResult,DeclResult,prraSimple)>cAliasExact)
+    if not ((ImplResult=nil) and (not IsOverride) and (not DeclProc.IsOverload)
+          and IsOmittedProcHeader(ImplProc))
+        and (CheckElTypeCompatibility(ImplResult,DeclResult,prraSimple)>cAliasExact)
         and not (IsOverride and CovariantResultAllowed(DeclResult,ImplResult))
         and not ResultsMatchAsAnsiStrings(ImplResult,DeclResult)
         and not (IsOverride and IntegerTypeFitsSameStorage(ImplResult,DeclResult)) then

@@ -381,6 +381,7 @@ type
     Procedure TestNestedProc_ResultString;
     Procedure TestForwardProc;
     Procedure TestForwardProcOverloadNoParams;
+    Procedure TestMethodOmitHeaderDelphi;
     Procedure TestNestedForwardProc;
     Procedure TestAssignFunctionResult;
     Procedure TestFunctionResultInCondition;
@@ -4638,6 +4639,58 @@ begin
     LinesToStr([ // $mod.$main
     '$mod.Foo$1();',
     '$mod.Foo(3);',
+    '']));
+end;
+
+procedure TTestModule.TestMethodOmitHeaderDelphi;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TObject = class',
+  '    procedure Fly(i: longint);',
+  '    function Run(i: longint): longint;',
+  '  end;',
+  'function Foo(i: longint): longint; forward;',
+  'function Foo;',
+  'begin',
+  '  Result:=i;',
+  'end;',
+  'procedure TObject.Fly;',
+  'begin',
+  '  i:=2;',
+  'end;',
+  'function TObject.Run;',
+  'begin',
+  '  Result:=Foo(i);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestMethodOmitHeaderDelphi',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.Fly = function (i) {',
+    '    i = 2;',
+    '  };',
+    '  this.Run = function (i) {',
+    '    var Result = 0;',
+    '    Result = $mod.Foo(i);',
+    '    return Result;',
+    '  };',
+    '});',
+    'this.Foo = function (i) {',
+    '  var Result = 0;',
+    '  Result = i;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
     '']));
 end;
 

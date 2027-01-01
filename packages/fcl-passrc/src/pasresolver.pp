@@ -1789,6 +1789,7 @@ type
     function IsHelperMethodOverloadGroup(LastProc, CurProc: TPasProcedure): boolean;
     function FindProcSameSignature(const ProcName: string; Proc: TPasProcedure;
       Scope: TPasIdentifierScope; OnlyLocal: boolean): TPasProcedure;
+    function IsOmittedProcHeader(Proc: TPasProcedure): boolean;
     function FindSoleUnimplementedForward(const ProcName: string;
       Scope: TPasIdentifierScope; ExceptProc: TPasProcedure): TPasProcedure;
   protected

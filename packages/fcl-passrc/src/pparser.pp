@@ -6734,6 +6734,14 @@ begin
         end
       // In Delphi mode, the signature in the implementation section can be
       // without result as it was declared
+      // A resolver checks the declaration itself.
+      else if (CurToken = tkSemicolon) and (not IsProcType) and (not IsAnonymous)
+          and (msDelphi in CurrentModeswitches)
+          and (po_ResolveStandardTypes in Options)
+          and not (Parent.Parent is TPasMembersType)
+          and (Assigned(CurModule.ImplementationSection)
+            or not Assigned(CurModule.InterfaceSection)) then
+        UngetToken
       // We actually check if the function exists in the interface section.
       else if (not IsAnonymous)
           and (msDelphi in CurrentModeswitches)

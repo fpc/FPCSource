@@ -1998,17 +1998,10 @@ begin
             (Proc.GetModule.InterfaceSection.CustomData) as TPasIdentifierScope,true);
         // An implementation that omits the parameter list (0 args, no result type)
         // matches its forward/interface declaration by name — adopt its arguments
-        // (treg1). The modes fpc and objfpc require repeating the parameters.
-        // A GENERIC proc's empty value-argument list is NOT an omission (its
-        // parameters are type parameters), so it must not be matched by name to a
-        // non-generic forward — that would pair e.g. `generic procedure proc<T>`
-        // with a separate `procedure proc` and wrongly report they differ. Such a
-        // generic proc is a distinct overload; leave DeclProc nil (GitLab #40819).
-        if (DeclProc=nil) and (Proc.ProcType.Args.Count=0)
-            and (GetElModeSwitches(Proc)*[msRepeatForward,msDelphi]<>[msRepeatForward])
-            and (not (Proc.ProcType is TPasFunctionType)
-              or (TPasFunctionType(Proc.ProcType).ResultEl.ResultType=nil))
-            and (GetProcTemplateTypes(Proc)=nil) then
+        // (treg1).
+        // A generic proc and a non-generic forward of the same name are distinct
+        // overloads, e.g. `procedure proc<T>` and `procedure proc` (GitLab #40819).
+        if (DeclProc=nil) and IsOmittedProcHeader(Proc) then
           begin
           DeclProc:=FindSoleUnimplementedForward(ProcName,ParentScope,Proc);
           if (DeclProc=nil) and (Proc.Parent.ClassType=TImplementationSection) then
@@ -2078,6 +2071,12 @@ begin
       // ToDo: store the scanner flags *before* it has parsed the token after the proc
       StoreScannerFlagsInProc(ProcScope);
       end;
+
+    if (Proc.ClassType=TPasFunction)
+        and not (ppsfIsSpecialized in ProcScope.Flags)
+        and (TPasFunction(Proc).FuncType.ResultEl.ResultType=nil) then
+      RaiseMsg(20270101120000,nXExpectedButYFound,sXExpectedButYFound,
+        ['result type',';'],Proc.ProcType);
 
     if ProcName<>'' then
       begin
@@ -2304,7 +2303,17 @@ begin
     else if ImplProc.ClassType=TPasClassDestructor then
       DeclProc:=ClassOrRecScope.ClassDestructor
     else
-      DeclProc:=FindProcSameSignature(ProcName,ImplProc,ClassOrRecScope,false);
+      begin
+      if IsOmittedProcHeader(ImplProc) then
+        begin
+        // e.g. "procedure TFoo.Fly;" implementing "procedure Fly(Speed: word);"
+        DeclProc:=FindProcSameSignature(ProcName,ImplProc,ClassOrRecScope,true);
+        if DeclProc=nil then
+          DeclProc:=FindSoleUnimplementedForward(ProcName,ClassOrRecScope,ImplProc);
+        end;
+      if DeclProc=nil then
+        DeclProc:=FindProcSameSignature(ProcName,ImplProc,ClassOrRecScope,false);
+      end;
     if DeclProc=nil then
       RaiseIdentifierNotFound(20170216151720,GetProcName(ImplProc),ImplProc.ProcType);
     DeclProcScope:=DeclProc.CustomData as TPasProcedureScope;

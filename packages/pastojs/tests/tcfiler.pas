@@ -211,6 +211,7 @@ type
     procedure TestPC_Array_InFunction;
     procedure TestPC_Proc;
     procedure TestPC_Proc_Nested;
+    procedure TestPC_Proc_OmitHeaderDelphi;
     procedure TestPC_Proc_LocalConst;
     procedure TestPC_Proc_UTF8;
     procedure TestPC_Proc_Arg;
@@ -2989,6 +2990,54 @@ begin
   'end;',
   'procedure NotUsed;',
   'begin',
+  'end;',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_Proc_OmitHeaderDelphi;
+begin
+  StartUnit(false);
+  Add([
+  '{$mode delphi}',
+  'interface',
+  'type',
+  '  TArray<T> = array of T;',
+  '  TObject = class',
+  '    procedure Fly(i: longint);',
+  '    function Run(i: longint): TArray<longint>;',
+  '    function Gen<T>(a: T): T;',
+  '  end;',
+  '  TRec = record',
+  '    X: longint;',
+  '    function GetX(i: longint): longint;',
+  '  end;',
+  'function GetIt(d: longint): longint;',
+  'implementation',
+  'function GetIt;',
+  '  function Sub(k: longint): longint; forward;',
+  '  function Sub;',
+  '  begin',
+  '    Result:=k+d;',
+  '  end;',
+  'begin',
+  '  Result:=Sub(2);',
+  'end;',
+  'procedure TObject.Fly;',
+  'begin',
+  '  i:=2;',
+  'end;',
+  'function TObject.Run;',
+  'begin',
+  '  Result[0]:=i;',
+  'end;',
+  'function TObject.Gen<T>;',
+  'begin',
+  '  Result:=a;',
+  'end;',
+  'function TRec.GetX;',
+  'begin',
+  '  Result:=X+i;',
   'end;',
   '']);
   WriteReadUnit;

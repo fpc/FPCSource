@@ -2616,6 +2616,16 @@ begin
   Result:=Identifier;
 end;
 
+function TPasResolver.IsOmittedProcHeader(Proc: TPasProcedure): boolean;
+// True if Proc has no parameters and no result type, in a mode where a body can
+// omit them. The modes fpc and objfpc require repeating.
+begin
+  Result:=(Proc.ProcType.Args.Count=0)
+    and (GetElModeSwitches(Proc)*[msRepeatForward,msDelphi]<>[msRepeatForward])
+    and (not (Proc.ProcType is TPasFunctionType)
+      or (TPasFunctionType(Proc.ProcType).ResultEl.ResultType=nil));
+end;
+
 function TPasResolver.FindSoleUnimplementedForward(const ProcName: string;
   Scope: TPasIdentifierScope; ExceptProc: TPasProcedure): TPasProcedure;
 // FPC lets the implementation of a forward/interface routine OMIT its parameter
@@ -2623,7 +2633,20 @@ function TPasResolver.FindSoleUnimplementedForward(const ProcName: string;
 // has zero args and won't match the forward by signature, so fall back to a
 // by-name search: return the SOLE same-name forward still needing a body (nil if
 // none or if ambiguous — more than one candidate). ExceptProc is the impl itself.
-// A forward marked overload needs its parameters repeated.
+// A forward marked overload needs its parameters repeated. A generic routine only
+// matches a forward with the same number of type parameters.
+
+  function GetTemplateCount(Proc: TPasProcedure): integer;
+  var
+    Templates: TFPList;
+  begin
+    Templates:=GetProcTemplateTypes(Proc);
+    if Templates=nil then
+      Result:=0
+    else
+      Result:=Templates.Count;
+  end;
+
 var
   Ident: TPasIdentifier;
   El: TPasElement;
@@ -2640,8 +2663,9 @@ begin
     if (El is TPasProcedure) and (El<>ExceptProc) then
       begin
       Cand:=TPasProcedure(El);
-      if ProcNeedsImplProc(Cand)
+      if (ProcNeedsImplProc(Cand) or (Cand.Parent is TPasRecordType))
           and not Cand.IsOverload
+          and (GetTemplateCount(Cand)=GetTemplateCount(ExceptProc))
           and (Cand.CustomData is TPasProcedureScope)
           and (TPasProcedureScope(Cand.CustomData).ImplProc=nil) then
         begin
