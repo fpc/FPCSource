@@ -912,6 +912,7 @@ type
     Procedure TestTypeHelper_Constructor;
     Procedure TestTypeHelper_Word;
     Procedure TestTypeHelper_Boolean;
+    Procedure TestTypeHelper_StringExprAssignSelf;
     Procedure TestTypeHelper_WordBool;
     Procedure TestTypeHelper_Double;
     Procedure TestTypeHelper_NativeInt;
@@ -33729,9 +33730,59 @@ begin
     '      return this.a;',
     '    },',
     '  set: function (v) {',
-    '      rtl.raiseE("EPropReadOnly");',
+    '      this.a = v;',
     '    }',
     '}, true);',
+    '']));
+end;
+
+procedure TTestModule.TestTypeHelper_StringExprAssignSelf;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch typehelpers}',
+  'type',
+  '  THelper = type helper for string',
+  '    procedure Fly;',
+  '  end;',
+  'procedure THelper.Fly;',
+  'begin',
+  '  Self:=Self+''!'';',
+  'end;',
+  'var',
+  '  s, t: string;',
+  'begin',
+  '  (s+t).Fly;',
+  '  (''a''+''b'').Fly;',
+  '  ''cd''.Fly;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestTypeHelper_StringExprAssignSelf',
+    LinesToStr([ // statements
+    'rtl.createHelper(this,"THelper",null,function () {',
+    '  this.Fly = function () {',
+    '    this.set(this.get() + "!");',
+    '  };',
+    '});',
+    'this.s = "";',
+    'this.t = "";',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.THelper.Fly.call({a: $mod.s + $mod.t, get: function () {',
+    '    return this.a;',
+    '  }, set: function (v) {',
+    '    this.a = v;',
+    '  }});',
+    '$mod.THelper.Fly.call({a: "a" + "b", get: function () {',
+    '    return this.a;',
+    '  }, set: function (v) {',
+    '    this.a = v;',
+    '  }});',
+    '$mod.THelper.Fly.call({get: function () {',
+    '    return "cd";',
+    '  }, set: function (v) {',
+    '    rtl.raiseE("EPropReadOnly");',
+    '  }});',
     '']));
 end;
 
@@ -33782,7 +33833,7 @@ begin
     '      return this.a;',
     '    },',
     '  set: function (v) {',
-    '      rtl.raiseE("EPropReadOnly");',
+    '      this.a = v;',
     '    }',
     '}, true);',
     '']));
@@ -33851,7 +33902,7 @@ begin
     '      return this.a;',
     '    },',
     '  set: function (v) {',
-    '      rtl.raiseE("EPropReadOnly");',
+    '      this.a = v;',
     '    }',
     '});',
     '$mod.DoIt($mod.THelper.ToStr.call({',
@@ -33860,7 +33911,7 @@ begin
     '      return this.a;',
     '    },',
     '  set: function (v) {',
-    '      rtl.raiseE("EPropReadOnly");',
+    '      this.a = v;',
     '    }',
     '}));',
     '']));
@@ -33944,7 +33995,7 @@ begin
     '      return this.a;',
     '    },',
     '  set: function (v) {',
-    '      rtl.raiseE("EPropReadOnly");',
+    '      this.a = v;',
     '    }',
     '});',
     '$mod.DoIt($mod.THelperI.ToStr.call({',
@@ -33953,7 +34004,7 @@ begin
     '      return this.a;',
     '    },',
     '  set: function (v) {',
-    '      rtl.raiseE("EPropReadOnly");',
+    '      this.a = v;',
     '    }',
     '}));',
     '']));

@@ -32264,7 +32264,9 @@ begin
       BracketExpr.MExpr:=CreatePrimitiveDotExpr('this.'+TempRefGetPathName,El);
       BracketExpr.Name:=SetIndexExpr;
       end
-    else if FullGetter.ClassType=TJSLiteral then
+    else if (FullGetter.ClassType=TJSLiteral)
+        and not ((El is TUnaryExpr)
+          or ((El is TBinaryExpr) and (El.OpCode<>eopSubIdent))) then
       begin
       // getter is a const value
       GetExpr:=FullGetter;
@@ -32275,17 +32277,17 @@ begin
       end
     else
       begin
-      // getter is the result of an operation
+      // getter is the result of an operation, which can be folded to a literal
 
-      // create "p:FullGetter"
+      // create "a:FullGetter"
       AddVar(TempRefParamName,FullGetter);
       FullGetter:=nil;
 
       // GetExpr  "this.a"
       GetExpr:=CreatePrimitiveDotExpr('this.'+TempRefParamName,El);
 
-      // SetExpr  "raise EPropReadOnly"
-      SetExpr:=CreateRaisePropReadOnly(El);
+      // SetExpr  "this.a"
+      SetExpr:=CreatePrimitiveDotExpr('this.'+TempRefParamName,El);
       end;
 
     {$IFDEF VerbosePas2JS}
