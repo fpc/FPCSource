@@ -42,6 +42,7 @@ type
     procedure TestSaveResultsDifferSameDate;
     procedure TestSaveResultsDifferOlderDate;
     procedure TestSaveResultsDifferNewerDate;
+    procedure TestUnknownCPU;
     procedure TestPUnitResults;
     procedure TestPUnitDisabled;
     procedure TestRenamed;
@@ -309,6 +310,25 @@ begin
     if lData.longlogfile<>'' then
       DeleteFile(lData.longlogfile);
   end;
+end;
+
+
+procedure TTestAnalyst.TestUnknownCPU;
+
+var
+  lConfig : TDigestConfig;
+  lData : TTestRunData;
+
+begin
+  AddPlatformData;
+  lConfig:=Default(TDigestConfig);
+  lData:=Default(TTestRunData);
+  lData.OS:='linux';
+  lData.CPU:='nocpu';
+  lData.Version:='3.3.1';
+  lData.Date:=Date;
+  AssertFalse('Run is not imported',Analyst.Analyse(lConfig,lData));
+  AssertEquals('No run added',0,TDBHelper.CountRecords('TESTRUN'));
 end;
 
 

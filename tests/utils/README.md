@@ -64,6 +64,9 @@ The `logfile` and `longlogfile` will be treated as relative to the dbdigest.cfg 
 if they are relative filenames. If they are absolute filenames, they're used
 as-is.
 
+The exit code is 1 if a test run could not be imported, for example because
+the CPU, OS or version is not in the database.
+
 ### Test Run data
 Run data describes one test run: basically, one dbdigest.cfg.
 For a single test run, the dbdigest.cfg file is read and the command-line

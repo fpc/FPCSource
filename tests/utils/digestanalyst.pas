@@ -88,8 +88,8 @@ Type
     class function AnalyseLine(var Line: string; var Status: TTestStatus): Boolean;
     // Extract test filename from a log line
     class procedure ExtractTestFileName(var Line: string);
-    // Analyse the file.
-    procedure Analyse(aConfig : TDigestConfig; aData : TTestRunData);
+    // Analyse the file. Returns False if the test run cannot be imported.
+    function Analyse(aConfig : TDigestConfig; aData : TTestRunData) : Boolean;
     // Save test result. Return true if a NEW test result record was created (and the result must be counted)
     function SaveTestResult(var aResult: TTestResultData): Boolean;
     // DB connection to use
@@ -139,9 +139,10 @@ begin
     Verbose(V_WARNING,'NO ID for version "'+aData.Version+'" found.');
 end;
 
-procedure TDBDigestAnalyzer.Analyse(aConfig: TDigestConfig; aData : TTestRunData);
+function TDBDigestAnalyzer.Analyse(aConfig: TDigestConfig; aData : TTestRunData) : Boolean;
 
 begin
+  Result:=False;
   FDB.RelSrcDir:=aConfig.relsrcdir;
   FDB.TestSrcDir:=aConfig.testsrcdir;
   FDB.LoadRenames;
@@ -168,6 +169,7 @@ begin
   if aConfig.removedlimit>0 then
     SaveRemovedTests(aData,aConfig);
   UpdateTestRun(aData);
+  Result:=True;
 end;
 
 function TDBDigestAnalyzer.GetIDs(var aData : TTestRunData): Boolean;

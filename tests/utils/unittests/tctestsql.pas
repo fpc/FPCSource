@@ -42,6 +42,7 @@ type
     procedure TestAddVersion;
     procedure TestAddCategory;
     procedure TestAddTest;
+    Procedure TestAddTestSourceDir;
     Procedure TestUpdateTest;
     procedure TestAddPlatform;
     Procedure TestAddRun;
@@ -244,6 +245,35 @@ begin
   lID:=SQL.AddTest('x.pp',False);
   AssertEquals('exists',1,TDBHelper.CountRecords('TESTS',Format('(T_ID=%d) and (t_name=''x.pp'')',[lID])));
 end;
+
+procedure TTestSQLCase.TestAddTestSourceDir;
+
+var
+  lDir : String;
+  lID : Integer;
+  lInfo : TTestInfo;
+  lSrc : TStrings;
+
+begin
+  lSrc:=TStringList.Create;
+  try
+    lSrc.Add('{ %cpu=i386 }');
+    lSrc.SaveToFile('x.pp');
+  finally
+    lSrc.Free;
+  end;
+  lDir:=GetCurrentDir;
+  SQL.TestSrcDir:=ExcludeTrailingPathDelimiter(ExtractFilePath(lDir));
+  SQL.RelSrcDir:=ExtractFileName(lDir)+'/';
+  try
+    lID:=SQL.AddTest('x.pp',False);
+  finally
+    SQL.RelSrcDir:='';
+  end;
+  AssertTrue('Have test info',SQL.GetTestInfo(lID,lInfo));
+  AssertEquals('Options read without a path delimiter after the source dir','i386',lInfo.CPU);
+end;
+
 
 procedure TTestSQLCase.TestUpdateTest;
 var

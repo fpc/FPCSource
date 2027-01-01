@@ -926,7 +926,7 @@ Var
 
 begin
   Info:=Default(TConfig);
-  lSrcDir:=IncludeTrailingPathDelimiter(TestSrcDir+RelSrcDir);
+  lSrcDir:=IncludeTrailingPathDelimiter(ConcatPaths([TestSrcDir,RelSrcDir]));
   if aFileName<>'' then
     lFileName:=ExpandFileName(lSrcDir+aFileName)
   else

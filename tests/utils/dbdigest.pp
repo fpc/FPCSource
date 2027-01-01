@@ -117,8 +117,8 @@ Type
     class function ExtractDate(aValue: string): TDateTime;
     // Rename the tests in a file
     procedure RenameTests(const aConfig: TDigestConfig; const aFileName: String);
-    // Analyse a log file (i.e. one dbdigest.cfg file)
-    procedure Analyze(const aConfig: TDigestConfig; const aData: TTestRunData);
+    // Analyse a log file (i.e. one dbdigest.cfg file). Returns False if the test run cannot be imported.
+    function Analyze(const aConfig: TDigestConfig; const aData: TTestRunData): Boolean;
     // process a config file (dbdigest.cfg file);
     procedure ProcessConfigfile(const aFileName: String; var aConfig: TDigestConfig; var aData: TTestRunData);
     // process a single option. Adapt aConf,aData as needed. Return false if the option was not recognized.
@@ -197,11 +197,15 @@ var
 begin
   try
     lPrefix:='['+IntToStr(PtrInt(GetCurrentThreadId))+' - '+FTask.CfgFileName+'] ';
-    FApp.Analyze(FTask.Config,FTask.Data);
+    if not FApp.Analyze(FTask.Config,FTask.Data) then
+      ExitCode:=1;
     Writeln(IntToStr(PtrInt(GetCurrentThreadId))+'Thread done');
   except
     On e : Exception do
+      begin
+      ExitCode:=1;
       Verbose(V_WARNING,lPrefix+Format('Error %s during processing of "%s": %s',[E.ClassName,FTask.CfgFileName,E.Message]));
+      end;
   end;
 end;
 
@@ -386,6 +390,8 @@ end;
 constructor TDBDigestApplication.Create(aOwner: TComponent);
 begin
   inherited Create(aOwner);
+  StopOnException:=True;
+  ExceptionExitCode:=1;
   FTasks:=TThreadList.Create;
 end;
 
@@ -480,7 +486,7 @@ begin
 end;
 
 
-procedure TDBDigestApplication.Analyze(const aConfig : TDigestConfig; const aData : TTestRunData);
+function TDBDigestApplication.Analyze(const aConfig : TDigestConfig; const aData : TTestRunData) : Boolean;
 
 var
   lSQL : TTestSQL;
@@ -499,7 +505,7 @@ begin
       lPrefix:='';
     lSQL.LogPrefix:=lPrefix;
     lDigest:=TDBDigestAnalyzer.Create(lSQL,lPrefix);
-    lDigest.Analyse(aConfig,aData);
+    Result:=lDigest.Analyse(aConfig,aData);
   finally
     lDigest.Free;
     lSQL.Free;
@@ -677,8 +683,8 @@ begin
     if ProcessCommandLine(lConfig,lData) then
       if HasOption('rename') then
         RenameTests(lConfig,GetOptionValue('rename'))
-      else
-        Analyze(lConfig,lData);
+      else if not Analyze(lConfig,lData) then
+        ExitCode:=1;
     end
   else
     begin
@@ -688,7 +694,9 @@ begin
         begin
         StartThreads;
         WaitForThreads;
-        end;
+        end
+      else
+        ExitCode:=1;
     end;
 end;
 
