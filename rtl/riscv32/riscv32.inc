@@ -25,14 +25,18 @@
 {$define FPC_SYSTEM_HAS_GET_CALLER_ADDR}
 function get_caller_addr(framebp:pointer;addr:pointer=nil):pointer;assembler;
   asm
+    beqz a0, .Lcaller_addr_invalid
     lw a0, -4*1(a0)
+  .Lcaller_addr_invalid:
   end;
 
 
 {$define FPC_SYSTEM_HAS_GET_CALLER_FRAME}
 function get_caller_frame(framebp:pointer;addr:pointer=nil):pointer;assembler;
   asm
+    beqz a0, .Lcaller_frame_invalid
     lw a0, -4*2(a0)
+  .Lcaller_frame_invalid:
   end;
 
 {****************************************************************************

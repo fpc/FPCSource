@@ -61,7 +61,7 @@ unit cpupi;
        symconst,symtype,symsym,symcpu,paramgr,
        cgutils,
        cgobj,cgrv,
-       defutil,
+       defutil,verbose,
        aasmcpu;
 
 
@@ -110,6 +110,9 @@ unit cpupi;
           tcgrv.g_proc_entry }
         if tg.direction=1 then
           begin
+            { routines passing parameters on the stack need a frame pointer }
+            if maxpushedparasize<>0 then
+              internalerror(2027010102);
             result:=align(tg.lasttemp,max(current_settings.alignment.localalignmin,8));
             floatregstart:=result;
             inc(result,floatsavesize);

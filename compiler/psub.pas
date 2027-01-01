@@ -1083,10 +1083,10 @@ implementation
                   until some shortcomings of the CG itself can be addressed. (KB) }
                 (CPUM68K_HAS_BASEDISP in cpu_capabilities[current_settings.cputype]) and
 {$endif defined(m68k)}
-{$if defined(aarch64) or defined(riscv)}
-               { on aarch64 and RISC-V, it must be a leaf subroutine }
+{$if defined(aarch64)}
+               { on aarch64, it must be a leaf subroutine }
                 not(pi_do_call in flags) and
-{$endif defined(aarch64) or defined(riscv)}
+{$endif defined(aarch64)}
                 not ((pi_has_stackparameter in flags)
 {$if defined(i386) or defined(x86_64)}
                { Outgoing parameter(s) on stack do not need stackframe on x86 targets

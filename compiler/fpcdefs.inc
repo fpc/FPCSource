@@ -370,6 +370,7 @@
   {$define cpuneedsdivhelper}
   {$define cpucapabilities}
   {$define cpurequiresproperalignment}
+  {$define SUPPORT_GET_FRAME}
   {$define SUPPORT_SAFECALL}
 {$endif riscv32}
 
@@ -398,6 +399,7 @@
   {$define cpuneedsdivhelper}
   {$define cpucapabilities}
   {$define cpurequiresproperalignment}
+  {$define SUPPORT_GET_FRAME}
   {$define SUPPORT_SAFECALL}
   {$define support_rodata}
 {$endif riscv64}

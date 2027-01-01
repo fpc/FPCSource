@@ -96,6 +96,21 @@ begin
   result:=specialize usesregisters<tlarge>;
 end;
 
+function mediumframe1: double; noinline;
+begin
+  result:=specialize usesregisters<tmedium1>;
+end;
+
+function mediumframe2: double; noinline;
+begin
+  result:=specialize usesregisters<tmedium2>;
+end;
+
+function mediumframe3: double; noinline;
+begin
+  result:=specialize usesregisters<tmedium3>;
+end;
+
 { calls no other routine, so it needs neither a frame pointer nor to save the
   return address, but it uses more registers than it may change }
 
@@ -213,6 +228,9 @@ end;
 
 begin
   check('small frame',@smallframe,133);
+  check('medium frame 1',@mediumframe1,133);
+  check('medium frame 2',@mediumframe2,133);
+  check('medium frame 3',@mediumframe3,133);
   check('large frame',@largeframe,133);
   check('many parameters',@usesparameters,208);
   check('small leaf',@leafsmall,3828);
