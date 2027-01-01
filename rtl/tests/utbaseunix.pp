@@ -126,7 +126,11 @@ begin
   Install(SIGCHLD,@CodeHandler,SA_SIGINFO);
   AssertEquals('Kill',0,FpKill(FpGetPid,SIGUSR1));
   AssertTrue('SIGUSR1 is delivered',gUsrSeen);
+{$IFDEF DARWIN}
+  AssertEquals('The si_code of FpKill is 0 on macOS',0,gUsrCode);
+{$ELSE}
   AssertEquals('The si_code of FpKill is SI_USER',SI_USER,gUsrCode);
+{$ENDIF}
   lPid:=FpFork;
   if lPid=0 then
     FpExit(3);
