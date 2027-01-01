@@ -2288,7 +2288,10 @@ type
     Function HasExprCall(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
     Function IsRefArgSetter(AssignJS: TJSElement): boolean; virtual;
     Function ShareAssignCalls(Target: TPasExpr; AssignJS: TJSElement; ValueCall: TJSCallExpression;
-      AContext: TConvertContext; ReadArg: integer = 0): TJSElement; virtual;
+      AContext: TConvertContext; ReadArg: integer = 0): TJSElement; virtual; overload;
+    Function ShareAssignCalls(Target: TPasExpr; AssignJS, ReadJS: TJSElement;
+      AContext: TConvertContext): TJSElement; virtual; overload;
+    Function CreateOperatorAssign(El: TPasImplAssign; AContext: TConvertContext): TJSElement; virtual;
     Function CreateCompoundAssign(El: TPasImplAssign; AssignSt: TJSSimpleAssignStatement;
       const LeftResolved: TPasResolverResult; AContext: TConvertContext): TJSElement; virtual;
     Function ConvertInitVar(El: TPasImplElement; St: TJSElement; AContext: TConvertContext;
@@ -26645,6 +26648,15 @@ begin
         aResolver.ComputeElement(InlineVar,AssignContext.LeftResolved,[rcNoImplicitProc])
       else
         aResolver.ComputeElement(LeftExpr,AssignContext.LeftResolved,[rcNoImplicitProc]);
+      if (Kind<>akDefault)
+          and ((AssignContext.LeftResolved.BaseType=btSet)
+            or ((AssignContext.LeftResolved.BaseType=btCurrency) and (Kind in [akMul,akDivision]))
+            or aResolver.IsArrayType(AssignContext.LeftResolved)) then
+        begin
+        // there is no JS operator
+        Result:=CreateOperatorAssign(TPasImplAssign(El),AContext);
+        exit;
+        end;
       Flags:=[];
       LeftIsProcType:=aResolver.IsProcedureType(AssignContext.LeftResolved,false);
       if LeftIsProcType then
@@ -26924,6 +26936,12 @@ begin
       // left side is a Setter -> RightSide was already inserted as parameter
       if AssignContext.RightSide<>nil then
         RaiseInconsistency(20170207215544,El);
+      if Kind<>akDefault then
+        begin
+        FreeAndNil(LHS);
+        Result:=CreateOperatorAssign(TPasImplAssign(El),AContext);
+        exit;
+        end;
       Result:=LHS;
       end
     else
@@ -29325,6 +29343,13 @@ function TPasToJSConverter.ShareAssignCalls(Target: TPasExpr;
   AssignJS: TJSElement; ValueCall: TJSCallExpression; AContext: TConvertContext;
   ReadArg: integer): TJSElement;
 // AssignJS assigns ValueCall to Target, the argument ReadArg of ValueCall reads Target
+begin
+  Result:=ShareAssignCalls(Target,AssignJS,ValueCall.Args.Elements[ReadArg].Expr,AContext);
+end;
+
+function TPasToJSConverter.ShareAssignCalls(Target: TPasExpr; AssignJS,
+  ReadJS: TJSElement; AContext: TConvertContext): TJSElement;
+// AssignJS assigns a value to Target, ReadJS is the part of the value, which reads Target
 // a[f()] = rtl.func(a[f()],value)  ->  var $path = f(); a[$path] = rtl.func(a[$path],value)
 var
   FirstSt, LastSt: TJSStatementList;
@@ -29432,20 +29457,19 @@ var
   end;
 
 var
-  WriteJS, ReadJS: TJSElement;
+  WriteJS: TJSElement;
 begin
   Result:=AssignJS;
   if not HasExprCall(Target,AContext) then exit;
   FirstSt:=nil;
   LastSt:=nil;
   RefArgName:=GetRefArgName;
-  ReadJS:=ValueCall.Args.Elements[ReadArg].Expr;
   WriteJS:=AssignJS;
   if WriteJS is TJSSimpleAssignStatement then
     WriteJS:=TJSSimpleAssignStatement(WriteJS).LHS;
   if WriteJS is TJSCallExpression then
     begin
-    // setter or rtl.rcArrW, the last argument is ValueCall
+    // setter or rtl.rcArrW, the last argument is the value
     if ReadJS is TJSCallExpression then
       begin
       ShareMember(TJSCallExpression(WriteJS).Expr,TJSCallExpression(ReadJS).Expr);
@@ -29462,6 +29486,76 @@ begin
   if FirstSt=nil then exit;
   AddToStatementList(FirstSt,LastSt,AssignJS,Target);
   Result:=FirstSt;
+end;
+
+function TPasToJSConverter.CreateOperatorAssign(El: TPasImplAssign;
+  AContext: TConvertContext): TJSElement;
+// convert "a+=b" as "a:=a+b"
+
+  function GetReadJS(JS: TJSElement): TJSElement;
+  // the first operand of the value, e.g. a.get() in rtl.trunc((a.get() * b) / 10000)
+  var
+    Call: TJSCallExpression;
+    FuncName: String;
+  begin
+    repeat
+      if JS is TJSBinary then
+        JS:=TJSBinary(JS).A
+      else if JS is TJSCallExpression then
+        begin
+        Call:=TJSCallExpression(JS);
+        if not (Call.Expr is TJSDotMemberExpression)
+            or not (TJSDotMemberExpression(Call.Expr).MExpr is TJSPrimaryExpressionIdent)
+            or (String(TJSPrimaryExpressionIdent(TJSDotMemberExpression(Call.Expr).MExpr).Name)
+              <>GetBIName(pbivnRTL)) then
+          break;
+        FuncName:=String(TJSDotMemberExpression(Call.Expr).Name);
+        if FuncName=GetBIName(pbifnRangeCheckArrayRead) then break;
+        JS:=Call.Args.Elements[0].Expr;
+        end
+      else
+        break;
+    until false;
+    Result:=JS;
+  end;
+
+var
+  Bin: TBinaryExpr;
+  Op: TExprOpCode;
+  Value: TJSElement;
+  Args: TJSArguments;
+begin
+  case El.Kind of
+    akAdd: Op:=eopAdd;
+    akMinus: Op:=eopSubtract;
+    akMul: Op:=eopMultiply;
+    akDivision: Op:=eopDivide;
+    else RaiseNotSupported(El,AContext,20270101150000){%H-};
+  end;
+  Bin:=TBinaryExpr.Create(El,El.Left,El.Right,Op);
+  try
+    Bin.SourceFilename:=El.SourceFilename;
+    Bin.SourceLinenumber:=El.SourceLinenumber;
+    Result:=CreateAssignOrVarInit(El,El.Left,nil,Bin,akDefault,AContext);
+  finally
+    Bin.Left:=nil;
+    Bin.Right:=nil;
+    El.Left.Parent:=El;
+    El.Right.Parent:=El;
+    Bin.Free;
+  end;
+  // evaluate calls in the target once
+  Value:=nil;
+  if Result is TJSSimpleAssignStatement then
+    Value:=TJSSimpleAssignStatement(Result).Expr
+  else if Result is TJSCallExpression then
+    begin
+    Args:=TJSCallExpression(Result).Args;
+    if (Args<>nil) and (Args.Count>0) then
+      Value:=Args.Elements[Args.Count-1].Expr;
+    end;
+  if Value<>nil then
+    Result:=ShareAssignCalls(El.Left,Result,GetReadJS(Value),AContext);
 end;
 
 function TPasToJSConverter.CreateCompoundAssign(El: TPasImplAssign;
