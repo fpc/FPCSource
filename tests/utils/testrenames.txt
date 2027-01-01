@@ -1,6 +1,7 @@
 # Tests that were converted to unit tests in rtl/tests and in packages, input for dbdigest --rename.
 # Each line has the old and the new name of a test.
 
+test/tstdhandle.pp ../rtl/tests/testwindows.pp/Windows/StdHandles
 test/units/character/tgetunicodecategoriesurro.pp ../rtl/tests/testcharacter.pp/Character/GetUnicodeCategory
 test/units/character/tispunctuation.pp ../rtl/tests/testcharacter.pp/Character/IsPunctuation
 test/units/character/tisseparator.pp ../rtl/tests/testcharacter.pp/Character/IsSeparator
@@ -119,17 +120,25 @@ test/units/unix/tpthreadsize1.pp ../rtl/tests/testbaseunix.pp/UnixType/PThreadSi
 test/units/unix/tsigcode.pp ../rtl/tests/testbaseunix.pp/BaseUnix/SigCode
 test/units/unix/tsigpending.pp ../rtl/tests/testbaseunix.pp/BaseUnix/SigPending
 test/units/unix/tunix98pty1.pp ../rtl/tests/testunix.pp/Unix98PTY/OpenPTY
+test/units/windows/tenumlocalecb.pp ../rtl/tests/testwindows.pp/Windows/EnumLocaleCallbacks
+test/units/windows/tenumrestypesex.pp ../rtl/tests/testwindows.pp/Windows/EnumResourceTypesEx
+test/units/windows/tyieldprocessor.pp ../rtl/tests/testwindows.pp/Windows/YieldProcessor
 webtbs/tw0803.pp ../rtl/tests/testclasses.pp/Classes/Streams/OpenMissingFile
 webtbs/tw0877.pp ../rtl/tests/testclasses.pp/Classes/ListIndexError
 webtbs/tw1081.pp ../rtl/tests/testdos.pp/Dos/Files/FindAll
+webtbs/tw1375.pp ../rtl/tests/testwindows.pp/Windows/InvalidateRect
+webtbs/tw1398.pp ../rtl/tests/testwindows.pp/Windows/EnumTaskWindows
 webtbs/tw1450.pp ../rtl/tests/testclasses.pp/Classes/ReadSimpleCommatext
 webtbs/tw1479.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameFileSearch
 webtbs/tw1489.pp ../rtl/tests/testclasses.pp/Classes/WriteSimpleCommatext
+webtbs/tw1696.pp ../rtl/tests/testwindows.pp/Windows/CreateFont
+webtbs/tw1779.pp ../rtl/tests/testwindows.pp/Windows/LargestConsoleWindowSize
 webtbs/tw2432.pp ../rtl/tests/testclasses.pp/Classes/Point
 webtbs/tw3157.pp ../rtl/tests/testmath.pp/Math/Exceptions/UnmaskedPrecision
 webtbs/tw3170.pp ../rtl/tests/testsysutils.pp/SysUtils/CompareNullChar
 webtbs/tw3827.pp ../rtl/tests/testsysutils.pp/SysUtils/CreateGUID
 webtbs/tw3913.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToDate
+webtbs/tw4043.pp ../rtl/tests/testwindows.pp/Windows/WindowStyle
 webtbs/tw4519.pp ../rtl/tests/testclasses.pp/Classes/Streams/DefineEmptyString
 webtbs/tw5800.pp ../rtl/tests/testsysutils.pp/SysUtils/Supports
 webtbs/tw6491.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameDrive
@@ -145,6 +154,7 @@ webtbs/tw10717.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameTrailingDelimite
 webtbs/tw10815.pp ../rtl/tests/testclasses.pp/Classes/Threads/ManyThreads
 webtbs/tw11354.pp ../rtl/tests/testfgl.pp/FGL/TestMapBasic
 webtbs/tw12214.pp ../rtl/tests/testmath.pp/Math/Exceptions/Silenced
+webtbs/tw12255.pp ../rtl/tests/testwindows.pp/Windows/InterlockedCompareExchange
 webtbs/tw12575.pp ../rtl/tests/testsysutils.pp/SysUtils/FileCloseUnopened
 webtbs/tw12942.pp ../rtl/tests/testclasses.pp/Classes/Threads/StackSize
 webtbs/tw13307.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatTextToFloat
@@ -175,6 +185,7 @@ webtbs/tw25170.pp ../rtl/tests/testclasses.pp/Classes/Streams/ReadDate
 webtbs/tw25398.pp ../rtl/tests/testclasses.pp/Classes/Bits/FindNextBit
 webtbs/tw26627.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandCodePage
 webtbs/tw30639.pp ../rtl/tests/testsysutils.pp/SysUtils/ConvertCodePage
+webtbs/tw32380.pp ../rtl/tests/testwindows.pp/Windows/SendInput
 webtbs/tw35027.pp ../rtl/tests/testclasses.pp/Classes/Threads/SynchronizeException
 webtbs/tw38631.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeStamp
 webtbs/tw39746.pp ../rtl/tests/testfpwidestring.pp/FPWideString/AnsiCaseUTF8
@@ -821,3 +832,14 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 
 # test/units/cpu/tcpu1.pp ../rtl/tests/testcpu.pp/CPU/Instructions
 # test/units/cpu/tcpu1.pp ../rtl/tests/testcpu.pp/CPU/CompareExchange128
+
+# test/units/windows/tsignals.pp ../rtl/tests/testwindows.pp/Signals/DivByZero
+# test/units/windows/tsignals.pp ../rtl/tests/testwindows.pp/Signals/AccessViolation
+# test/units/windows/tsignals.pp ../rtl/tests/testwindows.pp/Signals/Resume
+# test/units/windows/tsignals.pp ../rtl/tests/testwindows.pp/Signals/Threads
+
+# test/units/windows/twinrawinput32.pp ../rtl/tests/testwindows.pp/Windows/RawInputLayout
+# test/units/windows/twinrawinput32.pp ../rtl/tests/testwindows.pp/Windows/RawInputDeviceInfoLayout
+
+# test/units/windows/twinrawinput64.pp ../rtl/tests/testwindows.pp/Windows/RawInputLayout
+# test/units/windows/twinrawinput64.pp ../rtl/tests/testwindows.pp/Windows/RawInputDeviceInfoLayout
