@@ -53,6 +53,17 @@ procedure fail;
      getreal := 1.0;
    end;
 
+{$IFDEF FPC}
+{$inline on}
+  const
+    negcurrency = -currency(3.25);
+
+  function getcurrency(c: currency): currency; inline;
+   begin
+     getcurrency := c;
+   end;
+{$ENDIF}
+
 var
  longval :  longint;
  realval : real;
@@ -114,5 +125,12 @@ Begin
    int64val := - byteval;
    Write('Value should be -2...');
    test(int64val and $FFFFFFFF, -2);
+
+   { a currency constant, also one made by inlining }
+   Write('Value should be -3.25...');
+   if (-getcurrency(3.25) = -3.25) and (negcurrency = -3.25) then
+      WriteLn('Passed!')
+   else
+      Fail;
 {$ENDIF}
 end.

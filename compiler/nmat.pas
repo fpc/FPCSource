@@ -1032,6 +1032,14 @@ implementation
              result:=create_simplified_ord_const(-tordconstnode(left).value,resultdef,forinline,cs_check_overflow in localswitches);
              exit;
           end;
+        { currency is an integer type on some targets }
+        if (left.nodetype=ordconstn) and is_currency(left.resultdef) then
+          begin
+             result:=cordconstnode.create(-tordconstnode(left).value,left.resultdef,cs_check_overflow in localswitches);
+             if nf_is_currency in left.flags then
+               include(result.flags,nf_is_currency);
+             exit;
+          end;
         if is_constrealnode(left) then
           begin
              trealconstnode(left).value_real:=-trealconstnode(left).value_real;
