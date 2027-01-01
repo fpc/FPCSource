@@ -2284,6 +2284,7 @@ endif
 .PHONY: rtl extra fpcunit packages all clean distclean clean_ctest
 .PHONY: cleanrtl distcleanrtl
 .PHONY: cleanfpcunit distcleanfpcunit
+.PHONY: unicodeducet cleanunicodeducet
 .PHONY: cleanpackages distcleanpackages
 TESTOPT:=-n -FE$(COMPILER_TARGETDIR) -T$(OS_TARGET) $(OPT)
 ifeq ($(CPU_TARGET),armeb)
@@ -2343,6 +2344,13 @@ cleanfpcunit:
 distcleanfpcunit: cleanfpcunit
 	$(MAKE) -C $(FPCUNITDIR)/.. clean
 fpcunit : fpcunit-stamp.$(FULL_TARGET)
+UNICODEDIR=$(FPCDIR)/packages/rtl-unicode
+unicodeducet-stamp.$(FULL_TARGET): rtl-stamp.$(FULL_TARGET)
+	-$(TESTCOMPILER) -Fu$(BASEDIR)/$(COMPILER_TARGETDIR) -Fi$(UNICODEDIR)/src/inc $(UNICODEDIR)/namespaced/System.Unicode.Unicodeducet.pas
+	$(ECHO) Compiled > unicodeducet-stamp.$(FULL_TARGET)
+cleanunicodeducet:
+	-$(DEL) unicodeducet-stamp.$(FULL_TARGET)
+unicodeducet : unicodeducet-stamp.$(FULL_TARGET)
 DUMMYINSTALLDIR=$(BASEDIR)/tmp
 INSTALLOPT=INSTALL_PREFIX=$(DUMMYINSTALLDIR) INSTALL_UNITDIR=$(BASEDIR)/$(COMPILER_TARGETDIR)
 PACKAGESDIR=$(FPCDIR)/packages
@@ -2414,7 +2422,7 @@ all : rtl fpcunit packages extra
 endif
 STAMPFILES=$(wildcard *stamp*)
 TEMPDIRS=$(wildcard $(MAKEFILETARGETS) $(LIMIT83fs) tmp)
-clean : cleanrtl cleanall cleanfpcunit cleanpackages
+clean : cleanrtl cleanall cleanfpcunit cleanunicodeducet cleanpackages
 distclean : clean distcleanrtl distcleanfpcunit distcleanpackages
 	-$(DELTREE) $(TEMPDIRS)
 	-$(DELTREE) $(BASEDIR)/units

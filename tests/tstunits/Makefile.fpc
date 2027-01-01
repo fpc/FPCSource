@@ -21,6 +21,7 @@ fpcdir=../..
 .PHONY: rtl extra fpcunit packages all clean distclean clean_ctest
 .PHONY: cleanrtl distcleanrtl
 .PHONY: cleanfpcunit distcleanfpcunit
+.PHONY: unicodeducet cleanunicodeducet
 .PHONY: cleanpackages distcleanpackages
 
 
@@ -109,6 +110,22 @@ distcleanfpcunit: cleanfpcunit
 	$(MAKE) -C $(FPCUNITDIR)/.. clean
 
 fpcunit : fpcunit-stamp.$(FULL_TARGET)
+
+
+#############################
+# Unicode collation, with its dotted unit name
+#
+
+UNICODEDIR=$(FPCDIR)/packages/rtl-unicode
+
+unicodeducet-stamp.$(FULL_TARGET): rtl-stamp.$(FULL_TARGET)
+        -$(TESTCOMPILER) -Fu$(BASEDIR)/$(COMPILER_TARGETDIR) -Fi$(UNICODEDIR)/src/inc $(UNICODEDIR)/namespaced/System.Unicode.Unicodeducet.pas
+        $(ECHO) Compiled > unicodeducet-stamp.$(FULL_TARGET)
+
+cleanunicodeducet:
+        -$(DEL) unicodeducet-stamp.$(FULL_TARGET)
+
+unicodeducet : unicodeducet-stamp.$(FULL_TARGET)
 
 
 #############################
@@ -226,7 +243,7 @@ STAMPFILES=$(wildcard *stamp*)
 TEMPDIRS=$(wildcard $(MAKEFILETARGETS) $(LIMIT83fs) tmp)
 
 
-clean : cleanrtl cleanall cleanfpcunit cleanpackages
+clean : cleanrtl cleanall cleanfpcunit cleanunicodeducet cleanpackages
 
 distclean : clean distcleanrtl distcleanfpcunit distcleanpackages
 	-$(DELTREE) $(TEMPDIRS)
