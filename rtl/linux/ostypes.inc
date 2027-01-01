@@ -554,8 +554,13 @@ const
   RLIMIT_MEMLOCK = 9;   { max locked-in-memory address space  }
 {$else cpumips}
   RLIMIT_RSS = 5;       { max resident set size  }
+{$ifdef cpusparcgen}
+  RLIMIT_NOFILE = 6;    { max number of open files  }
+  RLIMIT_NPROC = 7;     { max number of processes  }
+{$else cpusparcgen}
   RLIMIT_NPROC = 6;     { max number of processes  }
   RLIMIT_NOFILE = 7;    { max number of open files  }
+{$endif cpusparcgen}
   RLIMIT_MEMLOCK = 8;   { max locked-in-memory address space  }
   RLIMIT_AS = 9;        { address space limit(?)  }
 {$endif cpumips}
