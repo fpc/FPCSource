@@ -3584,7 +3584,7 @@ implementation
 
     function TDebugInfoDwarf.symdebugname(sym: tsym): String;
     begin
-      result := sym.name;
+      result := sym_source_upname(sym);
     end;
 
 

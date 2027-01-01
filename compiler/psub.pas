@@ -315,6 +315,8 @@ implementation
         { occurs                                                            }
         if (tsym(p).typ=localvarsym) and
            (tlocalvarsym(p).refs>0) and
+           { an inline variable is finalized by its block's own try..finally }
+           not tlocalvarsym(p).is_blocklocal and
            is_managed_type(tlocalvarsym(p).vardef) and
            not tlocalvarsym(p).is_unsafe_ref then
           begin
@@ -2402,6 +2404,7 @@ implementation
          if not (procdef.proctypeoption in [potype_unitinit,potype_proginit]) or
              (current_scanner.token<>_FINALIZATION) then
            postprocess_capturer(self);
+         release_capturer(self,code);
 
          if recordtokens then
            begin

@@ -73,7 +73,9 @@ interface
     { attributes on the parameters are parsed always, and kept with keep_attributes }
     procedure parse_parameter_dec(pd:tabstractprocdef;keep_attributes:boolean=false);
     procedure parse_proc_directives(pd:tabstractprocdef;var pdflags:tpdflags);
-    procedure parse_proctype_directives(pd_or_invkdef:tdef);
+    { inlinevar: the type of an inline variable, whose directives no semicolon separates
+      (a semicolon ends the statement) }
+    procedure parse_proctype_directives(pd_or_invkdef:tdef;inlinevar:boolean=false);
     procedure parse_object_proc_directives(pd:tprocdef);
     procedure parse_record_proc_directives(pd:tprocdef);
     function  parse_proc_head(astruct:tabstractrecorddef;potype:tproctypeoption;flags:tparse_proc_flags;genericdef:tdef;generictypelist:tfphashobjectlist;out pd:tprocdef):boolean;
@@ -902,10 +904,10 @@ implementation
         hadspecialize:=false;
         addgendummy:=false;
 
-        { ensure that we don't insert into a withsymtable (can happen with
-          anonymous functions) }
+        { ensure that we don't insert into a withsymtable or a scope (can happen
+          with anonymous functions) }
         checkstack:=symtablestack.stack;
-        while checkstack^.symtable.symtabletype in [withsymtable] do
+        while checkstack^.symtable.symtabletype in [withsymtable,scopesymtable] do
           checkstack:=checkstack^.next;
         insertst:=checkstack^.symtable;
 
@@ -3627,7 +3629,7 @@ var
       end;
 
 
-    procedure parse_proctype_directives(pd_or_invkdef:tdef);
+    procedure parse_proctype_directives(pd_or_invkdef:tdef;inlinevar:boolean=false);
       var
         pdflags : tpdflags;
         pd : tabstractprocdef;
@@ -3639,7 +3641,14 @@ var
         else
           internalerror(2022012501);
         pdflags:=[pd_procvar];
-        parse_proc_directives(pd,pdflags);
+        if inlinevar then
+          begin
+            while check_proc_directive(true) do
+              if not parse_proc_direc(pd,pdflags) then
+                break;
+          end
+        else
+          parse_proc_directives(pd,pdflags);
       end;
 
 

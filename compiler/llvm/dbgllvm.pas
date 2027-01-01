@@ -2588,7 +2588,7 @@ implementation
       else if sym.visibility=vis_hidden then
         result:=copy(sym.name,length('hidden')+1,length(sym.name))
       else
-        result:=sym.name
+        result:=sym_source_upname(sym)
     end;
 
 

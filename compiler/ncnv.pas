@@ -2896,7 +2896,8 @@ implementation
                       anonymous function is handled as such }
                     if assigned(tprocdef(pd).capturedsyms) and
                         (tprocdef(pd).capturedsyms.count>0) and
-                        (left.nodetype=loadn) then
+                        (left.nodetype=loadn) and
+                        (tloadnode(left).symtable.symtabletype=localsymtable) then
                       begin
                         tloadnode(left).left:=cloadparentfpnode.create(tprocdef(tloadnode(left).symtable.defowner),lpf_forload);
                         typecheckpass(tloadnode(left).left);

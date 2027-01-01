@@ -511,7 +511,7 @@ scan_e_inconsistent_multiline_string_indent=02125_E_Inconsistent indentation cha
 #
 # Parser
 #
-# 03380 is the last used one
+# 03383 is the last used one
 #
 % \section{Parser messages}
 % This section lists all parser messages. The parser takes care of the
@@ -1750,6 +1750,16 @@ parser_w_published_enables_rtti=03380_W_Published section enables RTTI generatio
 % compiled without \var{\{\$M+\}} and does not descend from a class compiled with \var{\{\$M+\}},
 % the published section turns on RTTI generation for the class, as \var{\{\$M+\}} would.
 % Descendants of the class also have RTTI generated.
+parser_e_inline_var_multi_init=03381_E_Cannot initialize multiple variables
+% An inline variable declaration that names more than one variable, as in
+% \var{var a, b: longint}, cannot give them an initial value.
+parser_e_inline_var_no_type=03382_E_The type of an inline variable or constant cannot be inferred from this expression
+% \var{var x := expr} and \var{const x = expr} give \var{x} the type of \var{expr}. A type name
+% (other than a class type), a call of a procedure or an empty set or array constructor has no
+% type that a variable can take; declare the type explicitly.
+parser_e_inline_decl_needs_block=03383_E_An inline variable or constant declaration is only allowed in a statement block
+% Outside the Delphi modes a declaration cannot be the only statement of a branch or a loop body, as in
+% \var{if c then var x := 1}. Its name would not be visible anywhere else; put it into a \var{begin..end} block.
 %
 % \end{description}
 %

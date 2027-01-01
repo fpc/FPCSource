@@ -44,6 +44,10 @@ function get_or_create_capturer(pd:tprocdef):tsym;
 function capturer_add_anonymous_proc(owner:tprocinfo;pd:tprocdef;out capturer:tsym):tobjectdef;
 function capturer_add_procvar_or_proc(owner:tprocinfo;n:tnode;out capturer:tsym;out capturen:tnode):tobjectdef;
 procedure initialize_capturer(ctx:tprocinfo;var stmt:tstatementnode);
+{ the main program or a unit's initialization or finalization gives up its reference to the
+  variables it declares in statement lists and shares with anonymous functions when it ends,
+  as a routine does: they live as long as the last of these functions }
+procedure release_capturer(ctx:tprocinfo;var code:tnode);
 procedure postprocess_capturer(ctx:tprocinfo);
 procedure replace_captured_self(ctx:tprocinfo;oldself,newself:tsym);
 procedure convert_captured_syms(pd:tprocdef;tree:tnode);
@@ -54,7 +58,7 @@ implementation
     cutils,cclasses,verbose,globals,
     fmodule,
     pass_1,
-    nobj,ncal,nmem,nld,nutils,
+    nobj,nadd,ncal,ncon,nflw,nmem,nld,nutils,
     ngenutil,
     symbase,symsym,symtable,defutil,defcmp,
     htypechk,
@@ -470,13 +474,15 @@ implementation
           end;
 
           { the finalization shares the symtable with the initialization, so it
-            uses the capturer that is created there, if any; it only runs if the
-            initialization has run, thus the instance exists }
+            uses the capturer that is created there, if any }
           if pd.proctypeoption=potype_unitfinalize then
             begin
               result:=tsym(st.find(capturer_var_name));
               if assigned(result) then
-                exit;
+                begin
+                  pd.has_capturer:=true;
+                  exit;
+                end;
             end;
 
           def:=cobjectdef.create(odt_class,name,parent,false);
@@ -536,7 +542,9 @@ implementation
       result:=false;
       if (sym.typ=procsym) and assigned(curpd) and (curpd.procsym=sym) then
         exit(true);
-      if not (sym.typ in [localvarsym,paravarsym]) then
+      if not (sym.typ in [localvarsym,paravarsym]) and
+         { a global variable is not, but one declared in a statement list is }
+         not ((sym.typ=staticvarsym) and tstaticvarsym(sym).is_blocklocal) then
         exit;
       if tabstractnormalvarsym(sym).varoptions*[vo_is_result,vo_is_funcret]<>[] then
         exit;
@@ -646,6 +654,7 @@ implementation
       fieldsym : tfieldvarsym;
       fieldname : tsymstr;
       fielddef : tdef;
+      mainpi : tprocinfo;
     begin
       if not pd.was_anonymous or not assigned(pd.capturedsyms) or (pd.capturedsyms.count=0) then
         exit;
@@ -715,7 +724,7 @@ implementation
             end;
           if symstodo.count>0 then
             begin
-              if curpd.owner.symtabletype<>localsymtable then
+              if not (curpd.owner.symtabletype in [localsymtable,staticsymtable]) then
                 internalerror(2022011001);
               { there are still symbols left, so before we move to the parent
                 procdef we add the OuterSelf field to set up the chain of
@@ -723,13 +732,26 @@ implementation
               {$ifdef DEBUG_CAPTURER}writeln('Initialize capturer for ',curpd.procsym.name);{$endif}
               { we no longer need the curpd, but we need the parent, so change
                 curpd here }
-                curpd:=tprocdef(curpd.owner.defowner);
+                if curpd.owner.symtabletype=localsymtable then
+                  curpd:=tprocdef(curpd.owner.defowner)
+                else
+                  begin
+                    { the main program, or a unit's initialization or finalization }
+                    mainpi:=owner;
+                    while assigned(mainpi.parent) do
+                      mainpi:=mainpi.parent;
+                    if (mainpi.procdef=curpd) or
+                       (mainpi.procdef.localst.symtabletype<>staticsymtable) then
+                      internalerror(2026122204);
+                    curpd:=mainpi.procdef;
+                  end;
                 if curpd.typ<>procdef then
                   internalerror(2022011002);
               if not assigned(subcapturer.symtable.find(outer_self_field_name)) then
                 begin
                   {$ifdef DEBUG_CAPTURER}writeln('Adding field OuterSelf to ',subcapturer.typesym.name);{$endif}
-                  if subcapturer.owner.symtablelevel>normal_function_level then
+                  if (subcapturer.owner.symtablelevel>normal_function_level) or
+                     (curpd.localst.symtabletype=staticsymtable) then
                     begin
                       { the outer self is the capturer of the outer procdef }
                       sym:=get_or_create_capturer(curpd);
@@ -1416,7 +1438,8 @@ implementation
                       if outerself.owner<>owner.procdef.parast then
                         owner.procdef.add_captured_sym(info^.sym,info^.def,info^.fileinfo);
                     end
-                  else if info^.sym.owner.defowner<>owner.procdef then
+                  else if (info^.sym.owner.defowner<>owner.procdef) and
+                     (info^.sym.owner<>owner.procdef.localst) then
                     owner.procdef.add_captured_sym(info^.sym,info^.def,info^.fileinfo);
                 end;
             end;
@@ -1493,9 +1516,13 @@ implementation
       outercapturer : tabstractvarsym;
       alivenode,
       selfnode : tnode;
+      outerpd : tprocdef;
     begin
       if not ctx.procdef.was_anonymous and
-          not (ctx.procdef.owner.symtabletype=localsymtable) then
+          not (ctx.procdef.owner.symtabletype=localsymtable) and
+          { an anonymous function of the main program or of a unit's initialization
+            or finalization that is called without being assigned }
+          not (po_anonymous in ctx.procdef.procoptions) then
         exit;
       selffield:=tfieldvarsym(tobjectdef(capturer.vardef).symtable.find(outer_self_field_name));
       if not assigned(selffield) then
@@ -1511,12 +1538,16 @@ implementation
         end
       else
         begin
-          outercapturer:=get_capturer(tprocdef(ctx.procdef.owner.defowner));
+          if ctx.procdef.owner.symtabletype=localsymtable then
+            outerpd:=tprocdef(ctx.procdef.owner.defowner)
+          else
+            outerpd:=ctx.parent.procdef;
+          outercapturer:=get_capturer(outerpd);
           if not assigned(outercapturer) then
             internalerror(2022011605);
           selfnode:=cloadnode.create(outercapturer,outercapturer.owner);
           make_not_regable(selfnode,[ra_different_scope]);
-          outeralive:=get_capturer_alive(tprocdef(ctx.procdef.owner.defowner));
+          outeralive:=get_capturer_alive(outerpd);
           if not assigned(outeralive) then
             internalerror(2022051706);
           alivenode:=cloadnode.create(outeralive,outeralive.owner);
@@ -1547,21 +1578,71 @@ implementation
     var
       capturer_sym,
       keepalive_sym : tabstractvarsym;
+      block : tnode;
+      blockstmt : tstatementnode;
     begin
       if ctx.procdef.has_capturer then
         begin
           capturer_sym:=get_capturer(ctx.procdef);
           {$ifdef DEBUG_CAPTURER}writeln('initialize_capturer @ ',ctx.procdef.procsym.RealName);{$endif}
 
-          addstatement(stmt,instantiate_capturer(capturer_sym));
-          attach_outer_capturer(ctx,capturer_sym,stmt);
-          initialize_captured_paras(ctx.procdef,capturer_sym,stmt);
+          block:=internalstatements(blockstmt);
+          addstatement(blockstmt,instantiate_capturer(capturer_sym));
+          attach_outer_capturer(ctx,capturer_sym,blockstmt);
+          initialize_captured_paras(ctx.procdef,capturer_sym,blockstmt);
 
           keepalive_sym:=get_capturer_alive(ctx.procdef);
           if not assigned(keepalive_sym) then
             internalerror(2022010701);
-          addstatement(stmt,cassignmentnode.create(cloadnode.create(keepalive_sym,keepalive_sym.owner),load_capturer(capturer_sym)));
+          addstatement(blockstmt,cassignmentnode.create(cloadnode.create(keepalive_sym,keepalive_sym.owner),load_capturer(capturer_sym)));
+
+          { the finalization uses the instance of the initialization if there is
+            one: it can also run without the initialization, for example after
+            a Halt in another unit }
+          if ctx.procdef.proctypeoption=potype_unitfinalize then
+            block:=cifnode.create(
+                     caddnode.create(equaln,load_capturer(capturer_sym),cnilnode.create),
+                     block,
+                     nil);
+          addstatement(stmt,block);
         end;
+    end;
+
+
+  { whether a static variable declared in a statement list of pd is captured by capturer }
+  function is_captured_blocklocal(sym:tsym;capturer:tabstractvarsym):boolean;
+    begin
+      result:=(sym.typ=staticvarsym) and
+        tstaticvarsym(sym).is_blocklocal and
+        tstaticvarsym(sym).is_captured and
+        (tstaticvarsym(sym).capture_sym.owner.defowner=capturer.vardef);
+    end;
+
+
+  procedure release_capturer(ctx:tprocinfo;var code:tnode);
+    var
+      capturer,
+      keepalive : tabstractvarsym;
+      cleanup : tnode;
+      stmt : tstatementnode;
+      i : longint;
+    begin
+      if not ctx.procdef.has_capturer or
+         (ctx.procdef.localst.symtabletype<>staticsymtable) then
+        exit;
+      capturer:=get_capturer(ctx.procdef);
+      for i:=0 to ctx.procdef.localst.symlist.count-1 do
+        if is_captured_blocklocal(tsym(ctx.procdef.localst.symlist[i]),capturer) then
+          begin
+            keepalive:=get_capturer_alive(ctx.procdef);
+            cleanup:=internalstatements(stmt);
+            { a finalization that captures variables makes a new instance then }
+            addstatement(stmt,cassignmentnode.create(load_capturer(capturer),cnilnode.create));
+            addstatement(stmt,cassignmentnode.create(cloadnode.create(keepalive,keepalive.owner),cnilnode.create));
+            code:=ctryfinallynode.create(code,cleanup);
+            typecheckpass(code);
+            exit;
+          end;
     end;
 
 
@@ -1785,7 +1866,12 @@ implementation
             end;
         end;
 
-      if (pd.parast.symtablelevel>normal_function_level) and
+      if (
+            (pd.parast.symtablelevel>normal_function_level) or
+            { a nested function of the main program or of a unit's initialization or
+              finalization }
+            ((po_anonymous in pd.procoptions) and not pd.was_anonymous)
+          ) and
           assigned(pd.capturedsyms) and
           (pd.capturedsyms.count>0) then
         begin
@@ -1838,7 +1924,8 @@ implementation
           for i:=0 to pd.localst.symlist.count-1 do
             begin
               sym:=tsym(pd.localst.symlist[i]);
-              if sym.typ<>localvarsym then
+              if (sym.typ<>localvarsym) and
+                 not is_captured_blocklocal(sym,tabstractvarsym(selfsym)) then
                 continue;
               if assigned(tabstractnormalvarsym(sym).capture_sym) then
                 if capturedsyms.indexof(sym)<0 then

@@ -5005,6 +5005,8 @@ begin
 { Temporary defines, until things settle down }
   def_system_macro('FPC_HAS_OPERATOR_ENUMERATOR');
   def_system_macro('FPC_HAS_CONSTREF');
+  { the inlinevars modeswitch exists }
+  def_system_macro('FPC_HAS_INLINE_VARS');
   def_system_macro('FPC_STATICRIPFIXED');
   def_system_macro('FPC_VARIANTCOPY_FIXED');
   def_system_macro('FPC_DYNARRAYCOPY_FIXED');

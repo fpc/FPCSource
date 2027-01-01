@@ -3004,7 +3004,7 @@ implementation
              the module is compiled, so we can get crashes on high level targets
              if they still need it while e.g. writing assembler code }
            while assigned(insertstack) and
-                 (insertstack^.symtable.symtabletype in [exceptsymtable,withsymtable]) do
+                 (insertstack^.symtable.symtabletype in [exceptsymtable,withsymtable,scopesymtable]) do
              insertstack:=insertstack^.next;
            if not assigned(insertstack) then
              internalerror(200602044);
@@ -7419,7 +7419,10 @@ implementation
                  (
                    not (po_anonymous in procoptions) or
                    not assigned(capturedsyms) or
-                   (capturedsyms.count=0)
+                   (capturedsyms.count=0) or
+                   { what it captures of the main program or of a unit's
+                     initialization or finalization is static }
+                   (owner.symtabletype=staticsymtable)
                  );
       end;
 

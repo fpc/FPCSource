@@ -191,7 +191,7 @@ implementation
     function GetSymName(Sym : TSymEntry) : string;
     begin
       if Not (cs_stabs_preservecase in current_settings.globalswitches) then
-        result := Sym.Name
+        result := sym_source_upname(Sym)
       else
         result := Sym.RealName;
       if (Sym.typ=typesym) and (ttypesym(Sym).Fprettyname<>'') then

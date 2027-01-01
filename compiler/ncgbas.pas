@@ -524,7 +524,7 @@ interface
           begin
             { get a (persistent) temp }
             if is_managed_type(tempinfo^.typedef) and
-              not(ti_const in tempflags) then
+              (tempflags*[ti_const,ti_unmanaged]=[]) then
               begin
                 location_reset_ref(tempinfo^.location,LOC_REFERENCE,def_cgsize(tempinfo^.typedef),0,[]);
                 tg.gethltempmanaged(current_asmdata.CurrAsmList,tempinfo^.typedef,tempinfo^.temptype,tempinfo^.location.reference);

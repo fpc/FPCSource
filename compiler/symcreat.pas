@@ -1992,6 +1992,12 @@ implementation
           symname:='result';
           symrealname:='$result'
         end
+      else if (sym.typ=localvarsym) and tlocalvarsym(sym).is_blocklocal then
+        begin
+          { others can have the same declared name }
+          symname:=sym.name;
+          symrealname:=symname;
+        end
       else
         begin
           symname:=sym.name;

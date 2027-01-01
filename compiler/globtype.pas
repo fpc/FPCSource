@@ -571,7 +571,8 @@ interface
          m_statement_expressions, { if-, case-, try-except-expression }
          m_reordered_operators,  { reordered operators, e.g. "a is not b", "a not in b" }
          m_type_inquiry,         { compile time operator "type of <operand>" }
-         m_record_composition    { enables record composition }
+         m_record_composition,   { enables record composition }
+         m_inline_vars           { Delphi-style inline variable and constant declarations in statement blocks }
        );
        tmodeswitches = set of tmodeswitch;
 
@@ -783,7 +784,8 @@ interface
          'STATEMENTEXPRESSIONS',
          'REORDEREDOPERATORS',
          'TYPEINQUIRY',
-         'RECORDCOMPOSITION'
+         'RECORDCOMPOSITION',
+         'INLINEVARS'
          );
 
 

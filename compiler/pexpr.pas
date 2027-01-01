@@ -39,12 +39,19 @@ interface
         { an identifier can name an attribute class without its suffix. Without
           ef_type_only, an attribute class gives its type node, with the
           arguments still to be read, and anything else is an expression }
-        ef_check_attr_suffix
+        ef_check_attr_suffix,
+        { the expression gives a declaration its type: see ninfer }
+        ef_infer_type
       );
       texprflags = set of texprflag;
 
     { reads a whole expression }
     function expr(dotypecheck:boolean) : tnode;
+
+    { reads assigntoken (":=", or "=" for an inline constant) and an expression, and returns
+      the assignment of the expression to p1; the expression is read as the right side of an
+      assignment statement is (procedural variables and function references included) }
+    function assignment_to(p1:tnode;assigntoken:ttoken):tnode;
 
     { reads an expression without assignments and .. }
     function comp_expr(flags:texprflags):tnode;
@@ -86,7 +93,7 @@ implementation
        fmodule,ppu,
        { pass 1 }
        pass_1,
-       nmat,nadd,nmem,nset,ncnv,ninl,ncon,nld,nflw,nbas,nutils,
+       nmat,nadd,nmem,nset,ncnv,ninl,ncon,nld,nflw,nbas,nutils,ninfer,
        { parser }
        scanner,
        pbase,pinline,ptype,pgenutil,psub,procinfo,cpuinfo
@@ -321,7 +328,7 @@ implementation
        end;
 
 
-     function statement_syssym(l : tinlinenumber) : tnode;
+     function statement_syssym(l : tinlinenumber;flags:texprflags) : tnode;
       var
         p1,p2,paras  : tnode;
         err,
@@ -332,6 +339,8 @@ implementation
         nameof_ok : boolean;
         old_nameof_sym : tsym;
         old_nameof_nextpos : tfileposinfo;
+        srsym : tsym;
+        srsymtable : tsymtable;
       begin
         prev_in_args:=in_args;
         case l of
@@ -983,6 +992,11 @@ implementation
               consume(_LKLAMMER);
               in_args:=true;
               def:=nil;
+              srsym:=nil;
+              if (ef_infer_type in flags) and
+                 not parse_generic and
+                 (current_scanner.token=_ID) then
+                searchsym(current_scanner.pattern,srsym,srsymtable);
               single_type(def,[stoAllowSpecialization]);
               statement_syssym:=cerrornode.create;
               if def<>generrordef then
@@ -993,6 +1007,12 @@ implementation
                   begin
                     statement_syssym.free;
                     statement_syssym:=geninlinenode(in_default_x,false,ctypenode.create(def));
+                    { "var x := Default(T)" gives x the type T, whatever T stands for }
+                    if assigned(srsym) and
+                       (srsym.typ=typesym) and
+                       (sp_generic_para in srsym.symoptions) and
+                       (ttypesym(srsym).typedef=def) then
+                      infer_default(statement_syssym,def);
                   end;
               { consume the right bracket here for a nicer error position }
               consume(_RKLAMMER);
@@ -1891,7 +1911,7 @@ implementation
       end;
 
 
-    function handle_factor_typenode(hdef:tdef;getaddr:boolean;var again:boolean;sym:tsym;typeonly:boolean):tnode;
+    function handle_factor_typenode(hdef:tdef;getaddr:boolean;var again:boolean;sym:tsym;flags:texprflags):tnode;
       var
         srsym : tsym;
         srsymtable : tsymtable;
@@ -1906,10 +1926,10 @@ implementation
          { allow Ordinal(Value) for type declarations since it
            can be an enumeration declaration or a set lke:
            (OrdinalType(const1)..OrdinalType(const2) }
-         if (not typeonly or is_ordinal(hdef)) and
+         if (not(ef_type_only in flags) or is_ordinal(hdef)) and
             try_to_consume(_LKLAMMER) then
           begin
-            result:=comp_expr([ef_accept_equal]);
+            result:=comp_expr([ef_accept_equal]+flags*[ef_infer_type]);
             consume(_RKLAMMER);
             { type casts to class helpers aren't allowed }
             if is_objectpascal_helper(hdef) then
@@ -3228,16 +3248,15 @@ implementation
 
     function factor_handle_sym(srsym:tsym;srsymtable:tsymtable;var again:boolean;getaddr:boolean;unit_found:boolean;flags:texprflags;var spezcontext:tspecializationcontext):tnode;
 
-      { whether only the type itself is read, and no cast to it }
-      function typeonly(def:tdef):boolean;
+      { adds ef_type_only where only the type itself is read, and no cast to it }
+      function typeflags(def:tdef):texprflags;
         begin
-          result:=(ef_type_only in flags) or
-            (
-              (ef_check_attr_suffix in flags) and
-              (current_scanner.token in tokens_after_attribute_class) and
-              is_class(def) and
-              is_system_custom_attribute_descendant(def)
-            );
+          result:=flags;
+          if (ef_check_attr_suffix in flags) and
+             (current_scanner.token in tokens_after_attribute_class) and
+             is_class(def) and
+             is_system_custom_attribute_descendant(def) then
+            include(result,ef_type_only);
         end;
 
       var
@@ -3322,7 +3341,12 @@ implementation
 
           syssym :
             begin
-              result:=statement_syssym(tsyssym(srsym).number);
+              result:=statement_syssym(tsyssym(srsym).number,flags);
+              if (ef_infer_type in flags) and
+                 ((tsyssym(srsym).number=in_sizeof_x) or
+                  (tsyssym(srsym).number=in_bitsizeof_x) or
+                  (tsyssym(srsym).number=in_length_x)) then
+                infer_size(result);
             end;
 
           typesym :
@@ -3356,7 +3380,7 @@ implementation
                              if srsym.typ<>typesym then
                                internalerror(2015071705);
                              hdef:=ttypesym(srsym).typedef;
-                             result:=handle_factor_typenode(hdef,getaddr,again,srsym,typeonly(hdef));
+                             result:=handle_factor_typenode(hdef,getaddr,again,srsym,typeflags(hdef));
                            end;
                        end
                      else
@@ -3368,7 +3392,7 @@ implementation
                      if ((hdef=cvarianttype) or (hdef=colevarianttype)) and
                         not(cs_compilesystem in current_settings.moduleswitches) then
                        include(current_module.moduleflags,mf_uses_variants);
-                     result:=handle_factor_typenode(hdef,getaddr,again,srsym,typeonly(hdef));
+                     result:=handle_factor_typenode(hdef,getaddr,again,srsym,typeflags(hdef));
                    end;
                end;
             end;
@@ -4016,7 +4040,7 @@ implementation
              buildp:=carrayconstructornode.create(nil,buildp)
            else
             repeat
-              p1:=comp_expr([ef_accept_equal]);
+              p1:=comp_expr([ef_accept_equal]+flags*[ef_infer_type]);
               if try_to_consume(_POINTPOINT) then
                 begin
                   p2:=comp_expr([ef_accept_equal]);
@@ -4078,6 +4102,8 @@ implementation
          dopostfix,
          again,
          updatefpos,
+         isidentifier,
+         isnamedconst,
          nodechanged  : boolean;
          oldprocvardef : tprocvardef;
          oldfuncrefdef : tobjectdef;
@@ -4086,6 +4112,8 @@ implementation
           p1 may be freed and reallocated in the same place!  }
         dopostfix:=true;
         updatefpos:=false;
+        isidentifier:=false;
+        isnamedconst:=false;
         p1:=nil;
         filepos:=current_tokenpos;
         again:=false;
@@ -4111,6 +4139,10 @@ implementation
                 same as filepos (so setting it again doesn't hurt).  }
               p1.fileinfo:=filepos;
               filepos:=current_tokenpos;
+              if ef_infer_type in flags then
+                infer_typecast(p1);
+              isnamedconst:=p1.nodetype=ordconstn;
+              isidentifier:=true;
             end;
            { handle post fix operators }
            if (p1.nodetype=specializen) then
@@ -4459,6 +4491,8 @@ implementation
                     p1:=comp_expr([ef_accept_equal]);
                     consume(_RKLAMMER);
                     p1:=ctypeconvnode.create_explicit(p1,hdef);
+                    if ef_infer_type in flags then
+                      infer_typecast(p1);
                     { handle postfix operators here e.g. string(a)[10] }
                     again:=true;
                     postfixoperators(p1,again,getaddr);
@@ -4591,7 +4625,7 @@ implementation
              _LKLAMMER :
                begin
                  consume(_LKLAMMER);
-                 p1:=comp_expr([ef_accept_equal]);
+                 p1:=comp_expr([ef_accept_equal]+flags*[ef_infer_type]);
                  consume(_RKLAMMER);
                  { it's not a good solution
                    but (a+b)^ makes some problems  }
@@ -4612,7 +4646,7 @@ implementation
              _PLUS :
                begin
                  consume(_PLUS);
-                 p1:=factor(false,[]);
+                 p1:=factor(false,flags*[ef_infer_type]);
                  p1:=cunaryplusnode.create(p1);
                end;
 
@@ -4625,7 +4659,7 @@ implementation
                       { -9223372036854775808 as int64 (JM)           }
                       { and -922337203685477.5808 as currency        }
                       current_scanner.pattern := '-'+current_scanner.pattern;
-                      p1:=sub_expr(oppower,[],nil);
+                      p1:=sub_expr(oppower,flags*[ef_infer_type],nil);
                       {  -1 ** 4 should be - (1 ** 4) and not
                          (-1) ** 4
                          This was the reason of tw0869.pp test failure PM }
@@ -4649,9 +4683,9 @@ implementation
                  else
                    begin
                      if m_isolike_unary_minus in current_settings.modeswitches then
-                       p1:=sub_expr(opmultiply,[],nil)
+                       p1:=sub_expr(opmultiply,flags*[ef_infer_type],nil)
                      else
-                       p1:=sub_expr(oppower,[],nil);
+                       p1:=sub_expr(oppower,flags*[ef_infer_type],nil);
 
                      p1:=cunaryminusnode.create(p1);
                    end;
@@ -4660,7 +4694,7 @@ implementation
              _OP_NOT :
                begin
                  consume(_OP_NOT);
-                 p1:=factor(false,[]);
+                 p1:=factor(false,flags*[ef_infer_type]);
                  p1:=cnotnode.create(p1);
                end;
 
@@ -4690,7 +4724,9 @@ implementation
                      again:=false;
                      { handle type cast "type of <operand>(<expr>)" and
                        member access like a normal type }
-                     p1:=handle_factor_typenode(hdef,getaddr,again,hdef.typesym,ef_type_only in flags);
+                     p1:=handle_factor_typenode(hdef,getaddr,again,hdef.typesym,flags);
+                     if ef_infer_type in flags then
+                       infer_typecast(p1);
                      postfixoperators(p1,again,getaddr);
                    end;
                end;
@@ -4767,12 +4803,24 @@ implementation
 
         parse_unambiguous_inline_specialization(p1,flags);
 
+        if (ef_infer_type in flags) and
+           (p1.nodetype in [unaryminusn,unaryplusn,notn]) and
+           not assigned(p1.resultdef) then
+          begin
+            p1.fileinfo:=filepos;
+            infer_operation(p1);
+          end;
+
         { get the resultdef for the node if nothing stops us }
         if (not assigned(p1.resultdef)) and dopostfix then
           begin
             do_typecheckpass_changed(p1,nodechanged);
             updatefpos:=updatefpos or nodechanged;
           end;
+
+        if isidentifier and
+           (ef_infer_type in flags) then
+          infer_operand(p1,isnamedconst);
 
         if assigned(p1) and
            updatefpos then
@@ -4790,7 +4838,7 @@ implementation
           internalerror(2011053001);
         again:=false;
         { handle potential typecasts, etc }
-        p1:=handle_factor_typenode(def,false,again,nil,false);
+        p1:=handle_factor_typenode(def,false,again,nil,[]);
         { parse postfix operators }
         postfixoperators(p1,again,false);
         if assigned(p1) and (p1.nodetype=typen) then
@@ -4910,7 +4958,7 @@ implementation
         result:=assigned(srsym);
       end;
 
-    function generate_inline_specialization(gendef:tdef;n:tnode;filepos:tfileposinfo;parseddef:tdef;gensym:tsym;p2:tnode):tnode;
+    function generate_inline_specialization(gendef:tdef;n:tnode;filepos:tfileposinfo;parseddef:tdef;gensym:tsym;p2:tnode;flags:texprflags):tnode;
       var
         again,
         getaddr,
@@ -5055,7 +5103,7 @@ implementation
                 end
               else
                 { handle potential typecasts, etc }
-                result:=handle_factor_typenode(gendef,nameof_active,again,nil,false);
+                result:=handle_factor_typenode(gendef,nameof_active,again,nil,flags*[ef_infer_type]);
           end;
 
         { parse postfix operators, NameOf does not need an instance }
@@ -5069,7 +5117,7 @@ implementation
         spezcontext := nil;
       end;
 
-    function maybe_handle_specialization(var p1,p2:tnode;filepos:tfileposinfo):boolean;
+    function maybe_handle_specialization(var p1,p2:tnode;filepos:tfileposinfo;flags:texprflags):boolean;
       var
         gensym : tsym;
         parseddef,
@@ -5104,7 +5152,7 @@ implementation
             { check the hints for parseddef }
             check_hints(parseddef.typesym,parseddef.typesym.symoptions,parseddef.typesym.deprecatedmsg,p1.fileinfo);
 
-            ptmp:=generate_inline_specialization(gendef,p1,filepos,parseddef,gensym,p2);
+            ptmp:=generate_inline_specialization(gendef,p1,filepos,parseddef,gensym,p2,flags);
 
             { we don't need these nodes anymore }
             p1.free;
@@ -5183,7 +5231,7 @@ implementation
         { a type argument is a factor; an expression would take the ">>" that
           closes two lists as a shift }
         p2:=factor(false,[]);
-        if not maybe_handle_specialization(p1,p2,filepos) then
+        if not maybe_handle_specialization(p1,p2,filepos,flags) then
           begin
             { no type arguments, and the generic cannot be compared }
             if assigned(resolve_generic_dummysym(tspecializenode(p1).sym.name)) then
@@ -5253,7 +5301,7 @@ implementation
                    try_to_consume(_OP_NOT);
                end;
              if pred_level=highest_precedence then
-               p2:=factor(false,[])
+               p2:=factor(false,flags*[ef_infer_type])
              else
                p2:=sub_expr(succ(pred_level),flags-[ef_check_attr_suffix]+[ef_accept_equal],nil);
              case oldt of
@@ -5271,7 +5319,7 @@ implementation
                  p1:=caddnode.create(gtn,p1,p2);
                _LT :
                  begin
-                   if maybe_handle_specialization(p1,p2,filepos) then
+                   if maybe_handle_specialization(p1,p2,filepos,flags) then
                      begin
                        { with p1 now set we are in reality directly behind the
                          call to "factor" thus we need to call down to that
@@ -5393,7 +5441,7 @@ implementation
                          else
                            internalerror(2015072401);
 
-                       ptmp:=generate_inline_specialization(gendef,p2,filepos,nil,gensym,nil);
+                       ptmp:=generate_inline_specialization(gendef,p2,filepos,nil,gensym,nil,flags);
 
                        { we don't need the old p2 anymore }
                        p2.Free;
@@ -5468,6 +5516,8 @@ implementation
                  internalerror(2019050529);
              end;
              p1.fileinfo:=filepos;
+             if ef_infer_type in flags then
+               infer_operation(p1);
            end
           else
            break;
@@ -5479,7 +5529,7 @@ implementation
             filepos:=current_tokenpos;
             consume(current_scanner.token);
             p2:=factor(false,[]);
-            if maybe_handle_specialization(p1,p2,filepos) then
+            if maybe_handle_specialization(p1,p2,filepos,flags) then
               begin
                 { with p1 now set we are in reality directly behind the
                   call to "factor" thus we need to call down to that
@@ -5540,22 +5590,7 @@ implementation
                 p1:=crangenode.create(p1,p2);
              end;
            _ASSIGNMENT :
-             begin
-                consume(_ASSIGNMENT);
-                if assigned(p1.resultdef) then
-                  if (p1.resultdef.typ=procvardef) then
-                    getprocvardef:=tprocvardef(p1.resultdef)
-                  else if is_invokable(p1.resultdef) then
-                    getfuncrefdef:=tobjectdef(p1.resultdef);
-                p2:=sub_expr(opcompare,[ef_accept_equal],nil);
-                if assigned(getprocvardef) then
-                  handle_procvar(getprocvardef,p2)
-                else if assigned(getfuncrefdef) then
-                  handle_funcref(getfuncrefdef,p2);
-                getprocvardef:=nil;
-                getfuncrefdef:=nil;
-                p1:=cassignmentnode.create(p1,p2);
-             end;
+             p1:=assignment_to(p1,_ASSIGNMENT);
            _PLUSASN :
              begin
                if not(cs_support_c_operators in current_settings.moduleswitches) then
@@ -5603,6 +5638,31 @@ implementation
          if updatefpos then
            p1.fileinfo:=filepos;
          expr:=p1;
+      end;
+
+
+    function assignment_to(p1:tnode;assigntoken:ttoken):tnode;
+      var
+        p2 : tnode;
+        oldafterassignment : boolean;
+      begin
+        oldafterassignment:=afterassignment;
+        afterassignment:=true;
+        consume(assigntoken);
+        if assigned(p1.resultdef) then
+          if (p1.resultdef.typ=procvardef) then
+            getprocvardef:=tprocvardef(p1.resultdef)
+          else if is_invokable(p1.resultdef) then
+            getfuncrefdef:=tobjectdef(p1.resultdef);
+        p2:=sub_expr(opcompare,[ef_accept_equal],nil);
+        if assigned(getprocvardef) then
+          handle_procvar(getprocvardef,p2)
+        else if assigned(getfuncrefdef) then
+          handle_funcref(getfuncrefdef,p2);
+        getprocvardef:=nil;
+        getfuncrefdef:=nil;
+        result:=cassignmentnode.create(p1,p2);
+        afterassignment:=oldafterassignment;
       end;
 
     function get_intconst:TConstExprInt;

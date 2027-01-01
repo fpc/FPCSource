@@ -5745,6 +5745,9 @@ implementation
             { inherit addr_taken flag }
             if (tabstractvarsym(p).addr_taken) then
               tempnode.includetempflag(ti_addr_taken);
+            { the block an inline variable is declared in initializes and finalizes it }
+            if tabstractnormalvarsym(p).is_blocklocal then
+              tempnode.includetempflag(ti_unmanaged);
             inlinelocals[indexnr] := ctemprefnode.create(tempnode);
           end;
       end;

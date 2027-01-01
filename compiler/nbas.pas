@@ -197,6 +197,8 @@ interface
          { if this is a managed temp, it doesn't have to be finalised before use
          }
          ti_nofini,
+         { the statements that use the temp initialize and finalize it, whatever its type }
+         ti_unmanaged,
          { the value described by this temp. node is const/immutable, this is important for
            managed types like ansistrings where temp. refs are pointers to the actual value
            -- in this case, assignments to the temp do not increase the
@@ -219,7 +221,7 @@ interface
        ttempinfoflags = set of ttempinfoflag;
 
      const
-       tempinfostoreflags = [ti_may_be_in_reg,ti_addr_taken,ti_reference,ti_readonly,ti_no_final_regsync,ti_nofini,ti_const];
+       tempinfostoreflags = [ti_may_be_in_reg,ti_addr_taken,ti_reference,ti_readonly,ti_no_final_regsync,ti_nofini,ti_unmanaged,ti_const];
 
      type
        { to allow access to the location by temp references even after the temp has }
@@ -1555,7 +1557,7 @@ implementation
         result := nil;
         expectloc:=LOC_VOID;
         { temps which are immutable do not need to be initialized/finalized }
-        if (tempinfo^.typedef.needs_inittable) and not(ti_const in tempflags) then
+        if (tempinfo^.typedef.needs_inittable) and (tempflags*[ti_const,ti_unmanaged]=[]) then
           include(current_procinfo.flags,pi_needs_implicit_finally);
         if assigned(tempinfo^.withnode) then
           firstpass(tempinfo^.withnode);

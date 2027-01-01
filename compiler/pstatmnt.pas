@@ -56,7 +56,7 @@ implementation
        nutils,ngenutil,nbas,ncal,nmem,nset,ncnv,ncon,nld,nflw,ninl,
        { parser }
        scanner,
-       pbase,ptype,pexpr,
+       pbase,ptype,pexpr,pinlvar,
        { codegen }
        procinfo,cgbase,
 {$ifdef x86_64}
@@ -68,7 +68,9 @@ implementation
        switches;
 
 
-    function statement : tnode;forward;
+    { listscope: the scope of the statement list the statement belongs to, nil if it is not
+      a statement of a list }
+    function statement(listscope:pinlinescope=nil) : tnode;forward;
 
 
     function is_anonymous_procdef(def : tdef) : boolean;
@@ -436,26 +438,30 @@ implementation
 
       var
          first,last : tstatementnode;
+         scope : tinlinescope;
 
       begin
          first:=nil;
          last:=nil;
+         init_inline_scope(scope);
          while current_scanner.token<>_END do
            begin
               if first=nil then
                 begin
-                   last:=cstatementnode.create(statement,nil);
+                   last:=cstatementnode.create(statement(@scope),nil);
                    first:=last;
                 end
               else
                 begin
-                   last.right:=cstatementnode.create(statement,nil);
+                   last.right:=cstatementnode.create(statement(@scope),nil);
                    last:=tstatementnode(last.right);
                 end;
+              inc(scope.count);
               if not try_to_consume(_SEMICOLON) then
                 break;
               consume_emptystats;
            end;
+         close_inline_scope(scope,first);
          consume(_END);
          statements_til_end:=cblocknode.create(first);
          if assigned(first) then
@@ -763,28 +769,33 @@ implementation
 
       var
          first,last,p_e : tnode;
+         scope : tinlinescope;
 
       begin
          consume(_REPEAT);
 
          first:=nil;
          last:=nil;
+         init_inline_scope(scope);
          while current_scanner.token<>_UNTIL do
            begin
               if first=nil then
                 begin
-                   last:=cstatementnode.create(statement,nil);
+                   last:=cstatementnode.create(statement(@scope),nil);
                    first:=last;
                 end
               else
                 begin
-                   tstatementnode(last).right:=cstatementnode.create(statement,nil);
+                   tstatementnode(last).right:=cstatementnode.create(statement(@scope),nil);
                    last:=tstatementnode(last).right;
                 end;
+              inc(scope.count);
               if not try_to_consume(_SEMICOLON) then
                 break;
               consume_emptystats;
            end;
+         { a variable of the loop body is not visible in the condition }
+         close_inline_scope(scope,first);
          consume(_UNTIL);
 
          first:=cblocknode.create(first);
@@ -836,12 +847,11 @@ implementation
               adaptrange(fordef,tordconstnode(hp).value,false,false,true);
           end;
 
-        function for_loop_create(hloopvar: tnode): tnode;
+        { hfrom, hto and backward are read here unless hfrom is assigned }
+        function for_loop_create(hloopvar,hfrom,hto: tnode; backward: boolean): tnode;
           var
              hp,
-             hblock,
-             hto,hfrom : tnode;
-             backward : boolean;
+             hblock : tnode;
              loopvarsym : tabstractvarsym;
           begin
              { Check loop variable }
@@ -938,18 +948,21 @@ implementation
              else
                MessagePos(hloopvar.fileinfo,type_e_illegal_count_var);
 
-             hfrom:=comp_expr([ef_accept_equal]);
-
-             if try_to_consume(_DOWNTO) then
-               backward:=true
-             else
+             if not assigned(hfrom) then
                begin
-                 consume(_TO);
-                 backward:=false;
-               end;
+                 hfrom:=comp_expr([ef_accept_equal]);
 
-             hto:=comp_expr([ef_accept_equal]);
-             consume(_DO);
+                 if try_to_consume(_DOWNTO) then
+                   backward:=true
+                 else
+                   begin
+                     consume(_TO);
+                     backward:=false;
+                   end;
+
+                 hto:=comp_expr([ef_accept_equal]);
+                 consume(_DO);
+               end;
 
              { Check if the constants fit in the range }
              check_range(hfrom,hloopvar.resultdef);
@@ -988,9 +1001,10 @@ implementation
           end;
 
 
-          function for_in_loop_create(hloopvar: tnode): tnode;
+          { expr is read here unless it is assigned; isinline: the loop declares its variable }
+          function for_in_loop_create(hloopvar,expr: tnode; isinline: boolean): tnode;
             var
-              expr,hloopbody,hp: tnode;
+              hloopbody,hp: tnode;
               loopvarsym: tabstractvarsym;
             begin
               hp:=skip_nodes_before_load(hloopvar);
@@ -1002,9 +1016,11 @@ implementation
               else
                 loopvarsym:=nil;
 
-              expr:=comp_expr([ef_accept_equal]);
-
-              consume(_DO);
+              if not assigned(expr) then
+                begin
+                  expr:=comp_expr([ef_accept_equal]);
+                  consume(_DO);
+                end;
 
               set_varstate(hloopvar,vs_written,[]);
               set_varstate(hloopvar,vs_read,[vsf_must_be_valid]);
@@ -1012,10 +1028,97 @@ implementation
               hloopbody:=statement;
               if assigned(loopvarsym) then
                 exclude(loopvarsym.varoptions,vo_is_loop_counter);
-              result:=create_for_in_loop(hloopvar,hloopbody,expr);
+              { Delphi: "for var x in ['c','a','a']" iterates over an array, as "var x := [..]"
+                makes one }
+              result:=create_for_in_loop(hloopvar,hloopbody,expr,
+                isinline and (m_delphi in current_settings.modeswitches));
 
               expr.free;
               expr := nil;
+            end;
+
+
+          { "for var x[: t] := a to b do" and "for var x[: t] in expr do": x is visible in
+            the loop body only, and a managed x is finalized after the loop }
+          function for_var_statement: tnode;
+            var
+              orgname : TIDString;
+              namepos : tfileposinfo;
+              hdef : tdef;
+              hfrom,hto,expr,hloopvar,n : tnode;
+              backward,isforin : boolean;
+              vs : tabstractnormalvarsym;
+              oldexceptblock : integer;
+              stat : tstatementnode;
+              names : tscopesymtable;
+              exprflags : texprflags;
+            begin
+              consume(_VAR);
+              orgname:=current_scanner.orgpattern;
+              namepos:=current_tokenpos;
+              consume(_ID);
+              hdef:=nil;
+              exprflags:=[ef_accept_equal];
+              if current_scanner.token=_COLON then
+                inline_var_type(true,hdef)
+              else
+                include(exprflags,ef_infer_type);
+              hfrom:=nil;
+              hto:=nil;
+              expr:=nil;
+              backward:=false;
+              { the bounds and the collection are read before the variable is declared }
+              isforin:=try_to_consume(_IN);
+              if isforin then
+                begin
+                  expr:=comp_expr(exprflags);
+                  consume(_DO);
+                  if not assigned(hdef) then
+                    begin
+                      inline_call_procvar_value(expr,false);
+                      hdef:=forin_element_def(expr);
+                    end;
+                end
+              else
+                begin
+                  { anything else is reported as a missing ":=", as for an ordinary for loop }
+                  consume(_ASSIGNMENT);
+                  hfrom:=comp_expr(exprflags);
+                  if try_to_consume(_DOWNTO) then
+                    backward:=true
+                  else
+                    consume(_TO);
+                  hto:=comp_expr(exprflags);
+                  consume(_DO);
+                  if not assigned(hdef) then
+                    begin
+                      inline_call_procvar_value(hfrom,true);
+                      inline_call_procvar_value(hto,true);
+                      hdef:=for_var_def(hfrom,hto);
+                    end;
+                end;
+              names:=nil;
+              vs:=inline_var_declare(orgname,namepos,hdef,false,names);
+              hloopvar:=cloadnode.create(vs,vs.owner);
+              typecheckpass(hloopvar);
+              oldexceptblock:=current_exceptblock;
+              inline_protect_jumps(hdef);
+              if isforin then
+                result:=for_in_loop_create(hloopvar,expr,true)
+              else
+                result:=for_loop_create(hloopvar,hfrom,hto,backward);
+              current_exceptblock:=oldexceptblock;
+              { finalized after the loop; one an anonymous function uses is not: the loop
+                assigns it each iteration }
+              if is_managed_type(hdef) and inline_var_has_region(vs) then
+                begin
+                  n:=internalstatements(stat);
+                  addstatement(stat,cnodeutils.initialize_data_node(inline_var_load(vs),false));
+                  addstatement(stat,create_cleanup_region(result,
+                    cnodeutils.finalize_data_node(inline_var_load(vs))));
+                  result:=n;
+                end;
+              inline_forget_names(names);
             end;
 
 
@@ -1025,13 +1128,20 @@ implementation
          { parse loop header }
          consume(_FOR);
 
+         if (current_scanner.token=_VAR) and
+            (m_inline_vars in current_settings.modeswitches) then
+           begin
+             result:=for_var_statement;
+             exit;
+           end;
+
          hloopvar:=factor(false,[]);
          valid_for_loopvar(hloopvar,true);
 
          if try_to_consume(_ASSIGNMENT) then
-           result:=for_loop_create(hloopvar)
+           result:=for_loop_create(hloopvar,nil,nil,false)
          else if try_to_consume(_IN) then
-           result:=for_in_loop_create(hloopvar)
+           result:=for_in_loop_create(hloopvar,nil,false)
          else
            begin
              consume(_ASSIGNMENT); // fail
@@ -1468,6 +1578,7 @@ implementation
         excepTSymtable : TSymtable;
         oldcurrent_exceptblock: integer;
         filepostry,filepos_handler,filepos_on: tfileposinfo;
+        scope : tinlinescope;
       begin
         p_default:=nil;
         p_specific:=nil;
@@ -1483,22 +1594,26 @@ implementation
         old_block_type := block_type;
         block_type := bt_body;
 
+        init_inline_scope(scope);
         while (current_scanner.token<>_FINALLY) and (current_scanner.token<>_EXCEPT) do
           begin
             if first=nil then
               begin
-                last:=cstatementnode.create(statement,nil);
+                last:=cstatementnode.create(statement(@scope),nil);
                 first:=last;
               end
             else
               begin
-                tstatementnode(last).right:=cstatementnode.create(statement,nil);
+                tstatementnode(last).right:=cstatementnode.create(statement(@scope),nil);
                 last:=tstatementnode(last).right;
               end;
+            inc(scope.count);
             if not try_to_consume(_SEMICOLON) then
               break;
             consume_emptystats;
           end;
+        { a variable of the try part is not visible in the finally or except part }
+        close_inline_scope(scope,first);
         p_try_block:=cblocknode.create(first);
 
         filepos_handler:=current_filepos;
@@ -1959,7 +2074,7 @@ implementation
       end;
 
 
-    function statement : tnode;
+    function statement(listscope:pinlinescope=nil) : tnode;
       var
          p,
          astatement,
@@ -1968,9 +2083,33 @@ implementation
          srsym      : tsym;
          srsymtable : TSymtable;
          s          : TIDString;
+         ownscope   : tinlinescope;
       begin
          filepos:=current_tokenpos;
          code:=nil;
+         if (current_scanner.token in [_VAR,_CONST]) and
+            (m_inline_vars in current_settings.modeswitches) then
+           begin
+             if assigned(listscope) then
+               code:=inline_declaration(listscope,true)
+             else
+               begin
+                 { a declaration that is a statement on its own: its scope ends with it.
+                   Only Delphi allows this }
+                 if not (m_delphi in current_settings.modeswitches) then
+                   Message(parser_e_inline_decl_needs_block);
+                 init_inline_scope(ownscope);
+                 code:=inline_declaration(@ownscope,false);
+               end;
+             { before the scope ends: an anonymous function in the initial value captures the
+               variable while it is typechecked }
+             typecheckpass(code);
+             if not assigned(listscope) then
+               close_inline_scope(ownscope,nil);
+             code.fileinfo:=filepos;
+             result:=code;
+             exit;
+           end;
          case current_scanner.token of
            _GOTO :
              begin
@@ -2143,7 +2282,8 @@ implementation
                begin
                  if not(current_scanner.token in endtokens) then
                    begin
-                     astatement:=statement();
+                     { a labelled declaration belongs to the statement list too }
+                     astatement:=statement(listscope);
                      typecheckpass(astatement);
                      p:=cblocknode.create(cstatementnode.create(p,cstatementnode.create(astatement,nil)));
                      Include(TBlockNode(p).blocknodeflags, bnf_strippable);
@@ -2216,25 +2356,28 @@ implementation
       var
          first,last : tnode;
          filepos : tfileposinfo;
+         scope : tinlinescope;
 
       begin
          first:=nil;
          last:=nil;
          filepos:=current_tokenpos;
          consume(starttoken);
+         init_inline_scope(scope);
 
          while not((current_scanner.token=_END) or (current_scanner.token=_FINALIZATION)) do
            begin
               if first=nil then
                 begin
-                   last:=cstatementnode.create(statement,nil);
+                   last:=cstatementnode.create(statement(@scope),nil);
                    first:=last;
                 end
               else
                 begin
-                   tstatementnode(last).right:=cstatementnode.create(statement,nil);
+                   tstatementnode(last).right:=cstatementnode.create(statement(@scope),nil);
                    last:=tstatementnode(last).right;
                 end;
+              inc(scope.count);
               if ((current_scanner.token=_END) or (current_scanner.token=_FINALIZATION)) then
                 break
               else
@@ -2249,6 +2392,8 @@ implementation
                 end;
               consume_emptystats;
            end;
+
+         close_inline_scope(scope,first);
 
          { don't consume the finalization token, it is consumed when
            reading the finalization block, but allow it only after

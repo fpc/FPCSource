@@ -620,7 +620,7 @@ implementation
                 if assigned(def.owner) then
                   srsymtable:=def.owner
                 else
-                  srsymtable:=symtablestack.top;
+                  srsymtable:=symtablestack.topnoscope;
               end
             else
               symname:='';
@@ -2018,7 +2018,10 @@ implementation
                       if not (cs_scopedenums in current_settings.localswitches) or
                           { also provide the global symbol for anonymous enums }
                           not assigned(newsym) then
-                        tstoredsymtable(aktenumdef.owner).insertsym(cenumsym.create(s,aktenumdef,longint(l.svalue)));
+                        begin
+                          check_scopes_for_duplicate(s);
+                          tstoredsymtable(aktenumdef.owner).insertsym(cenumsym.create(s,aktenumdef,longint(l.svalue)));
+                        end;
                       current_tokenpos:=storepos;
                     end;
                 until not try_to_consume(_COMMA);
