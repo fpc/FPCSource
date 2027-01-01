@@ -1522,11 +1522,12 @@ type
   end;
   TPas2JSRefUses = array of TPas2JSRefUse;
 
-  { TPas2JSInitVar - local variable, whose first use is an assignment or a for loop }
+  { TPas2JSInitVar - local variable, that is set before it is read }
 
   TPas2JSInitVar = record
     Decl: TPasElement; // TPasVariable or TPasResultElement
-    Statement: TPasImplElement; // TPasImplAssign or TPasImplForLoop
+    Statement: TPasImplElement; // TPasImplAssign, TPasImplForLoop or a SetLength call
+                                // nil if the variable only needs no initial value
     OnlyInLoops: boolean; // true if all uses are in for loops with Decl as loop variable
     VarSt: TJSElement; // the "var Decl = initvalue", owned by the statement list
     Moved: boolean; // true if Statement contains the "var" of Decl
@@ -8732,7 +8733,16 @@ function TPas2JSResolver.GetInitVars(ImplProc: TPasProcedure): TPas2JSInitVars;
 // returns the local variables, that are set before they are read:
 // - in the innermost statement list containing all uses the first statement
 //   using the variable is "v:=value" or a for loop with loop variable v.
+// - or the first statement using the variable is a SetLength outside of loops.
 // - or all uses are in for loops with loop variable v.
+// - or every path sets the variable before reading it, then Statement is nil.
+type
+  TInitState = (
+    isUnset, // not set on every path, not read
+    isSet,   // set on every path, that reaches the next statement
+    isLeft,  // the next statement is not reached: exit, break, continue or raise
+    isRead   // can be read before it is set
+    );
 var
   Data: TInitUseData;
 
@@ -8759,29 +8769,72 @@ var
     Result.InDeclarations:=true;
   end;
 
-  function HasUse(Expr: TPasExpr; Decl: TPasElement): boolean;
+  function HasUse(El, Decl: TPasElement): boolean;
   var
     ExprData: TInitUseData;
     j: Integer;
   begin
     Result:=false;
-    if Expr=nil then exit;
+    if El=nil then exit;
     ExprData:=NewData;
-    Expr.ForEachCall(@OnCollectInitUse,@ExprData);
+    El.ForEachCall(@OnCollectInitUse,@ExprData);
     for j:=0 to length(ExprData.VarUses)-1 do
       if ExprData.VarUses[j].Decl=Decl then
         exit(true);
   end;
 
-  function HasContinueBefore(Block: TPasImplBlock; Statement: TPasElement): boolean;
+  function HasContinue(Block: TPasImplBlock; Count: integer): boolean;
+  // true if one of the first Count statements of Block contains a continue
   var
     BlockData: TInitUseData;
     j: Integer;
   begin
     BlockData:=NewData;
-    for j:=0 to Block.Elements.IndexOf(Statement)-1 do
+    for j:=0 to Count-1 do
       TPasElement(Block.Elements[j]).ForEachCall(@OnCollectInitUse,@BlockData);
     Result:=BlockData.HasContinue;
+  end;
+
+  function GetBuiltIn(Expr: TPasExpr): TResolverBuiltInProc;
+  // returns the called built-in procedure or bfCustom
+  var
+    Decl: TPasElement;
+  begin
+    Result:=bfCustom;
+    if Expr is TParamsExpr then
+      Expr:=TParamsExpr(Expr).Value;
+    if (Expr=nil) or not (Expr.CustomData is TResolvedReference) then exit;
+    Decl:=TResolvedReference(Expr.CustomData).Declaration;
+    if (Decl is TPasUnresolvedSymbolRef)
+        and (Decl.CustomData is TResElDataBuiltInProc) then
+      Result:=TResElDataBuiltInProc(Decl.CustomData).BuiltIn;
+  end;
+
+  function IsInLoop(El: TPasElement): boolean;
+  begin
+    while El<>Data.Body do
+      begin
+      if (El.ClassType=TPasImplRepeatUntil) or (El.ClassType=TPasImplWhileDo)
+          or (El.ClassType=TPasImplForLoop) then
+        exit(true);
+      El:=El.Parent;
+      end;
+    Result:=false;
+  end;
+
+  function IsFirstSetLength(El: TPasImplSimple; const Use: TInitUse): boolean;
+  // true if El is "SetLength(v,...)", executed at most once per function call
+  var
+    Params: TParamsExpr;
+    j: Integer;
+  begin
+    Result:=false;
+    if not (El.Expr is TParamsExpr) or (GetBuiltIn(El.Expr)<>bfSetLength) then exit;
+    Params:=TParamsExpr(El.Expr);
+    if (Params.Params[0]<>Use.FirstUse) or not (Use.FirstUse is TPrimitiveExpr) then exit;
+    for j:=1 to length(Params.Params)-1 do
+      if HasUse(Params.Params[j],Use.Decl) then exit;
+    Result:=not IsInLoop(Use.Block);
   end;
 
   function FindStatement(const Use: TInitUse): TPasImplElement;
@@ -8810,13 +8863,114 @@ var
           or HasUse(Loop.StartExpr,Use.Decl)
           or HasUse(Loop.EndExpr,Use.Decl) then exit;
       end
+    else if El.ClassType=TPasImplSimple then
+      begin
+      if not IsFirstSetLength(TPasImplSimple(El),Use) then exit;
+      end
     else
       exit;
     // a continue skips to the condition of a repeat loop
     if (Use.Block.ClassType=TPasImplRepeatUntil)
         and HasUse(TPasImplRepeatUntil(Use.Block).ConditionExpr,Use.Decl)
-        and HasContinueBefore(Use.Block,El) then exit;
+        and HasContinue(Use.Block,Use.Block.Elements.IndexOf(El)) then exit;
     Result:=TPasImplElement(El);
+  end;
+
+  function GetListState(List: TFPList; Decl: TPasElement): TInitState; forward;
+
+  function GetBranchState(A, B: TInitState): TInitState;
+  // returns the state after executing either A or B
+  begin
+    if (A=isRead) or (B=isRead) then
+      Result:=isRead
+    else if A=isLeft then
+      Result:=B
+    else if (B=isLeft) or (A=B) then
+      Result:=A
+    else
+      Result:=isUnset;
+  end;
+
+  function GetState(El, Decl: TPasElement): TInitState;
+  // returns the state of the unset variable Decl after executing statement El
+  var
+    C: TClass;
+    Assign: TPasImplAssign;
+    CaseOf: TPasImplCaseOf;
+    WithDo: TPasImplWithDo;
+    j: Integer;
+  begin
+    Result:=isUnset;
+    if El=nil then exit;
+    C:=El.ClassType;
+    if (C=TPasImplBeginBlock) or (C=TPasImplCaseElse) then
+      exit(GetListState(TPasImplBlock(El).Elements,Decl));
+    if C=TPasImplIfElse then
+      begin
+      if HasUse(TPasImplIfElse(El).ConditionExpr,Decl) then exit(isRead);
+      exit(GetBranchState(GetState(TPasImplIfElse(El).IfBranch,Decl),
+                          GetState(TPasImplIfElse(El).ElseBranch,Decl)));
+      end;
+    if C=TPasImplCaseOf then
+      begin
+      CaseOf:=TPasImplCaseOf(El);
+      if HasUse(CaseOf.CaseExpr,Decl) then exit(isRead);
+      Result:=GetState(CaseOf.ElseBranch,Decl);
+      for j:=0 to CaseOf.Elements.Count-1 do
+        if TPasElement(CaseOf.Elements[j]) is TPasImplCaseStatement then
+          Result:=GetBranchState(Result,
+            GetState(TPasImplCaseStatement(CaseOf.Elements[j]).Body,Decl));
+      exit;
+      end;
+    if C=TPasImplWithDo then
+      begin
+      WithDo:=TPasImplWithDo(El);
+      for j:=0 to WithDo.Expressions.Count-1 do
+        if HasUse(TPasElement(WithDo.Expressions[j]),Decl) then exit(isRead);
+      exit(GetState(WithDo.Body,Decl));
+      end;
+    if C=TPasImplAssign then
+      begin
+      Assign:=TPasImplAssign(El);
+      if (Assign.Kind=akDefault) and (Assign.Left is TPrimitiveExpr)
+          and (Assign.Left.CustomData is TResolvedReference)
+          and (TResolvedReference(Assign.Left.CustomData).Declaration=Decl)
+          and not HasUse(Assign.Right,Decl) then
+        exit(isSet);
+      end;
+    if HasUse(El,Decl) then
+      Result:=isRead
+    else if (C=TPasImplRaise) or ((C=TPasImplSimple)
+        and (GetBuiltIn(TPasImplSimple(El).Expr) in [bfExit,bfBreak,bfContinue])) then
+      Result:=isLeft;
+  end;
+
+  function GetListState(List: TFPList; Decl: TPasElement): TInitState;
+  var
+    j: Integer;
+  begin
+    Result:=isUnset;
+    for j:=0 to List.Count-1 do
+      begin
+      Result:=GetState(TPasElement(List[j]),Decl);
+      if Result<>isUnset then exit;
+      end;
+  end;
+
+  function NeedsNoInit(const Use: TInitUse): boolean;
+  // true if no path through the statements reads the variable before setting it
+  var
+    State: TInitState;
+  begin
+    Result:=false;
+    State:=GetListState(Use.Block.Elements,Use.Decl);
+    if State=isRead then exit;
+    // the end of the function reads Result
+    if (State=isUnset) and (Use.Decl=Data.ResultEl) then exit;
+    if (Use.Block.ClassType=TPasImplRepeatUntil)
+        and HasUse(TPasImplRepeatUntil(Use.Block).ConditionExpr,Use.Decl)
+        and ((State<>isSet) or HasContinue(Use.Block,Use.Block.Elements.Count)) then exit;
+    Result:=true;
   end;
 
 var
@@ -8850,7 +9004,7 @@ begin
     begin
     if Data.VarUses[i].InDeclarations or not IsMovable(Data.VarUses[i].Decl) then continue;
     Statement:=FindStatement(Data.VarUses[i]);
-    if Statement=nil then continue;
+    if (Statement=nil) and not NeedsNoInit(Data.VarUses[i]) then continue;
     SetLength(Result,Cnt+1);
     Result[Cnt]:=Default(TPas2JSInitVar);
     Result[Cnt].Decl:=Data.VarUses[i].Decl;
@@ -18514,7 +18668,11 @@ begin
           TFunctionContext(AContext).InitVars:=nil;
           for I:=0 to length(InitVars)-1 do
             if InitVars[I].Moved then
-              RemoveStatement(SLFirst,SLLast,InitVars[I].VarSt);
+              RemoveStatement(SLFirst,SLLast,InitVars[I].VarSt)
+            else if (InitVars[I].Statement=nil)
+                and (InitVars[I].VarSt is TJSVariableStatement)
+                and (TJSVariableStatement(InitVars[I].VarSt).VarDecl is TJSVarDeclaration) then
+              FreeAndNil(TJSVarDeclaration(TJSVariableStatement(InitVars[I].VarSt).VarDecl).Init);
           ConvertDeclarations:=SLFirst;
           end;
 
@@ -20366,7 +20524,7 @@ begin
         begin
         PasImpl:=TPasImplElement(El.Elements[i]);
         JSImpl:=ConvertElement(PasImpl,AContext);
-        if PasImpl is TPasImplAssign then
+        if (PasImpl is TPasImplAssign) or (PasImpl is TPasImplSimple) then
           JSImpl:=ConvertInitVar(PasImpl,JSImpl,AContext,true);
         AddSharedRefs(PasImpl);
         if JSImpl=nil then
@@ -29034,11 +29192,13 @@ end;
 function TPasToJSConverter.ConvertInitVar(El: TPasImplElement; St: TJSElement;
   AContext: TConvertContext; IsAlwaysRun: boolean): TJSElement;
 // If El is the first use of a local variable, convert "v = value;" to "var v = value;"
+// and "v = rtl.arraySetLength(v,...)" to "var v = rtl.arraySetLength(initvalue,...)"
 // IsAlwaysRun: St is executed whenever El is executed
 var
   FuncContext: TFunctionContext;
-  VarDecl: TJSElement;
+  VarDecl, AssignEl: TJSElement;
   AssignSt: TJSSimpleAssignStatement;
+  Arg: TJSArrayLiteralElement;
   i: Integer;
 begin
   Result:=St;
@@ -29049,18 +29209,34 @@ begin
     dec(i);
   if i<0 then exit;
   if not IsAlwaysRun and not FuncContext.InitVars[i].OnlyInLoops then exit;
-  if not (St is TJSSimpleAssignStatement)
+  AssignEl:=St;
+  if (El is TPasImplSimple) and (St is TJSExpressionStatement) then
+    AssignEl:=TJSExpressionStatement(St).A;
+  if not (AssignEl is TJSSimpleAssignStatement)
       or not (FuncContext.InitVars[i].VarSt is TJSVariableStatement) then
     exit;
   VarDecl:=TJSVariableStatement(FuncContext.InitVars[i].VarSt).VarDecl;
-  AssignSt:=TJSSimpleAssignStatement(St);
+  AssignSt:=TJSSimpleAssignStatement(AssignEl);
   if not (VarDecl is TJSVarDeclaration)
       or not (AssignSt.LHS is TJSPrimaryExpressionIdent)
       or (TJSPrimaryExpressionIdent(AssignSt.LHS).Name<>TJSVarDeclaration(VarDecl).Name) then
     exit;
+  if El is TPasImplSimple then
+    begin
+    // SetLength: replace the first argument with the initial value
+    if not (AssignSt.Expr is TJSCallExpression)
+        or (TJSVarDeclaration(VarDecl).Init=nil) then exit;
+    Arg:=TJSCallExpression(AssignSt.Expr).Args.Elements[0];
+    if not (Arg.Expr is TJSPrimaryExpressionIdent)
+        or (TJSPrimaryExpressionIdent(Arg.Expr).Name<>TJSVarDeclaration(VarDecl).Name) then
+      exit;
+    Arg.Expr.Free;
+    Arg.Expr:=TJSVarDeclaration(VarDecl).Init;
+    TJSVarDeclaration(VarDecl).Init:=nil;
+    end;
   Result:=CreateVarStatement(String(TJSVarDeclaration(VarDecl).Name),AssignSt.Expr,El);
   AssignSt.Expr:=nil;
-  AssignSt.Free;
+  St.Free;
   FuncContext.InitVars[i].Moved:=true;
 end;
 
