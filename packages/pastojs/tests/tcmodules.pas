@@ -438,6 +438,7 @@ type
     Procedure TestEnum_ConstFail;
     Procedure TestEnum_CompareConst;
     Procedure TestEnum_Functions;
+    Procedure TestEnum_ValCode;
     Procedure TestEnumRg_Functions;
     Procedure TestEnum_AsParams;
     Procedure TestEnumRange_Array;
@@ -6984,7 +6985,9 @@ begin
     '  e.set(rtl.valEnum(s, $mod.TMyEnum, function (w) {',
     '    v = w;',
     '  }));',
-    '  e.set(rtl.valEnum(s, $mod.TMyEnum, i.set));',
+    '  e.set(rtl.valEnum(s, $mod.TMyEnum, function (v) {',
+    '    i.set(v);',
+    '  }));',
     '};',
     'this.e = 0;',
     'this.i = 0;',
@@ -7019,6 +7022,87 @@ begin
     '  $mod.i = v;',
     '});',
     '$mod.i=$mod.e;',
+    '']));
+end;
+
+procedure TTestModule.TestEnum_ValCode;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch typehelpers}',
+  'type',
+  '  TEnum = (red,green);',
+  '  THelper = type helper for longint',
+  '    procedure DoIt;',
+  '  end;',
+  '  TObject = class',
+  '    Code: longint;',
+  '    class var ClassCode: longint;',
+  '    procedure DoIt(var c: longint);',
+  '  end;',
+  'procedure THelper.DoIt;',
+  'var e: TEnum;',
+  'begin',
+  '  val(''red'',e,Self);',
+  'end;',
+  'procedure TObject.DoIt(var c: longint);',
+  'var e: TEnum;',
+  '  procedure Sub;',
+  '  begin',
+  '    val(''red'',e,Code);',
+  '  end;',
+  'begin',
+  '  val(''red'',e,c);',
+  '  val(''red'',e,Code);',
+  '  val(''red'',e,ClassCode);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestEnum_ValCode',
+    LinesToStr([ // statements
+    'this.TEnum = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1',
+    '};',
+    'rtl.createHelper(this, "THelper", null, function () {',
+    '  this.DoIt = function () {',
+    '    var e = 0;',
+    '    e = rtl.valEnum("red", $mod.TEnum, (function (v) {',
+    '      this.set(v);',
+    '    }).bind(this));',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.ClassCode = 0;',
+    '  this.$init = function () {',
+    '    this.Code = 0;',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.DoIt = function (c) {',
+    '    var $Self = this;',
+    '    var e = 0;',
+    '    function Sub() {',
+    '      e = rtl.valEnum("red", $mod.TEnum, function (v) {',
+    '        $Self.Code = v;',
+    '      });',
+    '    };',
+    '    e = rtl.valEnum("red", $mod.TEnum, function (v) {',
+    '      c.set(v);',
+    '    });',
+    '    e = rtl.valEnum("red", $mod.TEnum, (function (v) {',
+    '      this.Code = v;',
+    '    }).bind(this));',
+    '    e = rtl.valEnum("red", $mod.TEnum, function (v) {',
+    '      $mod.TObject.ClassCode = v;',
+    '    });',
+    '  };',
+    '});',
+    '']),
+    LinesToStr([ // $mod.$main
     '']));
 end;
 
@@ -7078,7 +7162,9 @@ begin
     '  e.set(rtl.valEnum(s, $mod.TEnum, function (w) {',
     '    v = w;',
     '  }));',
-    '  e.set(rtl.valEnum(s, $mod.TEnum, i.set));',
+    '  e.set(rtl.valEnum(s, $mod.TEnum, function (v) {',
+    '    i.set(v);',
+    '  }));',
     '};',
     'this.e = this.TEnum.Green;',
     'this.i = 0;',

@@ -17289,17 +17289,15 @@ function TPasToJSConverter.ConvertBuiltIn_Val(El: TParamsExpr;
 //   value = rtl.valEnum(s,enumType,function(c){ Code=c; })
 var
   aResolver: TPas2JSResolver;
-  AssignContext: TAssignContext;
+  AssignContext, CodeContext: TAssignContext;
   ValueExpr, CodeExpr: TPasExpr;
-  Call: TJSCallExpression;
+  Call, BindCall: TJSCallExpression;
   Params: TPasExprArray;
   EnumType: TPasEnumType;
   Fun: TJSFunctionDeclarationStatement;
-  ExprResolved, ElTypeResolved: TPasResolverResult;
-  ExprArg: TPasArgument;
-  AssignSt: TJSSimpleAssignStatement;
+  ElTypeResolved: TPasResolverResult;
   SetterArgName: String;
-  ArgJS, SetExpr: TJSElement;
+  ArgJS, CodeJS: TJSElement;
   bt: TResolverBaseType;
   LoTypeEl: TPasType;
 begin
@@ -17307,6 +17305,8 @@ begin
   aResolver:=AContext.Resolver;
   Params:=El.Params;
   Call:=nil;
+  CodeContext:=nil;
+  ArgJS:=nil;
   AssignContext:=TAssignContext.Create(El,nil,AContext);
   try
     //
@@ -17340,45 +17340,45 @@ begin
       end
     else
       RaiseNotSupported(Params[1],AContext,20181214145125,GetResolverResultDbg(AssignContext.LeftResolved));
-    // add arg setter for Code
+    // add arg setter for Code: function(v){ Code=v; }
     CodeExpr:=Params[2];
-    AContext.Resolver.ComputeElement(CodeExpr,ExprResolved,[rcNoImplicitProc]);
+    CodeContext:=TAssignContext.Create(CodeExpr,nil,AContext);
+    aResolver.ComputeElement(CodeExpr,CodeContext.LeftResolved,[rcNoImplicitProc]);
+    CodeContext.RightResolved:=CodeContext.LeftResolved;
+    if (CodeContext.LeftResolved.IdentEl=nil)
+        or (CodeContext.LeftResolved.IdentEl is TPasProperty) then
+      RaiseNotSupported(CodeExpr,AContext,20181214154031,'property');
+    // find a name for the function argument
+    SetterArgName:=TempRefObjSetterArgName;
+    CodeJS:=ConvertExpression(CodeExpr,AContext);
+    FindAvailableLocalName(SetterArgName,CodeJS);
+    FreeAndNil(CodeJS);
+    CodeContext.RightSide:=CreatePrimitiveDotExpr(SetterArgName,CodeExpr);
+    Fun:=CreateFunctionSt(CodeExpr);
+    ArgJS:=Fun;
+    Fun.AFunction.TypedParams.AddParam(TJSString(SetterArgName));
+    Fun.AFunction.Body.A:=CreateAssignStatement(CodeExpr,CodeContext);
+    if Pos('this',CreatePrecompiledJS(Fun))>0 then
+      begin
+      // function(v){ this.Code=v; }.bind(this)
+      BindCall:=CreateCallExpression(CodeExpr);
+      BindCall.Expr:=CreateDotNameExpr(CodeExpr,Fun,'bind');
+      BindCall.AddArg(CreatePrimitiveDotExpr('this',CodeExpr));
+      ArgJS:=BindCall;
+      end;
+    Call.AddArg(ArgJS);
     ArgJS:=nil;
-    if (ExprResolved.IdentEl is TPasArgument)
-        and not ((CodeExpr is TParamsExpr) and (TParamsExpr(CodeExpr).Kind=pekArrayParams)) then
-      begin
-      ExprArg:=TPasArgument(ExprResolved.IdentEl);
-      if ExprArg.Access in [argVar,argOut] then
-        begin
-        // add arg setter for Code: Code.set
-        ArgJS:=CreateDotNameExpr(CodeExpr,
-          CreateIdentifierExpr(ExprResolved.IdentEl,AContext),
-          TempRefObjSetterName);
-        Call.AddArg(ArgJS);
-        end;
-      end;
-    if ArgJS=nil then
-      begin
-      // add arg setter for Code: function(v){ Code=v; }
-      if (ExprResolved.IdentEl=nil) or (ExprResolved.IdentEl is TPasProperty) then
-        RaiseNotSupported(CodeExpr,AContext,20181214154031,'property');
-      Fun:=CreateFunctionSt(CodeExpr);
-      ArgJS:=Fun;
-      Call.AddArg(ArgJS);
-      AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,CodeExpr));
-      Fun.AFunction.Body.A:=AssignSt;
-      SetExpr:=ConvertExpression(CodeExpr,AContext);
-      AssignSt.LHS:=SetExpr;
-      SetterArgName:=TempRefObjSetterArgName;
-      FindAvailableLocalName(SetterArgName,SetExpr);
-      Fun.AFunction.TypedParams.AddParam(TJSString(SetterArgName));
-      AssignSt.Expr:=CreatePrimitiveDotExpr(SetterArgName,CodeExpr);
-      end;
 
     // create 'ValueVar = rightside'
     Result:=CreateAssignStatement(ValueExpr,AssignContext);
   finally
-    if TAssignContext<>nil then
+    ArgJS.Free;
+    if CodeContext<>nil then
+      begin
+      CodeContext.RightSide.Free;
+      CodeContext.Free;
+      end;
+    if AssignContext<>nil then
       begin
       AssignContext.RightSide.Free;
       AssignContext.Free;
