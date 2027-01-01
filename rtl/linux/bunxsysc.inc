@@ -280,7 +280,11 @@ function fpwait(var stat_loc:cint): pid_t;
 }
 
 begin // actually a wait4() call with 4th arg 0.
+{$if defined(use_waitid_syscall)}
+ fpWait:=fpwaitpid(WAIT_ANY,@Stat_loc,0);
+{$else}
  fpWait:=do_syscall(syscall_nr_Wait4,WAIT_ANY,TSysParam(@Stat_loc),0,0);
+{$endif}
 end;
 
 //function fpgetpid : pid_t;
@@ -669,7 +673,13 @@ end;
 
 function fpPoll(fds: ppollfd; nfds: cuint; timeout: clong): cint;
 {$if defined(generic_linux_syscalls) and not defined(NO_SYSCALL_PPOLL)}
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+const
+  syscall_nr_ppoll = syscall_nr_ppoll_time64;
+var ts : kernel_timespec;
+{$else}
 var ts : timespec;
+{$endif}
 begin
   if timeout<0 then
     fpPoll:=do_syscall(syscall_nr_ppoll,tsysparam(fds),tsysparam(nfds),0,0)
@@ -687,13 +697,19 @@ begin
 end;
 {$endif}
 
+{$if defined(use_statx_syscall)}
+function Fplstat_statx(path: pansichar; buf: pstat):cint; external name 'FPC_SYSC_LSTAT';
+{$endif}
+
 Function fpLstat(path:PAnsiChar;Info:pstat):cint;
 {
   Get all information on a link (the link itself), and return it in info.
 }
 
 begin
-{$if defined(generic_linux_syscalls)}
+{$if defined(use_statx_syscall)}
+ fpLStat:=Fplstat_statx(path,info);
+{$elseif defined(generic_linux_syscalls)}
  fpLStat:=do_syscall(syscall_nr_fstatat,AT_FDCWD,TSysParam(path),TSysParam(info),AT_SYMLINK_NOFOLLOW)
 {$else}
  fpLStat:=do_syscall(

@@ -96,7 +96,13 @@
 {$endif cpusparc64}
 
 {$ifdef cpuriscv32}
+  { Linux has neither the system calls with a 32 bit time_t, nor stat and wait4,
+    and the offset of mmap is given in units of 4096 bytes }
   {$define generic_linux_syscalls}
+  {$define use_statx_syscall}
+  {$define use_waitid_syscall}
+  {$define FPC_TIME_BITS64}
+  {$define MMAP2}
   {$undef usestime}
 {$endif cpuriscv32}
 
@@ -155,7 +161,10 @@
     of glibc, so glibc 2.34 or later is required. All units, also the ones of
     the packages, must be compiled with the same setting.
 
-  On 64 bit targets time_t is always 64 bit, so both switches have no effect. }
+  On 64 bit targets time_t is always 64 bit, so both switches have no effect.
+  On riscv32 it is always 64 bit as well, the RTL defines FPC_TIME_BITS64 itself.
+  It must not be given on the command line there: glibc has only the normal names
+  of the functions using time_t. }
 {$ifdef cpu64}
   {$undef FPC_TIME_BITS64}
   {$undef FPC_LINUX_SYSCALL_TIME64}

@@ -33,6 +33,11 @@ introduction)
   { define __USE_LARGEFILE64}
 {$endif}
 
+{$ifdef cpuriscv32}
+  { needed by the unit unixtype, it does not include osdefs.inc }
+  {$define FPC_TIME_BITS64}
+{$endif cpuriscv32}
+
 {$if defined(cpuaarch64)}
 const
   __SIZEOF_PTHREAD_ATTR_T = 64;

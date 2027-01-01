@@ -152,6 +152,18 @@ begin
     cp_new_stat(@nbuf,@buf);
 end;
 
+{ used by the unit baseunix }
+function Fplstat_statx(path: pansichar; buf: pstat):cint; [public, alias : 'FPC_SYSC_LSTAT'];
+
+var
+  nbuf:tstatx64;
+
+begin
+  Fplstat_statx:=do_syscall(syscall_nr_statx,AT_FDCWD,TSysParam(path),AT_SYMLINK_NOFOLLOW or AT_NO_AUTOMOUNT,STATX_BASIC_STATS,TSysParam(@nbuf));
+  if Fplstat_statx=0 then
+    cp_new_stat(@nbuf,buf);
+end;
+
 {$else defined(use_statx_syscall)}
 
 function Fpstat(path: PAnsiChar; var buf: stat):cint; [public, alias : 'FPC_SYSC_STAT'];
@@ -536,6 +548,57 @@ function Fpwaitpid(pid : pid_t; stat_loc : pcint; options: cint): pid_t; [public
   be a longint.
 }
 
+{$if defined(use_waitid_syscall)}
+const
+  P_ALL  = 0;
+  P_PID  = 1;
+  P_PGID = 2;
+  WEXITED = 4;
+  CLD_EXITED    = 1;
+  CLD_KILLED    = 2;
+  CLD_DUMPED    = 3;
+  CLD_TRAPPED   = 4;
+  CLD_STOPPED   = 5;
+  CLD_CONTINUED = 6;
+var
+  info : tsiginfo;
+  idtype, status : cint;
+begin
+  if pid>0 then
+    idtype:=P_PID
+  else if pid=-1 then
+    idtype:=P_ALL
+  else
+    begin
+      { 0: process group of the caller, requires Linux 5.4 }
+      idtype:=P_PGID;
+      pid:=-pid;
+    end;
+  { the pid stays 0 if WNOHANG is given and no child changed its state }
+  info._sifields._sigchld._pid:=0;
+  info.si_code:=0;
+  if do_syscall(syscall_nr_waitid,idtype,pid,TSysParam(@info),options or WEXITED,0)<0 then
+    exit(-1);
+  FpWaitPID:=info._sifields._sigchld._pid;
+  if (FpWaitPID=0) or not assigned(stat_loc) then
+    exit;
+  { convert the result into the status delivered by wait4 }
+  status:=info._sifields._sigchld._status;
+  case info.si_code of
+    CLD_EXITED:
+      stat_loc^:=(status and $ff) shl 8;
+    CLD_KILLED:
+      stat_loc^:=status and $7f;
+    CLD_DUMPED:
+      stat_loc^:=(status and $7f) or $80;
+    CLD_TRAPPED,
+    CLD_STOPPED:
+      stat_loc^:=(status shl 8) or $7f;
+    CLD_CONTINUED:
+      stat_loc^:=$ffff;
+  end;
+end;
+{$else defined(use_waitid_syscall)}
 begin
 {$if defined(generic_linux_syscalls) or defined(WAIT4)}
  FpWaitPID:=do_syscall(syscall_nr_Wait4,PID,TSysParam(Stat_loc),options,0);
@@ -543,6 +606,7 @@ begin
  FpWaitPID:=do_syscall(syscall_nr_WaitPID,PID,TSysParam(Stat_loc),options);
 {$endif WAIT4}
 end;
+{$endif defined(use_waitid_syscall)}
 
 function Fpaccess(pathname : PAnsiChar; amode : cint): cint; [public, alias : 'FPC_SYSC_ACCESS'];
 {
@@ -787,7 +851,12 @@ begin
     end;
   { the time zone does not depend on the size of time_t }
   if assigned(tzp) then
+{$ifdef cpuriscv32}
+    { no such system call, glibc returns zero as well }
+    fillchar(tzp^,sizeof(tzp^),0);
+{$else cpuriscv32}
     fpgettimeofday:=do_syscall(syscall_nr_gettimeofday,TSysParam(nil),TSysParam(tzp));
+{$endif cpuriscv32}
 end;
 {$else}
 begin

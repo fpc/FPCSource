@@ -85,3 +85,7 @@
   {$endif FPC_ABI_EABI}
 {$endif cpuarm}
 
+{$ifdef cpuriscv32}
+  { time_t has always 64 bit, see osdefs.inc of the RTL }
+  {$define FPC_TIME_BITS64}
+{$endif cpuriscv32}
