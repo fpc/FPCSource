@@ -3162,6 +3162,7 @@ implementation
         newblock: tblocknode;
         newstatement: tstatementnode;
         tempnode: ttempcreatenode;
+        procname: string[31];
       begin
         result:=nil;
         resultdef:=totypedef;
@@ -3433,6 +3434,26 @@ implementation
                            inserttypeconv_internal(left,hdef)
                          else
                            CGMessage2(type_e_illegal_type_conversion,left.resultdef.typename,resultdef.typename);
+                       end;
+
+                     { Delphi: the object that implements a COM interface, nil if
+                       it is not of this class }
+                     if (m_delphi in current_settings.modeswitches) and
+                        not(nf_internal in flags) and
+                        is_class(resultdef) and
+                        is_interfacecom_or_dispinterface(left.resultdef) then
+                       begin
+                         hp:=cloadvmtaddrnode.create(ctypenode.create(resultdef));
+                         { the cast does not create an object of this class }
+                         include(hp.flags,nf_ignore_for_wpo);
+                         if cs_check_object in current_settings.localswitches then
+                           procname:='fpc_intf_as_class'
+                         else
+                           procname:='fpc_intf_cast_class';
+                         result:=ccallnode.createinternres(procname,
+                           ccallparanode.create(hp,ccallparanode.create(left,nil)),resultdef);
+                         left:=nil;
+                         exit;
                        end;
 
                      { class/interface to class/interface, with checkobject support }
