@@ -21009,6 +21009,7 @@ var
   FDS: TJSFunctionDeclarationStatement;
   FuncContext: TFunctionContext;
   PosEl: TPasElement;
+  Scope: TPas2JSInitialFinalizationScope;
 
   function CreateBody: TJSFunctionBody;
   var
@@ -21022,7 +21023,11 @@ var
       FuncDef.Body:=Result;
       end;
     if FuncContext=nil then
+      begin
       FuncContext:=TFunctionContext.Create(PosEl,Result,AContext);
+      if Scope<>nil then
+        FuncContext.ScannerBoolSwitches:=Scope.BoolSwitches;
+      end;
   end;
 
 var
@@ -21030,7 +21035,6 @@ var
   IsMain, NeedRTLCheckVersion: Boolean;
   AssignSt: TJSSimpleAssignStatement;
   Body: TJSFunctionBody;
-  Scope: TPas2JSInitialFinalizationScope;
   Line, Col: integer;
   Lit: TJSLiteral;
   Section: TInitializationSection;

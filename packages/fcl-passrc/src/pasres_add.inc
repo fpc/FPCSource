@@ -64,8 +64,11 @@ begin
 end;
 
 procedure TPasResolver.AddInitialFinalizationSection(El: TPasImplBlock);
+var
+  Scope: TPasInitialFinalizationScope;
 begin
-  PushScope(El,ScopeClass_InitialFinalization);
+  Scope:=TPasInitialFinalizationScope(PushScope(El,ScopeClass_InitialFinalization));
+  Scope.BoolSwitches:=CurrentParser.Scanner.CurrentBoolSwitches;
 end;
 
 procedure TPasResolver.AddType(El: TPasType);

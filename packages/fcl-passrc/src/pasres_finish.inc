@@ -27,6 +27,12 @@ var
         and (bsRangeChecks in TPasSectionScope(Section.CustomData).BoolSwitches);
   end;
 
+  function HasBlockRangeChecks(Block: TPasImplBlock): boolean;
+  begin
+    Result:=(Block<>nil) and (Block.CustomData is TPasInitialFinalizationScope)
+        and (bsRangeChecks in TPasInitialFinalizationScope(Block.CustomData).BoolSwitches);
+  end;
+
 begin
   // Only what is ready: a unit used from the INTERFACE of another finishes while
   // that one still has waiting entries. The list frees itself once empty.
@@ -42,6 +48,8 @@ begin
   if (bsRangeChecks in CurrentParser.Scanner.CurrentBoolSwitches)
       or HasRangeChecks(CurModule.InterfaceSection)
       or HasRangeChecks(CurModule.ImplementationSection)
+      or HasBlockRangeChecks(CurModule.InitializationSection)
+      or HasBlockRangeChecks(CurModule.FinalizationSection)
       or ((CurModuleClass=TPasProgram) and HasRangeChecks(TPasProgram(CurModule).ProgramSection))
       or ((CurModuleClass=TPasLibrary) and HasRangeChecks(TPasLibrary(CurModule).LibrarySection)) then
     Include(ModScope.Flags,pmsfRangeErrorNeeded);

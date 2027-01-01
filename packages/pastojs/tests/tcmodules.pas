@@ -1078,6 +1078,8 @@ type
     Procedure TestObjectChecks;
     Procedure TestOverflowChecks_Int;
     Procedure TestRangeChecks_AssignInt;
+    Procedure TestRangeChecks_MainBlockOn;
+    Procedure TestRangeChecks_MainBlockOff;
     Procedure TestRangeChecks_AssignIntRange;
     Procedure TestRangeChecks_AssignEnum;
     Procedure TestRangeChecks_AssignEnumRange;
@@ -41777,6 +41779,65 @@ begin
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestRangeChecks_MainBlockOn;
+begin
+  StartProgram(false);
+  Add([
+  'var',
+  '  b: byte;',
+  '  i: longint;',
+  'procedure Fly;',
+  'begin',
+  '  b:=i;',
+  'end;',
+  '{$R+}',
+  'procedure Run;',
+  'begin',
+  '  b:=i;',
+  'end;',
+  'begin',
+  '  b:=i;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRangeChecks_MainBlockOn',
+    LinesToStr([ // statements
+    'this.b = 0;',
+    'this.i = 0;',
+    'this.Fly = function () {',
+    '  $mod.b = $mod.i;',
+    '};',
+    'this.Run = function () {',
+    '  $mod.b = rtl.rc($mod.i,0,255);',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.b = rtl.rc($mod.i,0,255);',
+    '']));
+end;
+
+procedure TTestModule.TestRangeChecks_MainBlockOff;
+begin
+  StartProgram(false);
+  Add([
+  '{$R+}',
+  'var',
+  '  b: byte;',
+  '  i: longint;',
+  '{$R-}',
+  'begin',
+  '  b:=i;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRangeChecks_MainBlockOff',
+    LinesToStr([ // statements
+    'this.b = 0;',
+    'this.i = 0;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.b = $mod.i;',
     '']));
 end;
 

@@ -330,6 +330,8 @@ begin
         exit(TPasProcedureScope(El.CustomData).BoolSwitches)
       else if C.InheritsFrom(TPasSectionScope) then
         exit(TPasSectionScope(El.CustomData).BoolSwitches)
+      else if C.InheritsFrom(TPasInitialFinalizationScope) then
+        exit(TPasInitialFinalizationScope(El.CustomData).BoolSwitches)
       else if C.InheritsFrom(TPasModuleScope) then
         exit(TPasModuleScope(El.CustomData).BoolSwitches);
       end;

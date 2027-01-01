@@ -988,6 +988,7 @@ type
   TPasInitialFinalizationScope = Class(TPasScope)
   public
     References: TPasScopeReferences; // created by TPasAnalyzer, not used by resolver
+    BoolSwitches: TBoolSwitches; // at the start of the block
     function AddReference(El: TPasElement; Access: TPSRefAccess): TPasScopeReference;
     destructor Destroy; override;
   end;
