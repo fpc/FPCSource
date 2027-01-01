@@ -86,6 +86,12 @@ uses
   utlinux,
 {$ENDIF}
 {$ENDIF UNIX}
+{$IF DEFINED(TEST_GETOPTS) or DEFINED(TEST_ALL)}
+  utgetopts,
+{$ENDIF}
+{$IFDEF TEST_EXEINFO}
+  utexeinfo,
+{$ENDIF}
 {$IFDEF TEST_FPWIDESTRING}
   utfpwidestring,
 {$ENDIF}
