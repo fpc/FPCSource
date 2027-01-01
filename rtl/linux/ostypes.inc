@@ -546,11 +546,19 @@ const
   RLIMIT_DATA = 2;      { max data size  }
   RLIMIT_STACK = 3;     { max stack size  }
   RLIMIT_CORE = 4;      { max core file size  }
+{$ifdef cpumips}
+  RLIMIT_NOFILE = 5;    { max number of open files  }
+  RLIMIT_AS = 6;        { address space limit(?)  }
+  RLIMIT_RSS = 7;       { max resident set size  }
+  RLIMIT_NPROC = 8;     { max number of processes  }
+  RLIMIT_MEMLOCK = 9;   { max locked-in-memory address space  }
+{$else cpumips}
   RLIMIT_RSS = 5;       { max resident set size  }
   RLIMIT_NPROC = 6;     { max number of processes  }
   RLIMIT_NOFILE = 7;    { max number of open files  }
   RLIMIT_MEMLOCK = 8;   { max locked-in-memory address space  }
   RLIMIT_AS = 9;        { address space limit(?)  }
+{$endif cpumips}
   RLIMIT_LOCKS = 10;    { maximum file locks held  }
 
 type

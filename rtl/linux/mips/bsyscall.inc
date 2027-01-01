@@ -46,6 +46,7 @@ asm
   lw   $t1,tmp
   sw   $v0,($t1)
   sw   $v1,4($t1)
+  move $v0,$0
 .L2:
 end;
 
