@@ -2274,6 +2274,9 @@ const
     function taddnode.docompare(p: tnode): boolean;
       begin
         result:=
+          { two products of the same operands can differ in their size, see
+            try_make_mul32to64 }
+          equal_defs(p.resultdef,resultdef) and
           inherited docompare(p) and
           equal_defs(taddnode(p).resultrealdef,resultrealdef);
       end;

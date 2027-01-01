@@ -61,6 +61,17 @@ begin
   Result:=X mod 1000000+Y mod 1000000;
 end;
 
+{ a product with 64 bits and one with 32 bits }
+function TwoWidths(X, Y: LongInt): Int64;
+begin
+  Result:=Int64(X)*Y+LongInt(X*Y);
+end;
+
+function TwoWidthsCardinal(X, Y: Cardinal): QWord;
+begin
+  Result:=Cardinal(X*Y)+QWord(X)*Y;
+end;
+
 begin
   Check(1,DivMul(123456789),123000000);
   Check(2,DivMul(-123456789),-123000000);
@@ -72,5 +83,8 @@ begin
   Check(8,DivTwice(123456789),140);
   Check(9,AddAddDiv(1,1000001,123456789),2000124);
   Check(10,ModMod(123456789,7654321),1111110);
+  Check(11,TwoWidths(100000,100000),11410065408);
+  Check(12,TwoWidths(-100000,100000),-11410065408);
+  Check(13,TwoWidthsCardinal(100000,100000),11410065408);
   writeln('ok');
 end.
