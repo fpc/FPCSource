@@ -285,7 +285,7 @@ function BsrByte(Const AValue: Byte): Byte;
     i, value: byte;
   begin
     Value:=AValue;
-    for i:=0 to 7 do
+    for i:=7 downto 0 do
       begin
         if (Value and $80)<>0 then
           exit(i);
