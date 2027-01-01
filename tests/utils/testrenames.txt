@@ -135,6 +135,7 @@ webtbs/tw5800.pp ../rtl/tests/testsysutils.pp/SysUtils/Supports
 webtbs/tw6491.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameDrive
 webtbs/tw6980.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandDriveLetter
 webtbs/tw7756.pp ../rtl/tests/testsysutils.pp/SysUtils/FloatToDecimalPrecision
+webtbs/tw7954.pp ../rtl/tests/testclasses.pp/Classes/Threads/LeaveCriticalSection
 webtbs/tw8187.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeToStr
 webtbs/tw9126.pp ../rtl/tests/testsysutils.pp/SysUtils/StrToFloatThousandSeparator
 webtbs/tw9672.pp ../rtl/tests/testfgl.pp/FGL/MapUnsortedCompare
@@ -158,6 +159,7 @@ webtbs/tw14514.pp ../rtl/tests/testbaseunix.pp/BaseUnix/Signal
 webtbs/tw14798.pp ../rtl/tests/testclasses.pp/Classes/Streams/EventProperties
 webtbs/tw15500.pp ../rtl/tests/testfgl.pp/FGL/TestMapBasicFind
 webtbs/tw15619.pp ../rtl/tests/testsysutils.pp/SysUtils/SwitchToMultiThread
+webtbs/tw15821.pp ../rtl/tests/testclasses.pp/Classes/Threads/ThreadIds
 webtbs/tw16108.pp ../rtl/tests/testmath.pp/Math/Random/RandomRange
 webtbs/tw16161.pp ../rtl/tests/testclasses.pp/Classes/Streams/StreamAdapter
 webtbs/tw16326.pp ../rtl/tests/testclasses.pp/Classes/Threads/Start
@@ -168,9 +170,11 @@ webtbs/tw19874.pp ../rtl/tests/testfgl.pp/FGL/TestObjectList
 webtbs/tw19960.pp ../rtl/tests/testfgl.pp/FGL/TestExtract
 webtbs/tw20005.pp ../rtl/tests/testfgl.pp/FGL/StringListDelete
 webtbs/tw21443.pp ../rtl/tests/teststrings.pp/Strings/teststrecopy
+webtbs/tw25169.pp ../rtl/tests/testunix.pp/UnixCP/GetCodepageByName
 webtbs/tw25170.pp ../rtl/tests/testclasses.pp/Classes/Streams/ReadDate
 webtbs/tw25398.pp ../rtl/tests/testclasses.pp/Classes/Bits/FindNextBit
 webtbs/tw26627.pp ../rtl/tests/testsysutils.pp/SysUtils/FileNameExpandCodePage
+webtbs/tw30639.pp ../rtl/tests/testsysutils.pp/SysUtils/ConvertCodePage
 webtbs/tw35027.pp ../rtl/tests/testclasses.pp/Classes/Threads/SynchronizeException
 webtbs/tw38631.pp ../rtl/tests/testsysutils.pp/SysUtils/TimeStamp
 webtbs/tw39746.pp ../rtl/tests/testfpwidestring.pp/FPWideString/AnsiCaseUTF8
@@ -814,3 +818,6 @@ webtbs/tw41804.pp ../rtl/tests/testsysutils.pp/SysUtils/EncodingMalformedUTF8
 
 # test/units/unix/ttimezone2.pp ../rtl/tests/testunix.pp/Unix/Timezone/FirstTransition
 # test/units/unix/ttimezone2.pp ../rtl/tests/testunix.pp/Unix/Timezone/Renewal
+
+# test/units/cpu/tcpu1.pp ../rtl/tests/testcpu.pp/CPU/Instructions
+# test/units/cpu/tcpu1.pp ../rtl/tests/testcpu.pp/CPU/CompareExchange128
