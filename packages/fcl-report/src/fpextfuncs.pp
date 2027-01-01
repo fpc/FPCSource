@@ -162,7 +162,7 @@ begin
   a := [];
   s := Args[2].ResString;
   for i := 1 to Length(s) do
-    a := a + [s[i]];
+    a := a + [AnsiChar(s[i])];
   Result.ResString := ExtractWord(Args[0].ResInteger, Args[1].ResString, a);
 end;
 

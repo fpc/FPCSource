@@ -328,7 +328,7 @@ begin
     ':', '=', '!', '*', '/', '%', '^':
       Take(['=']);
     '+', '-', '|':
-      Take([ch, '=']);
+      Take([AnsiChar(ch), '=']);
     '<':
       if not Take(['=', '-']) then
         if Take(['<']) then

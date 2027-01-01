@@ -214,7 +214,6 @@ const
       'with',
       'world');
   Symbols: array[TSymbolType] of string = ('(', ')', '{', '}', '[', ']', ':', ';', ',', '=', '.', '+', '-', '*', '/', '<', '>', '@','->');
-  WhitespaceChars: set of char = [' ', #9, #10, #13];
 
 function IsIdentifierStart(c: char): boolean;
 begin
@@ -233,7 +232,7 @@ end;
 
 function IsWhitespace(c: char): boolean;
 begin
-  IsWhitespace := (c in WhitespaceChars);
+  IsWhitespace := (c in [' ', #9, #10, #13]);
 end;
 
 { TWITScanner }

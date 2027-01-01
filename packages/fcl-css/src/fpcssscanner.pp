@@ -790,7 +790,7 @@ begin
   TokenStart := TokenStr;
   OLen := 0;
   FCurTokenString := '';
-  while not (TokenStr[0] in [#0,Delim]) do
+  while (TokenStr[0]<>#0) and (TokenStr[0]<>Delim) do
     begin
     if (TokenStr[0]='\') then
       begin
@@ -996,7 +996,7 @@ function TCSSScanner.DoUnicodeRange: TCSSTOKEN;
 Var
   TokenStart: PCSSChar;
   Len : Integer;
-  Tokens : Set of TCSSChar;
+  Tokens : TSysCharSet;
 
 begin
   Tokens:= ['A'..'F', 'a'..'f', '0'..'9', '-'];
@@ -1008,7 +1008,7 @@ begin
       Tokens:=Tokens-['-'];
     Inc(TokenStr);
     //If (TokenStr[0]='\') and (TokenStr[1]='u') then
-  until not (TokenStr[0] in Tokens);
+  until not CharInSet(TokenStr[0],Tokens);
   Len:=(TokenStr-TokenStart);
   SetLength(FCurTokenString,Len);
   if Len > 0 then

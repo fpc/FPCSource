@@ -2739,7 +2739,7 @@ begin
   Inherited Create(AOwner);
   SetDataType(ftFloat);
   FPrecision:=15;
-  FValidChars := [DefaultFormatSettings.DecimalSeparator, '+', '-', '0'..'9', 'E', 'e'];
+  FValidChars := [AnsiChar(DefaultFormatSettings.DecimalSeparator), '+', '-', '0'..'9', 'E', 'e'];
 end;
 
 function TFloatField.CheckRange(AValue : Double) : Boolean;
@@ -2768,7 +2768,7 @@ begin
   inherited Create(AOwner);
   SetDataType(ftExtended);
   FPrecision:=15;
-  FValidChars := [DefaultFormatSettings.DecimalSeparator, '+', '-', '0'..'9', 'E', 'e'];
+  FValidChars := [AnsiChar(DefaultFormatSettings.DecimalSeparator), '+', '-', '0'..'9', 'E', 'e'];
 end;
 
 procedure TExtendedField.SetPrecision(const AValue: Longint);
@@ -2935,7 +2935,7 @@ begin
   inherited Create(AOwner);
   SetDataType(ftSingle);
   FPrecision:=7;
-  FValidChars := [DefaultFormatSettings.DecimalSeparator, '+', '-', '0'..'9', 'E', 'e'];
+  FValidChars := [AnsiChar(DefaultFormatSettings.DecimalSeparator), '+', '-', '0'..'9', 'E', 'e'];
 end;
 
 procedure TSingleField.SetPrecision(const AValue: Longint);
@@ -4036,7 +4036,7 @@ begin
   Inherited Create(AOwner);
   FMaxValue := 0;
   FMinValue := 0;
-  FValidChars := [DefaultFormatSettings.DecimalSeparator, '+', '-', '0'..'9'];
+  FValidChars := [AnsiChar(DefaultFormatSettings.DecimalSeparator), '+', '-', '0'..'9'];
   SetDataType(ftBCD);
   Precision := 18;
   Size := 4;
@@ -4056,7 +4056,7 @@ begin
   Inherited Create(AOwner);
   FMaxValue := 0;
   FMinValue := 0;
-  FValidChars := [DefaultFormatSettings.DecimalSeparator, '+', '-', '0'..'9'];
+  FValidChars := [AnsiChar(DefaultFormatSettings.DecimalSeparator), '+', '-', '0'..'9'];
   SetDataType(ftFMTBCD);
 // Max.precision for NUMERIC,DECIMAL datatypes supported by some databases:
 //  Firebird-18; Oracle,SqlServer-38; MySQL-65; PostgreSQL-1000
