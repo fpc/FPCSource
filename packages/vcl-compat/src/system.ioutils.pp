@@ -244,7 +244,7 @@ type
 
   TFile = class
   private
-    class function DetectFileEncoding(const aPath: String; out BOMLength: Integer): TEncoding; static;
+    class function DecodeBytes(const aBytes: TBytes; aEncoding: TEncoding): string; static;
     class procedure GetFileTimestamps(const aFilename: TFileName; var aCreate, aWrite, aAccess: TDateTime; IsUTC : Boolean); static;
   public
     class function IntegerToFileAttributes(const Attributes: Integer): TFileAttributes; static;
@@ -318,7 +318,7 @@ uses
   {$IfDef Unix}
     UnixApi.Base,
   {$EndIf}
-   System.DateUtils
+   System.DateUtils, System.WideStrUtils
   ;
 {$ELSE FPC_DOTTEDUNITS}
 uses
@@ -331,7 +331,7 @@ uses
   {$IfDef UNIX}
     BaseUnix,
   {$EndIf}
-   DateUtils
+   DateUtils, WideStrUtils
   ;
 {$ENDIF FPC_DOTTEDUNITS}
 
@@ -1680,37 +1680,44 @@ begin
     Result:=Create(aPath);
 end;
 
-class function TFile.DetectFileEncoding(const aPath: String; out
-  BOMLength: Integer): TEncoding;
+{ If aEncoding is Nil, the byte order mark gives the encoding. If there is none, it is UTF-8 or ANSI. }
+class function TFile.DecodeBytes(const aBytes: TBytes; aEncoding: TEncoding): string;
 
 Var
-  B : TBytes;
+  BOMLength,TextLength : Integer;
 
 begin
-  B:=[];
-  Result:=TEncoding.Default;
-  With TFileStream.Create(aPath,fmOpenRead or fmShareDenyWrite) do
-    try
-      SetLength(B,4);
-      if Read(B[0],4)<2 then
-        Exit;
-      BOMLength:=TEncoding.GetBufferEncoding(B, Result);
-    finally
-      Free;
-    end;
+  if (aEncoding=Nil) and (IsBufferUTF8(PAnsiChar(aBytes),Length(aBytes),False)=u8sYes) then
+    aEncoding:=TEncoding.UTF8;
+  BOMLength:=TEncoding.GetBufferEncoding(aBytes,aEncoding,TEncoding.ANSI);
+  TextLength:=Length(aBytes)-BOMLength;
+  if TextLength=0 then
+    Exit('');
+{$if sizeof(char)=1}
+  Result:=aEncoding.GetAnsiString(aBytes,BOMLength,TextLength);
+{$else}
+  Result:=aEncoding.GetString(aBytes,BOMLength,TextLength);
+{$endif}
 end;
 
 class procedure TFile.AppendAllText(const aPath, aContents: string);
 
 Var
   Encoding : TEncoding;
-  BOMLength : Integer;
+  B : TBytes;
 
 begin
+  B:=[];
+  Encoding:=Nil;
   if FileExists(aPath) then
-    Encoding:=DetectFileEncoding(aPath,BOMlength)
-  else
-    Encoding:=TENcoding.Default;
+    With OpenRead(aPath) do
+      try
+        SetLength(B,4);
+        SetLength(B,Read(B[0],4));
+      finally
+        Free;
+      end;
+  TEncoding.GetBufferEncoding(B,Encoding,TEncoding.UTF8);
   AppendAllText(aPath,aContents,Encoding);
 end;
 
@@ -2051,24 +2058,32 @@ end;
 
 class function TFile.ReadAllBytes(const aPath: string): TBytes;
 
+Var
+  Count,BytesRead : Integer;
+
 begin
   Result:=[];
+  Count:=0;
   With OpenRead(aPath) do
     try
-       SetLength(Result,Size);
-       ReadBuffer(Result,Size);
+      if Size>0 then
+        SetLength(Result,Size);
+      { Some files have no size, but they can be read, e.g. those in /proc }
+      repeat
+        if Count=Length(Result) then
+          SetLength(Result,Count+4096);
+        BytesRead:=Read(Result[Count],Length(Result)-Count);
+        Inc(Count,BytesRead);
+      until BytesRead=0;
+      SetLength(Result,Count);
     finally
       Free;
     end;
 end;
 
 class function TFile.ReadAllLines(const aPath: string): TStringDynArray;
-
-Var
-  aBOMLength : Integer;
-
 begin
-  Result:=ReadAllLines(aPath,DetectFileEncoding(aPath,aBomLength));
+  Result:=ReadAllLines(aPath,Nil);
 end;
 
 class function TFile.ReadAllLines(const aPath: string; const aEncoding: TEncoding
@@ -2076,7 +2091,7 @@ class function TFile.ReadAllLines(const aPath: string; const aEncoding: TEncodin
 begin
   With TStringList.Create do
     try
-      LoadFromFile(aPath,aEncoding);
+      Text:=ReadAllText(aPath,aEncoding);
       Result:=ToStringArray;
     finally
       Free;
@@ -2084,27 +2099,14 @@ begin
 end;
 
 class function TFile.ReadAllText(const aPath: string): string;
-
-var
-  aBOMLength : Integer;
-
 begin
-  Result:=ReadAllText(aPath,DetectFIleEncoding(aPath,aBOMLength));
+  Result:=DecodeBytes(ReadAllBytes(aPath),Nil);
 end;
 
 class function TFile.ReadAllText(const aPath: string; const aEncoding: TEncoding
   ): string;
-
-Var
-  B : TBytes;
-
 begin
-  B:=ReadAllBytes(aPath);
-{$if sizeof(char)=1}
-  Result:=aEncoding.GetAnsiString(B);
-{$else}
-  Result:=aEncoding.GetString(B);
-{$endif}
+  Result:=DecodeBytes(ReadAllBytes(aPath),aEncoding);
 end;
 
 {$IFDEF MSWINDOWS}

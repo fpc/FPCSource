@@ -107,8 +107,21 @@ type
     Procedure TestDeleteFile;
   end;
 
+  { TTestTFile }
 
-
+  TTestTFile = Class(TTestIO)
+  Private
+    FFile : String;
+    Procedure CheckText(const aBytes : Array of Byte; aEncoding : TEncoding; const aExpected : String);
+  protected
+    procedure SetUp; override;
+  Published
+    Procedure TestReadAllText;
+    Procedure TestReadAllTextEncoding;
+    Procedure TestReadAllLines;
+    Procedure TestWriteReadAllText;
+    Procedure TestAppendAllText;
+  end;
 
 implementation
 
@@ -1386,6 +1399,115 @@ end;
 
 { TTestIO }
 
+{ TTestTFile }
+
+function Decode(aEncoding : TEncoding; const aBytes : Array of Byte) : String;
+
+var
+  B : TBytes;
+
+begin
+  B:=[];
+  SetLength(B,Length(aBytes));
+  Move(aBytes[0],B[0],Length(aBytes));
+  {$IF SIZEOF(CHAR)=1}
+  Result:=aEncoding.GetAnsiString(B);
+  {$ELSE}
+  Result:=aEncoding.GetString(B);
+  {$ENDIF}
+end;
+
+procedure TTestTFile.SetUp;
+begin
+  inherited SetUp;
+  ForceDirectories(BaseDir);
+  FFile:=BaseDir+'text.txt';
+end;
+
+procedure TTestTFile.CheckText(const aBytes: array of Byte; aEncoding: TEncoding; const aExpected: String);
+
+var
+  B : TBytes;
+  S : String;
+
+begin
+  B:=[];
+  SetLength(B,Length(aBytes));
+  Move(aBytes[0],B[0],Length(aBytes));
+  TFile.WriteAllBytes(FFile,B);
+  if aEncoding=Nil then
+    S:=TFile.ReadAllText(FFile)
+  else
+    S:=TFile.ReadAllText(FFile,aEncoding);
+  AssertEquals('Text of '+IntToStr(Length(aBytes))+' bytes',aExpected,S);
+end;
+
+procedure TTestTFile.TestReadAllText;
+begin
+  // No byte order mark: valid UTF-8 or not
+  CheckText([$67,$C3,$BC,$0A,$42],Nil,Decode(TEncoding.UTF8,[$67,$C3,$BC,$0A,$42]));
+  CheckText([$67,$FC,$0A,$42],Nil,Decode(TEncoding.ANSI,[$67,$FC,$0A,$42]));
+  CheckText([$67,$FC],Nil,Decode(TEncoding.ANSI,[$67,$FC]));
+  CheckText([$67,$C3,$BC,$C3],Nil,Decode(TEncoding.ANSI,[$67,$C3,$BC,$C3]));
+  CheckText([$41],Nil,'A');
+  // UTF-8, UTF-16 and UTF-16BE with a byte order mark
+  CheckText([$EF,$BB,$BF,$67,$C3,$BC],Nil,Decode(TEncoding.UTF8,[$67,$C3,$BC]));
+  CheckText([$FF,$FE,$67,$00,$FC,$00],Nil,Decode(TEncoding.UTF8,[$67,$C3,$BC]));
+  CheckText([$FE,$FF,$00,$67,$00,$FC],Nil,Decode(TEncoding.UTF8,[$67,$C3,$BC]));
+  CheckText([$EF,$BB,$BF],Nil,'');
+end;
+
+procedure TTestTFile.TestReadAllTextEncoding;
+begin
+  CheckText([$EF,$BB,$BF,$67,$C3,$BC],TEncoding.UTF8,Decode(TEncoding.UTF8,[$67,$C3,$BC]));
+  CheckText([$67,$C3,$BC],TEncoding.UTF8,Decode(TEncoding.UTF8,[$67,$C3,$BC]));
+  CheckText([$FF,$FE,$67,$00],TEncoding.Unicode,'g');
+end;
+
+procedure TTestTFile.TestReadAllLines;
+
+var
+  A : TStringDynArray;
+
+begin
+  CheckText([$FF,$FE,$67,$00,$0A,$00,$42,$00],Nil,'g'#10'B');
+  A:=TFile.ReadAllLines(FFile);
+  AssertEquals('Count',2,Length(A));
+  AssertEquals('First line','g',A[0]);
+  AssertEquals('Second line','B',A[1]);
+  {$IFDEF LINUX}
+  // This file has no size
+  AssertTrue('/proc/self/status',Length(TFile.ReadAllLines('/proc/self/status'))>0);
+  {$ENDIF}
+end;
+
+procedure TTestTFile.TestWriteReadAllText;
+
+var
+  S : String;
+
+begin
+  S:=Decode(TEncoding.UTF8,[$67,$C3,$BC]);
+  TFile.WriteAllText(FFile,S);
+  AssertEquals('Text',S,TFile.ReadAllText(FFile));
+end;
+
+procedure TTestTFile.TestAppendAllText;
+
+var
+  S : String;
+
+begin
+  S:=Decode(TEncoding.UTF8,[$67,$C3,$BC]);
+  TFile.AppendAllText(FFile,S);
+  AssertEquals('New file is UTF-8',3,Length(TFile.ReadAllBytes(FFile)));
+  TFile.AppendAllText(FFile,S);
+  AssertEquals('Text',S+S,TFile.ReadAllText(FFile));
+  CheckText([$FF,$FE,$67,$00],Nil,'g');
+  TFile.AppendAllText(FFile,'B');
+  AssertEquals('UTF-16 file','gB',TFile.ReadAllText(FFile));
+end;
+
 procedure TTestIO.CreateTestDirs;
 
   procedure DoCreateDir(const aDir : string);
@@ -1485,6 +1607,6 @@ end;
 
 initialization
 
-  RegisterTests([TTestTPath,TTestTDirectory]);
+  RegisterTests([TTestTPath,TTestTDirectory,TTestTFile]);
 end.
 
