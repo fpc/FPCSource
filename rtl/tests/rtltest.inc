@@ -95,8 +95,10 @@ uses
 {$IFDEF TEST_FPWIDESTRING}
   utfpwidestring,
 {$ENDIF}
+{$IF NOT DEFINED(GO32V2) and NOT DEFINED(MSDOS)}
 {$IF DEFINED(TEST_SYSTEM) or DEFINED(TEST_ALL)}
   utcmonitor,
+{$ENDIF}
 {$ENDIF}
   utrtl;
 

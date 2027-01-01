@@ -555,8 +555,8 @@ end;
 
 
 begin
-  SysutilsTest('SwitchToMultiThread',@TestSwitchToMultiThread);
 {$IF NOT DEFINED(GO32V2) and NOT DEFINED(MSDOS) and NOT DEFINED(WASIP1)}
+  SysutilsTest('SwitchToMultiThread',@TestSwitchToMultiThread);
   SysutilsTest('RWSyncRecursion',@TestRecursion);
   SysutilsTest('RWSyncWriters',@TestWriters);
   SysutilsTest('RWSyncReadersWriter',@TestReadersWriter);
