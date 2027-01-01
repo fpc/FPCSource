@@ -32147,6 +32147,15 @@ var
     Result:=ParamContext.Setter;
   end;
 
+  function IsConstValue: boolean;
+  // true if El is an enum value or an untyped constant
+  begin
+    Result:=(ResolvedEl.IdentEl<>nil)
+      and ((ResolvedEl.IdentEl.ClassType=TPasEnumValue)
+        or ((ResolvedEl.IdentEl.ClassType=TPasConst)
+          and (TPasConst(ResolvedEl.IdentEl).VarType=nil)));
+  end;
+
   function CreateRgCheck(const SetterArgName: string): TJSElement;
 
     function CreateRgCheckSt(aType: TPasType): TJSElement;
@@ -32201,11 +32210,12 @@ var
   DotExpr: TJSDotMemberExpression;
   SetterArgName: String;
   TypeEl: TPasType;
-  aManaged, HasCustomSetter, IsSetValue: Boolean;
+  aManaged, HasCustomSetter, IsSetValue, IsTempValue: Boolean;
   Call: TJSCallExpression;
   StList: TJSStatementList;
 begin
   // pass reference -> create a temporary JS object with a getter and setter
+  IsTempValue:=false;
   Obj:=nil;
   FullGetter:=nil;
   ParamContext:=TParamContext.Create(El,nil,AContext);
@@ -32271,7 +32281,8 @@ begin
       //  set:function(v){this.a=v;}
       // }
 
-      // create "p:FullGetter"
+      // create "a:FullGetter"
+      IsTempValue:=true;
       AddVar(TempRefParamName,FullGetter);
       FullGetter:=nil;
 
@@ -32281,7 +32292,7 @@ begin
       // SetExpr  "this.a"
       SetExpr:=CreatePrimitiveDotExpr('this.'+TempRefParamName,El);
       end
-    else if FullGetter.ClassType=TJSPrimaryExpressionIdent then
+    else if (FullGetter.ClassType=TJSPrimaryExpressionIdent) and not IsConstValue then
       begin
       // create "{get:function(){return FullGetter;},set:function(v){FullGetter=v;}}"
       SetExpr:=IfReadOnlyCreateRaiseE(ParamContext);
@@ -32335,7 +32346,7 @@ begin
           end;
         end;
       end
-    else if FullGetter.ClassType=TJSDotMemberExpression then
+    else if (FullGetter.ClassType=TJSDotMemberExpression) and not IsConstValue then
       begin
       if ParamContext.Setter<>nil then
         RaiseNotSupported(El,AContext,20170214231900);
@@ -32400,22 +32411,12 @@ begin
       BracketExpr.MExpr:=CreatePrimitiveDotExpr('this.'+TempRefGetPathName,El);
       BracketExpr.Name:=SetIndexExpr;
       end
-    else if (FullGetter.ClassType=TJSLiteral)
-        and not ((El is TUnaryExpr)
-          or ((El is TBinaryExpr) and (El.OpCode<>eopSubIdent))) then
-      begin
-      // getter is a const value
-      GetExpr:=FullGetter;
-      FullGetter:=nil;
-      SetExpr:=IfReadOnlyCreateRaiseE(ParamContext);
-      ParamContext.Setter:=nil;
-      // ToDo: break down SetExpr into path and property
-      end
     else
       begin
-      // getter is the result of an operation, which can be folded to a literal
+      // getter is a literal, a constant or the result of an operation
 
       // create "a:FullGetter"
+      IsTempValue:=true;
       AddVar(TempRefParamName,FullGetter);
       FullGetter:=nil;
 
@@ -32520,7 +32521,7 @@ begin
     FuncSt.AFunction.Body.A:=SetExpr;
     SetExpr:=nil;
 
-    if coShareRefs in Options then
+    if (coShareRefs in Options) and not IsTempValue then
       Result:=CreateSharedRef(El,Obj,AContext)
     else
       Result:=Obj;

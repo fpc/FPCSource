@@ -123,6 +123,7 @@ type
     procedure TestOptShareSets_Off;
     procedure TestOptShareSets_Unit;
     procedure TestOptShareRefs_Loop;
+    procedure TestOptShareRefs_TempValue;
     procedure TestOptShareRefs_Block;
     procedure TestOptShareRefs_Nested;
     procedure TestOptShareRefs_AnonymousFunction;
@@ -3503,6 +3504,50 @@ begin
     '']));
 end;
 
+procedure TTestOptimizations.TestOptShareRefs_TempValue;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch typehelpers}',
+  '{$optimization JSShareRefs}',
+  'type',
+  '  THelper = type helper for string',
+  '    procedure Fly;',
+  '  end;',
+  'procedure THelper.Fly;',
+  'begin',
+  '  Self:=Self+''!'';',
+  'end;',
+  'const Name = ''bird'';',
+  'var i: longint;',
+  'begin',
+  '  for i:=1 to 3 do',
+  '    Name.Fly;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareRefs_TempValue',
+    LinesToStr([
+    'rtl.createHelper(this, "THelper", null, function () {',
+    '  this.Fly = function () {',
+    '    this.set(this.get() + "!");',
+    '  };',
+    '});',
+    'this.Name = "bird";',
+    'this.i = 0;',
+    '']),
+    LinesToStr([
+    'for ($mod.i = 1; $mod.i <= 3; $mod.i++) $mod.THelper.Fly.call({',
+    '  a: $mod.Name,',
+    '  get: function () {',
+    '    return this.a;',
+    '  },',
+    '  set: function (v) {',
+    '    this.a = v;',
+    '  }',
+    '});',
+    '']));
+end;
+
 procedure TTestOptimizations.TestOptShareRefs_Block;
 begin
   StartProgram(false);
@@ -5835,20 +5880,22 @@ begin
     '$mod.r.x = 1 + 2 + $mod.o.CT;',
     '$mod.s = $mod.o.CS;',
     '$mod.THelper.Run.call({',
+    '  a: 2,',
     '  get: function () {',
-    '      return 2;',
+    '      return this.a;',
     '    },',
     '  set: function (v) {',
-    '      rtl.raiseE("EPropReadOnly");',
+    '      this.a = v;',
     '    }',
     '});',
     'var $with = $mod.o;',
     '$mod.THelper.Run.call({',
+    '  a: 2,',
     '  get: function () {',
-    '      return 2;',
+    '      return this.a;',
     '    },',
     '  set: function (v) {',
-    '      rtl.raiseE("EPropReadOnly");',
+    '      this.a = v;',
     '    }',
     '});',
     '']));
