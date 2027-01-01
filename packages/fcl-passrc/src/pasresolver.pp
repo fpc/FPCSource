@@ -2279,6 +2279,8 @@ type
       Expr: TPasExpr; RaiseOnError: boolean): integer; virtual;
     function BI_Exit_OnGetCallCompatibility(Proc: TResElDataBuiltInProc;
       Expr: TPasExpr; RaiseOnError: boolean): integer; virtual;
+    procedure BI_Exit_OnFinishParamsExpr(Proc: TResElDataBuiltInProc;
+      Params: TParamsExpr); virtual;
     function BI_IncDec_OnGetCallCompatibility(Proc: TResElDataBuiltInProc;
       Expr: TPasExpr; RaiseOnError: boolean): integer; virtual;
     procedure BI_IncDec_OnFinishParamsExpr(Proc: TResElDataBuiltInProc;

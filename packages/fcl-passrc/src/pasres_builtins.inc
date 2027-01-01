@@ -434,6 +434,35 @@ begin
   Result:=CheckBuiltInMaxParamCount(Proc,Params,1,RaiseOnError);
 end;
 
+procedure TPasResolver.BI_Exit_OnFinishParamsExpr(Proc: TResElDataBuiltInProc;
+  Params: TParamsExpr);
+var
+  Param: TPasExpr;
+  ProcScope: TPasProcedureScope;
+  CtxProc: TPasProcedure;
+  ResultResolved: TPasResolverResult;
+  i: Integer;
+begin
+  if Proc=nil then ;
+  if length(Params.Params)=0 then exit;
+  Param:=Params.Params[0];
+  FinishCallArgAccess(Param,rraRead);
+
+  i:=ScopeCount-1;
+  while (i>0) and (not (Scopes[i] is TPasProcedureScope)) do dec(i);
+  if i<=0 then exit;
+  ProcScope:=TPasProcedureScope(Scopes[i]);
+  CtxProc:=ProcScope.DeclarationProc;
+  if CtxProc=nil then
+    CtxProc:=TPasProcedure(ProcScope.Element);
+  if not (CtxProc.ProcType is TPasFunctionType) then exit;
+  // mark array literals, e.g. exit([1,2])
+  ComputeResultElement(TPasFunctionType(CtxProc.ProcType).ResultEl,ResultResolved,[],Params);
+  if (ResultResolved.BaseType=btContext)
+      and (ResultResolved.LoTypeEl.ClassType=TPasArrayType) then
+    MarkArrayExprRecursive(Param,TPasArrayType(ResultResolved.LoTypeEl));
+end;
+
 function TPasResolver.BI_IncDec_OnGetCallCompatibility(
   Proc: TResElDataBuiltInProc; Expr: TPasExpr; RaiseOnError: boolean): integer;
 var

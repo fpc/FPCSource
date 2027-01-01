@@ -553,6 +553,7 @@ type
     Procedure TestArray_StaticRecord;
     Procedure TestArrayOfSet;
     Procedure TestArray_StaticOfSetDefault;
+    Procedure TestArray_ExitLiteral;
     Procedure TestArray_DynAsParam;
     Procedure TestArray_StaticAsParam;
     Procedure TestArrayElement_AsParams;
@@ -14447,6 +14448,100 @@ begin
     LinesToStr([ // $mod.$main
     '$mod.a[1] = rtl.includeSet($mod.a[1],$mod.TEnum.blue);',
     'if (120 in $mod.c[0]) ;',
+    '']));
+end;
+
+procedure TTestModule.TestArray_ExitLiteral;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch arrayoperators}',
+  'type',
+  '  TInts = array of longint;',
+  '  TNested = array of TInts;',
+  '  TPair = array[0..1] of longint;',
+  '  TEnum = (red,blue);',
+  '  TSet = set of TEnum;',
+  'var',
+  '  n: longint;',
+  'function GetInts(b: boolean): TInts;',
+  'begin',
+  '  if b then',
+  '    exit([]);',
+  '  exit([n,n]);',
+  'end;',
+  'function GetNested: TNested;',
+  'begin',
+  '  exit([[1],[n,2]]);',
+  'end;',
+  'function GetPair: TPair;',
+  'begin',
+  '  exit([n,3]);',
+  'end;',
+  'function GetSum: TInts;',
+  'begin',
+  '  exit([n]+[2]);',
+  'end;',
+  'function GetFinally: TInts;',
+  'begin',
+  '  try',
+  '    exit([n,n]);',
+  '  finally',
+  '    Result[0]:=1;',
+  '  end;',
+  'end;',
+  'function GetSet: TSet;',
+  'begin',
+  '  exit([blue]);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_ExitLiteral',
+    LinesToStr([ // statements
+    'this.TEnum = {"0": "red", red: 0, "1": "blue", blue: 1};',
+    'this.n = 0;',
+    'this.GetInts = function (b) {',
+    '  var Result = [];',
+    '  if (b) return [];',
+    '  return [$mod.n,$mod.n];',
+    '  return Result;',
+    '};',
+    'this.GetNested = function () {',
+    '  var Result = [];',
+    '  return [[1],[$mod.n,2]];',
+    '  return Result;',
+    '};',
+    'this.GetPair = function () {',
+    '  var Result = rtl.arraySetLength(null,0,2);',
+    '  return [$mod.n,3];',
+    '  return Result;',
+    '};',
+    'this.GetSum = function () {',
+    '  var Result = [];',
+    '  return rtl.arrayConcatN([$mod.n],[2]);',
+    '  return Result;',
+    '};',
+    'this.GetFinally = function () {',
+    '  var Result = [];',
+    '  $exit: {',
+    '    try {',
+    '      Result = [$mod.n,$mod.n];',
+    '      break $exit;',
+    '    } finally {',
+    '      Result[0] = 1;',
+    '    };',
+    '  };',
+    '  return Result;',
+    '};',
+    'this.GetSet = function () {',
+    '  var Result = {};',
+    '  return rtl.createSet($mod.TEnum.blue);',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '',
     '']));
 end;
 
