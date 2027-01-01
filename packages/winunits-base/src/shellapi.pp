@@ -1324,12 +1324,15 @@ Type
 {$endif}
 
 Function SHFileOperationA(lpFileOp:LPSHFILEOPSTRUCTA ):Longint;external shell32 name 'SHFileOperationA';
+Function SHFileOperationA(var lpFileOp:TSHFILEOPSTRUCTA ):Longint;external shell32 name 'SHFileOperationA';
 
 Function SHFileOperationW(lpFileOp:LPSHFILEOPSTRUCTW ):Longint;external shell32 name 'SHFileOperationW';
+Function SHFileOperationW(var lpFileOp:TSHFILEOPSTRUCTW ):Longint;external shell32 name 'SHFileOperationW';
 
 Function SHFileOperation(lpFileOp:LPSHFILEOPSTRUCTA ):Longint;external shell32 name 'SHFileOperationA';
 Function SHFileOperation(var lpFileOp:SHFILEOPSTRUCTA ):Longint;external shell32 name 'SHFileOperationA';
 Function SHFileOperation(lpFileOp:LPSHFILEOPSTRUCTW ):Longint;external shell32 name 'SHFileOperationW';
+Function SHFileOperation(var lpFileOp:TSHFILEOPSTRUCTW ):Longint;external shell32 name 'SHFileOperationW';
 
 Procedure SHFreeNameMappings(hNameMappings : THandle);external shell32 name 'SHFreeNameMappings';
 

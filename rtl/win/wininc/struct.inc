@@ -9575,6 +9575,7 @@ type
         th32ProcessID: DWORD;
         th32HeapID: ULONG_PTR;
     end;
+    THeapEntry32 = HEAPENTRY32;
 
     HEAPLIST32 = record
         dwSize: SIZE_T;
@@ -9582,7 +9583,7 @@ type
         th32HeapID: ULONG_PTR;
         dwFlags: DWORD;
     end;
-
+    THEAPLIST32 = HEAPLIST32;
     MODULEENTRY32 = record
         dwSize: DWORD;
         th32ModuleID: DWORD;
@@ -9595,7 +9596,7 @@ type
         szModule: array[0 .. MAX_MODULE_NAME32 { not - 1 }] of ansichar;
         szExePath: array[0 .. MAX_PATH - 1] of ansichar;
     end;
-
+    TMODULEENTRY32=MODULEENTRY32;
     MODULEENTRY32W = record
         dwSize: DWORD;
         th32ModuleID: DWORD;
@@ -9608,6 +9609,7 @@ type
         szModule: array[0 .. MAX_MODULE_NAME32 { not - 1 }] of unicodechar;
         szExePath: array[0 .. MAX_PATH - 1] of unicodechar;
     end;
+    TMODULEENTRY32W = MODULEENTRY32W;
 
     PROCESSENTRY32  = record
         dwSize: DWORD;
@@ -9621,6 +9623,7 @@ type
         dwFlags: DWORD;
         szExeFile: array[0 .. MAX_PATH - 1] of ansichar;
     end;
+    TPROCESSENTRY32 = PROCESSENTRY32;
 
     PROCESSENTRY32W  = record
         dwSize: DWORD;
@@ -9634,6 +9637,7 @@ type
         dwFlags: DWORD;
         szExeFile: array[0 .. MAX_PATH - 1] of unicodechar;
     end;
+    TPROCESSENTRY32W   = PROCESSENTRY32W  ;
 
     THREADENTRY32 = record
         dwSize: DWORD;
@@ -9644,6 +9648,8 @@ type
         tpDeltaPri: LONG;
         dwFlags: DWORD;
     end;
+    TTHREADENTRY32  = THREADENTRY32;
+
    CREATEFILE2_EXTENDED_PARAMETERS = record
         dwSize : DWORD;
         dwFileAttributes : DWORD;
