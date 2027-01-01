@@ -15,6 +15,8 @@ const
   cwsdpmi_file : string = '';
   hide_execution : boolean = true;
   do_exit : boolean = true;
+  redirect_output : boolean = false;
+  redirect_file = 'OUTPUT.TXT';
   verbose : boolean = false;
   DosBoxProcess: TProcess = nil;
   dosbox_timeout : integer = 400;  { default timeout in seconds }
@@ -24,10 +26,12 @@ var
   OutputFileName : String;
   SourceFileName : String;
   StartDir, DosBoxDir: string;
+  TestArgs: string;
   TempDir: String;
   ExitCode: Integer = 255;
   DosBoxBinaryPath: string;
   TmpFileList : TStringList;
+  i : integer;
 
 function GenerateTempDir: string;
 const
@@ -98,6 +102,7 @@ begin
           S := AnsiReplaceStr(S, '$exit', 'exit')
         else
           S := AnsiReplaceStr(S, '$exit', '');
+        S := AnsiReplaceStr(S, '$test_args', TestArgs);
         If verbose and (OrigS <> S) then
           Writeln('"',OrigS,'" transformed into "',S,'"');
         Writeln(TargetFile, S);
@@ -374,6 +379,28 @@ begin
     end;
 end;
 
+{ Write the redirected output of the test to output }
+procedure EchoRedirectedOutput(const ADosBoxDir: string);
+var
+  F : TextFile;
+  S : string;
+begin
+  if not FileExists(ADosBoxDir + redirect_file) then
+    exit;
+  AssignFile(F, ADosBoxDir + redirect_file);
+  Reset(F);
+  try
+    while not EoF(F) do
+      begin
+        Readln(F, S);
+        Writeln(S);
+      end;
+    Flush(Output);
+  finally
+    CloseFile(F);
+  end;
+end;
+
 function ReadExitCode(const ADosBoxDir: string): Integer;
 var
   F: TextFile;
@@ -447,6 +474,7 @@ begin
     DosBoxProcess.Free;
     DosBoxProcess:=nil;
     EchoOutput;
+    EchoRedirectedOutput(ADosBoxDir);
   end;
 end;
 
@@ -580,6 +608,11 @@ begin
       do_exit:=false;
       Writeln('do_exit set to false');
     end;
+  if GetEnvironmentVariable('DOSBOX_REDIRECT_OUTPUT')<>'' then
+    begin
+      redirect_output:=true;
+      Writeln('redirect_output set to true');
+    end;
   if GetEnvironmentVariable('DOSBOX_VERBOSE')<>'' then
     begin
       verbose:=true;
@@ -598,13 +631,19 @@ begin
     end;
   if ParamCount = 0 then
   begin
-    Writeln('Usage: ' + ParamStr(0) + ' <executable> (-Ssourcename)');
+    Writeln('Usage: ' + ParamStr(0) + ' <executable> (-Ssourcename) (arguments of the test)');
     Writeln('Set DOSBOX_NO_TEMPDIR env variable to 1 to avoid using a temporary directory');
     Writeln('Set DOSBOX_NO_HIDE to avoid running dosbox in an hidden window');
     Writeln('Set DOSBOX_NO_EXIT to avoid exiting dosbox after test has been run');
+    Writeln('Set DOSBOX_REDIRECT_OUTPUT to redirect the output of the test to a file, for a dosbox without the copy_con_to_file setting');
     Writeln('Set DOSBOX_TIMEOUT to set the timeout in seconds before killing the dosbox process, assuming the test has hanged');
     halt(1);
   end;
+  for i:=2 to ParamCount do
+    if (i>2) or (Copy(ParamStr(i),1,2)<>'-S') then
+      TestArgs:=TestArgs+' '+ParamStr(i);
+  if redirect_output then
+    TestArgs:=TestArgs+' > '+redirect_file;
   DosBoxBinaryPath := GetEnvironmentVariable('DOSBOX');
   if DosBoxBinaryPath = '' then
   begin

@@ -13,11 +13,11 @@ fpcdir=../..
 nortl=y
 
 [target]
-programs=dotest fptime fail testfail digest concat $(DBDIGEST)
+programs=dotest fptime fail testfail digest concat $(DBDIGEST) $(DOSBOX_WRAPPER)
 programs_win32=prepup
 programs_win64=prepup
-programs_go32v2=prepup $(DOSBOX_WRAPPER)
-programs_msdos=prepup $(EXITCODE_MSDOS) $(DOSBOX_WRAPPER)
+programs_go32v2=prepup
+programs_msdos=prepup $(EXITCODE_MSDOS)
 
 [clean]
 programs=dbdigest dbconfig dosbox/dosbox_wrapper dosbox/exitcode
