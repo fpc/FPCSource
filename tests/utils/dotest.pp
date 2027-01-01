@@ -215,6 +215,27 @@ begin
 end;
 
 
+{ Memory model that the current test is compiled for. Empty when the cpu has no memory models }
+function MemoryModel:string;
+var
+  Options : string;
+  p : longint;
+begin
+  if CompilerCPU<>'i8086' then
+    exit('');
+  MemoryModel:='small';
+  Options:=ExtraCompilerOpts+' '+Config.NeedOptions;
+  p:=Pos('-Wm',Options);
+  while p>0 do
+    begin
+      Delete(Options,1,p+2);
+      p:=Pos(' ',Options+' ');
+      MemoryModel:=Copy(Options,1,p-1);
+      p:=Pos('-Wm',Options);
+    end;
+end;
+
+
 procedure SetPPFileInfo;
 Var
   info : searchrec;
@@ -2317,6 +2338,22 @@ begin
            AddLog(EXELogFile,skipping_other_target+PPFileInfo[current]);
            AddLog(ResLogFile,skipping_other_target+PPFileInfo[current]);
            Verbose(V_Warning,'Compiler target "'+CompilerTarget+'" is in list "'+Config.SkipTarget+'"');
+           Res:=false;
+         end;
+      end;
+   end;
+
+  if Res then
+   begin
+     if Config.SkipModel<>'' then
+      begin
+        Verbose(V_Debug,'Skip memory model: '+Config.SkipModel);
+        if (MemoryModel<>'') and IsInList(MemoryModel,Config.SkipModel) then
+         begin
+           { avoid a second attempt by writing to elg file }
+           AddLog(EXELogFile,skipping_other_target+PPFileInfo[current]);
+           AddLog(ResLogFile,skipping_other_target+PPFileInfo[current]);
+           Verbose(V_Warning,'Memory model "'+MemoryModel+'" is in list "'+Config.SkipModel+'"');
            Res:=false;
          end;
       end;

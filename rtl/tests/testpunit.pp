@@ -1,4 +1,6 @@
 { %PUNIT }
+{ %SKIPCPU=avr }
+{ %SKIPMODEL=tiny,small,compact }
 { %SKIPTARGET=wasip1,wasip1threads }
 { Tests of punit.
   Each test starts this program again with --scenario=name, and checks the

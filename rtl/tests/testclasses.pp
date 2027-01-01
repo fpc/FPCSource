@@ -1,4 +1,6 @@
 { %PUNIT }
+{ %SKIPCPU=avr }
+{ %SKIPMODEL=tiny,small,compact }
 { %OPT=-gh }
 { Runs the unit tests of Classes. }
 program testclasses;

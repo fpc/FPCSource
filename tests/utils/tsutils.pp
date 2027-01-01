@@ -391,6 +391,7 @@ function GetConfig(const logprefix,fn:string;out aConfig:TConfig):boolean;
       'SKIPTARGET': aConfig.SkipTarget:=aValue;
       'CPU': aConfig.NeedCPU:=aValue;
       'SKIPCPU': aConfig.SkipCPU:=aValue;
+      'SKIPMODEL': aConfig.SkipModel:=aValue;
       'SKIPEMU': aConfig.SkipEmu:=aValue;
       'VERSION': aConfig.MinVersion:=aValue;
       'MAXVERSION': aConfig.MaxVersion:=aValue;

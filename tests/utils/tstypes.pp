@@ -257,6 +257,8 @@ Type
     MsgMarkers    : array of TMsgMarker;
     { %ARGS: not stored in the database yet }
     Args          : string;
+    { %SKIPMODEL: not stored in the database yet }
+    SkipModel     : string;
     { %PUNIT: not stored in the database yet }
     PUnit         : boolean;
     Property NeedCPU : String Read CPU Write CPU;

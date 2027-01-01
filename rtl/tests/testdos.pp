@@ -1,4 +1,5 @@
 { %PUNIT }
+{ %SKIPCPU=avr }
 { Runs the unit tests of Dos. }
 program testdos;
 

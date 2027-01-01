@@ -88,6 +88,8 @@ TARGET.............Only for these OS targets (win32,MacOS,etc).
                    Might be a list.
 SKIPTARGET.........Not for these OS targets (win32,MacOS,etc).
                    Might be a list.
+SKIPMODEL..........Not for these i8086 memory models (tiny,small,medium,
+                   compact,large,huge). Might be a list.
 VERSION............Compiler with at lest this version number required.
 MAXVERSION.........Compiler with at most this version number required.
 RESULT.............Exit code of execution of test expected

@@ -36,6 +36,7 @@ Type
     Procedure TestSkipTarget;
     procedure TestNeedCPU;
     procedure TestSkipCPU;
+    procedure TestSkipModel;
     Procedure TestSkipEMU;
     Procedure TestMinVersion;
     Procedure TestMaxVersion;
@@ -183,6 +184,13 @@ begin
   CreateFile(['{%SKIPEMU=XYZ}']);
   DoRead;
   AssertEquals('Value','XYZ',FConfig.SkipEmu);;
+end;
+
+procedure TTestUtilsCase.TestSkipModel;
+begin
+  CreateFile(['{%SKIPMODEL=tiny,small}']);
+  DoRead;
+  AssertEquals('Value','tiny,small',FConfig.SkipModel);
 end;
 
 procedure TTestUtilsCase.TestSkipCPU;
