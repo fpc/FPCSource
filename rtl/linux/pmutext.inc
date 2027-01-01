@@ -25,6 +25,8 @@
   {$define __SIZEOF_PTHREAD_MUTEX_T := 48}
 {$elseif defined(CPU64)}
   {$define __SIZEOF_PTHREAD_MUTEX_T := 40}
+{$elseif defined(cpuriscv32)}
+  {$define __SIZEOF_PTHREAD_MUTEX_T := 32}
 {$else CPU64}
   {$define __SIZEOF_PTHREAD_MUTEX_T := 24}
 {$endif CPU64}

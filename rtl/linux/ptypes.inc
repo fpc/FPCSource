@@ -66,7 +66,7 @@ const
   __SIZEOF_PTHREAD_MUTEXATTR_T = 4;
   __SIZEOF_PTHREAD_COND_T = 48;
   __SIZEOF_PTHREAD_CONDATTR_T = 4;
-  __SIZEOF_PTHREAD_RWLOCK_T = {$ifdef android}40{$else}32{$endif};
+  __SIZEOF_PTHREAD_RWLOCK_T = {$if defined(android)}40{$elseif defined(cpuriscv32)}48{$else}32{$endif};
   __SIZEOF_PTHREAD_RWLOCKATTR_T = 8;
   __SIZEOF_PTHREAD_BARRIER_T = 20;
   __SIZEOF_PTHREAD_BARRIERATTR_T = 4;
