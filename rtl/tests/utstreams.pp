@@ -602,6 +602,62 @@ end;
 {$endif}
 
 
+type
+  // Encoding that counts the destroyed instances
+  TCountedEncoding = class(TMBCSEncoding)
+  public
+    destructor Destroy; override;
+    // Returns a new instance with the same code page
+    function Clone: TEncoding; override;
+  end;
+
+var
+  Destroyed: Integer = 0;
+
+destructor TCountedEncoding.Destroy;
+
+begin
+  Inc(Destroyed);
+  inherited Destroy;
+end;
+
+
+function TCountedEncoding.Clone: TEncoding;
+
+begin
+  Result:=TCountedEncoding.Create(CodePage,0,0);
+end;
+
+
+// Checks that a list keeps its encoding when it is set to its own encoding
+procedure CheckOwnEncoding;
+
+var
+  lList: TStringList;
+  lStream: TMemoryStream;
+  lEncoding: TEncoding;
+
+begin
+  lStream:=StreamOfBytes([Ord('a')]);
+  lEncoding:=TCountedEncoding.Create(28591,0,0);
+  lList:=TStringList.Create;
+  try
+    lList.LoadFromStream(lStream,lEncoding);
+    lStream.Position:=0;
+    Destroyed:=0;
+    lList.LoadFromStream(lStream,lList.Encoding);
+    AssertEquals('Load with the encoding of the list: destroyed encodings',0,Destroyed);
+    lList.DefaultEncoding:=lEncoding;
+    lList.DefaultEncoding:=lList.DefaultEncoding;
+    AssertEquals('Set DefaultEncoding to itself: destroyed encodings',0,Destroyed);
+  finally
+    lList.Free;
+    lEncoding.Free;
+    lStream.Free;
+  end;
+end;
+
+
 procedure TestStringEncodings;
 
 {$if sizeof(char)=2}
@@ -613,6 +669,7 @@ begin
   CheckReadUnicodeString;
   CheckByteCount;
   CheckBounds;
+  CheckOwnEncoding;
   CheckLoad('ascii utf8', 'plain text', TEncoding.UTF8, TEncoding.UTF8, False);
   CheckLoad('ascii bom', 'plain text', TEncoding.UTF8, nil, True);
   CheckLoadBytes('empty', [], TEncoding.UTF8, 0, '');

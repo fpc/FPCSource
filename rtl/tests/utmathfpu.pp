@@ -630,11 +630,22 @@ begin
 end;
 
 
+{$PUSH}
+{$INLINE ON}
+// Returns aValue plus 1
+function CurrencyPlusOne(const aValue: Currency): Currency; inline;
+
+begin
+  Result:=aValue+1;
+end;
+
+
 procedure TestRoundModes;
 
 begin
   AssertTrue('the default rounding mode is rmNearest',GetRoundMode=rmNearest);
   CheckRound('default',rmNearest);
+  AssertEquals('Round of an inlined currency function with a constant argument',1,Round(CurrencyPlusOne(0.25)));
   AssertTrue('SetRoundMode(rmUp) returns rmNearest',SetRoundMode(rmUp)=rmNearest);
   AssertTrue('GetRoundMode returns rmUp',GetRoundMode=rmUp);
   CheckRound('rmUp',rmUp);
@@ -648,6 +659,7 @@ begin
   AssertTrue('GetRoundMode returns rmNearest',GetRoundMode=rmNearest);
   CheckRound('rmNearest',rmNearest);
 end;
+{$POP}
 
 
 type
