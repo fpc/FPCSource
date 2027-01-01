@@ -452,7 +452,12 @@ implementation
       n: tai;
     begin
       if moveback and (not GetLastInstruction(orig,n)) then
-        GetNextInstruction(orig,n);
+        begin
+          GetNextInstruction(orig,n);
+          { the optimizer continues behind orig, so the register allocations between
+            orig and n must be taken into account }
+          UpdateUsedRegs(tai(orig.next));
+        end;
 
       AsmL.Remove(orig);
       orig.Free;
