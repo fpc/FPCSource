@@ -576,20 +576,20 @@ var rtl = {
     rtl.raiseE("EInvalidCast");
   },
 
-  createInterface: function(module, name, guid, fnnames, ancestor, initfn, rttiname){
+  createInterface: function(parent, name, guid, fnnames, ancestor, initfn, rttiname){
     //console.log('createInterface name="'+name+'" guid="'+guid+'" names='+fnnames);
     var i = ancestor?Object.create(ancestor):{};
-    module[name] = i;
-    i.$module = module;
-    i.$name = rttiname?rttiname:name;
-    i.$fullname = module.$name+'.'+i.$name;
+    parent[name] = i;
+    rtl.initStruct(i,parent,name);
+    if (rttiname) i.$name = rttiname;
+    i.$fullname = i.$module.$name+'.'+i.$name;
     i.$guid = guid;
     i.$guidr = null;
     i.$names = fnnames?fnnames:[];
     if (rtl.isFunction(initfn)){
       // rtti
       if (rtl.debug_rtti) rtl.debug('createInterface '+i.$fullname);
-      var t = i.$module.$rtti.$Interface(i.$name,{ "interface": i, module: module });
+      var t = i.$module.$rtti.$Interface(i.$name,{ "interface": i, module: i.$module });
       i.$rtti = t;
       if (ancestor) t.ancestor = ancestor.$rtti;
       if (!t.ancestor) t.ancestor = null;

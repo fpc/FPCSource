@@ -1078,6 +1078,7 @@ type
     Procedure TestRTTI_TypeInfo_MixedUnits_PointerAndClass;
     Procedure TestRTTI_Interface_Corba;
     Procedure TestRTTI_Interface_COM;
+    Procedure TestRTTI_Interface_Nested;
     Procedure TestRTTI_ClassHelper;
     Procedure TestRTTI_ExternalClass;
     Procedure TestRTTI_Unit;
@@ -42212,6 +42213,57 @@ begin
     LinesToStr([ // $mod.$main
     '$mod.t = $mod.$rtti["IBird"];',
     '$mod.t = $mod.i.$rtti;',
+    '']));
+end;
+
+procedure TTestModule.TestRTTI_Interface_Nested;
+begin
+  WithTypeInfo:=true;
+  StartProgram(true,[supTypeInfo]);
+  Add([
+  '{$interfaces corba}',
+  '{$modeswitch externalclass}',
+  'type',
+  '  TObject = class',
+  '  end;',
+  '  TBird = class',
+  '  public type',
+  '    IWing = interface',
+  '      procedure Flap;',
+  '    end;',
+  '  end;',
+  'var',
+  '  t: TTypeInfoInterface;',
+  'begin',
+  '  t:=TypeInfo(TBird.IWing);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRTTI_Interface_Nested',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TBird", this.TObject, function () {',
+    '  rtl.createInterface(',
+    '    this,',
+    '    "IWing",',
+    '    "{B92D5842-C264-3A04-A98E-4392F0400000}",',
+    '    ["Flap"],',
+    '    null,',
+    '    function () {',
+    '      var $r = this.$rtti;',
+    '      $r.addMethod("Flap", 0, []);',
+    '    },',
+    '    "TBird.IWing"',
+    '  );',
+    '});',
+    'this.t = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.t = $mod.$rtti["TBird.IWing"];',
     '']));
 end;
 
