@@ -121,6 +121,9 @@ type
     Procedure TestReadAllLines;
     Procedure TestWriteReadAllText;
     Procedure TestAppendAllText;
+    {$IFDEF UNIX}
+    Procedure TestCreateSymLink;
+    {$ENDIF}
   end;
 
 implementation
@@ -128,6 +131,10 @@ implementation
 {$IFDEF WINDOWS}
 uses
   WinDirs;
+{$ENDIF}
+{$IFDEF UNIX}
+uses
+  BaseUnix;
 {$ENDIF}
 
 procedure TTestTPath.TestIsValidPathChar;
@@ -1507,6 +1514,36 @@ begin
   TFile.AppendAllText(FFile,'B');
   AssertEquals('UTF-16 file','gB',TFile.ReadAllText(FFile));
 end;
+
+{$IFDEF UNIX}
+procedure TTestTFile.TestCreateSymLink;
+
+  procedure TestLink(const aTarget, aExpected : String);
+
+  var
+    lLink : String;
+
+  begin
+    lLink:=BaseDir+'dir/link';
+    AssertTrue('Link to '+aTarget,TFile.CreateSymLink(lLink,aTarget));
+    try
+      AssertEquals('Target',aExpected,String(fpReadLink(lLink)));
+    finally
+      DeleteFile(lLink);
+    end;
+  end;
+
+begin
+  TFile.WriteAllText(FFile,'text');
+  ForceDirectories(BaseDir+'dir');
+  SetCurrentDir(BaseDir);
+  TestLink('text.txt',FFile);
+  TestLink(BaseDir+'dir',BaseDir+'dir');
+  TestLink(BaseDir+'dir/../no\file',BaseDir+'dir/../no\file');
+  AssertFalse('File exists already',TFile.CreateSymLink(FFile,BaseDir+'dir'));
+  AssertFalse('No target',TFile.CreateSymLink(BaseDir+'link',''));
+end;
+{$ENDIF}
 
 procedure TTestIO.CreateTestDirs;
 

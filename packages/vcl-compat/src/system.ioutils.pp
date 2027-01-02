@@ -1841,9 +1841,20 @@ begin
 end;
 
 class function TFile.CreateSymLink(const Link, Target: string): Boolean;
+{$IFDEF UNIX}
+var
+  lTarget: string;
+{$ENDIF}
 begin
 {$IFDEF UNIX}
-  Result:=fpLink(Target,Link)=0;
+  if Target='' then
+    exit(False);
+  lTarget:=Target;
+  // As in Delphi, a relative target is relative to the current directory, not to the link.
+  if lTarget[1]<>PathDelim then
+    lTarget:=IncludeTrailingPathDelimiter(GetCurrentDir)+lTarget;
+  Result:=fpSymlink(PAnsiChar(ToSingleByteFileSystemEncodedFileName(lTarget)),
+                    PAnsiChar(ToSingleByteFileSystemEncodedFileName(Link)))=0;
 {$ELSE}
   Result:=False;
 {$ENDIF}
