@@ -64,6 +64,7 @@ type
     procedure TestOptShortRefGlobals_Property;
     procedure TestOptShortRefGlobals_ExternalAbstract;
     procedure TestOptShortRefGlobals_Class;
+    procedure TestOptShortRefGlobals_NestedClass;
     procedure TestOptShortRefGlobals_GenericFunction;
     procedure TestOptShortRefGlobals_GenericMethod_Call;
     procedure TestOptShortRefGlobals_GenericStaticMethod_Call;
@@ -823,6 +824,81 @@ begin
     LinesToStr([
     '']),
     LinesToStr([
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShortRefGlobals_NestedClass;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSShortRefGlobals}',
+  'type',
+  '  TObject = class',
+  '    constructor Create;',
+  '  end;',
+  '  TBird = class',
+  '  public type',
+  '    TLeg = class',
+  '    public type',
+  '      TToe = class',
+  '      end;',
+  '    public',
+  '      class function Run: TObject;',
+  '    end;',
+  '  end;',
+  'constructor TObject.Create;',
+  'begin',
+  'end;',
+  'class function TBird.TLeg.Run: TObject;',
+  'begin',
+  'end;',
+  'var',
+  '  o: TObject;',
+  'begin',
+  '  o:=TBird.TLeg.Create;',
+  '  o:=TBird.TLeg.TToe.Create;',
+  '  o:=TBird.TLeg.Run;',
+  '  o:=TBird.TLeg(o);',
+  '  if o is TBird.TLeg.TToe then ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShortRefGlobals_NestedClass',
+    LinesToStr([
+    'var $lt = null;',
+    'var $lt1 = null;',
+    'var $lt2 = null;',
+    'var $lt3 = null;',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  $lt = this;',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.Create = function () {',
+    '    return this;',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TBird", $lt, function () {',
+    '  $lt1 = this;',
+    '  rtl.createClass(this, "TLeg", $lt, function () {',
+    '    $lt2 = this;',
+    '    rtl.createClass(this, "TToe", $lt, function () {',
+    '      $lt3 = this;',
+    '    }, "TBird.TLeg.TToe");',
+    '    this.Run = function () {',
+    '      var Result = null;',
+    '      return Result;',
+    '    };',
+    '  }, "TBird.TLeg");',
+    '});',
+    'this.o = null;',
+    '']),
+    LinesToStr([
+    '$mod.o = $lt2.$create("Create");',
+    '$mod.o = $lt3.$create("Create");',
+    '$mod.o = $lt2.Run();',
+    '$mod.o = $mod.o;',
+    'if ($lt3.isPrototypeOf($mod.o)) ;',
     '']));
 end;
 

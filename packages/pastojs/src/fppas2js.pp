@@ -12913,6 +12913,16 @@ begin
     // enum value
     Result:=ConvertIdentifierExpr(RightEl,'',aContext);
     exit;
+    end
+  else if (coShortRefGlobals in Options) and (RightRefDecl is TPasType) then
+    begin
+    // nested type, e.g. TBird.TLeg
+    // the short reference is already the full path, so omit the left side
+    if Assigned(OnConvertRight) then
+      Result:=OnConvertRight(RightEl,AContext,Data)
+    else
+      Result:=ConvertIdentifierExpr(RightEl,TPrimitiveExpr(RightEl).Value,AContext);
+    exit;
     end;
   if not IsPath and aResolver.IsClassField(RightRefDecl)
       and ((AContext.Access=caAssign)
