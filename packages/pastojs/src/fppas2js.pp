@@ -19173,6 +19173,7 @@ var
   C: TClass;
   FuncContext: TFunctionContext;
   ClearFirst, ClearLast: TJSStatementList;
+  VarDecl: TJSVarDeclaration;
 begin
   Result:=nil;
   {
@@ -19278,7 +19279,12 @@ begin
             else if (InitVars[I].Statement=nil)
                 and (InitVars[I].VarSt is TJSVariableStatement)
                 and (TJSVariableStatement(InitVars[I].VarSt).VarDecl is TJSVarDeclaration) then
-              FreeAndNil(TJSVarDeclaration(TJSVariableStatement(InitVars[I].VarSt).VarDecl).Init);
+              begin
+              // Init is a property, FPC 3.2 does not allow passing it to FreeAndNil
+              VarDecl:=TJSVarDeclaration(TJSVariableStatement(InitVars[I].VarSt).VarDecl);
+              VarDecl.Init.Free;
+              VarDecl.Init:=nil;
+              end;
           ConvertDeclarations:=SLFirst;
           end;
 
