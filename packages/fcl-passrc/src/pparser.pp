@@ -8215,6 +8215,7 @@ procedure TPasParser.ParseRecordMembers(ARec: TPasRecordType;
   AEndToken: TToken; AllowMethods: Boolean);
 var
   isClass : Boolean;
+  LastToken: TToken;
 
   procedure EnableIsClass;
   begin
@@ -8240,6 +8241,7 @@ var
       Case Integer of
       end;
     }
+    LastToken:=CurToken;
     NextToken;
     Result:=CurToken in [tkvar,tktype,tkConst,tkCase];
     if Not Result then
@@ -8255,7 +8257,6 @@ Var
   NamePos: TPasSourcePos;
   OldCount, i: Integer;
   CurEl: TPasElement;
-  LastToken: TToken;
   AllowVisibility: Boolean;
   IsGeneric : Boolean;
 
@@ -8300,6 +8301,8 @@ begin
         end;
       tkVar:
         begin
+        if LastToken<>tkclass then
+          DisableIsClass; // a plain 'var' ends a 'class var' section
         if Not AllowMethods then
           ParseExc(nErrRecordVariablesNotAllowed,SErrRecordVariablesNotAllowed);
         if CheckSection then
@@ -8400,6 +8403,7 @@ begin
           begin
           if not (v in [visPrivate,visPublic,visStrictPrivate]) then
             ParseExc(nParserInvalidRecordVisibility,SParserInvalidRecordVisibility);
+          DisableIsClass;
           NextToken;
           Continue;
           end;

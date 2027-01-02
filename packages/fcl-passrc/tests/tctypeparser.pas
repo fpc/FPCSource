@@ -306,6 +306,10 @@ type
     Procedure TestFieldAndClassMethod;
     Procedure TestFieldAndClassOperator;
     Procedure TestFieldAndClassVar;
+    Procedure TestClassVarAndVar;
+    Procedure TestClassVarAndVisibility;
+    Procedure TestClassVarEmptyAndVar;
+    Procedure TestClassVarTwoFields;
     Procedure TestFieldAndVar;
     Procedure TestNested;
     Procedure TestNestedDeprecated;
@@ -2283,6 +2287,37 @@ begin
   Scanner.CurrentModeSwitches:=Scanner.CurrentModeSwitches+[msAdvancedRecords];
   TestFields(['x : integer;','class var y : integer;'],'',False);
   AssertField1([]);
+  AssertTrue('Second field is class var',vmClass in Field2.VarModifiers);
+end;
+
+procedure TTestRecordTypeParser.TestClassVarAndVar;
+begin
+  Scanner.CurrentModeSwitches:=Scanner.CurrentModeSwitches+[msAdvancedRecords];
+  TestFields(['class var x : integer;','var y : integer;'],'',False);
+  AssertTrue('First field is class var',vmClass in Field1.VarModifiers);
+  AssertTrue('Second field is regular var',not (vmClass in Field2.VarModifiers));
+end;
+
+procedure TTestRecordTypeParser.TestClassVarAndVisibility;
+begin
+  Scanner.CurrentModeSwitches:=Scanner.CurrentModeSwitches+[msAdvancedRecords];
+  TestFields(['class var x : integer;','public y : integer;'],'',False);
+  AssertTrue('First field is class var',vmClass in Field1.VarModifiers);
+  AssertTrue('Second field is regular var',not (vmClass in Field2.VarModifiers));
+end;
+
+procedure TTestRecordTypeParser.TestClassVarEmptyAndVar;
+begin
+  Scanner.CurrentModeSwitches:=Scanner.CurrentModeSwitches+[msAdvancedRecords];
+  TestFields(['class var','var x : integer;'],'',False);
+  AssertTrue('First field is regular var',not (vmClass in Field1.VarModifiers));
+end;
+
+procedure TTestRecordTypeParser.TestClassVarTwoFields;
+begin
+  Scanner.CurrentModeSwitches:=Scanner.CurrentModeSwitches+[msAdvancedRecords];
+  TestFields(['class var x : integer;','y : integer;'],'',False);
+  AssertTrue('First field is class var',vmClass in Field1.VarModifiers);
   AssertTrue('Second field is class var',vmClass in Field2.VarModifiers);
 end;
 

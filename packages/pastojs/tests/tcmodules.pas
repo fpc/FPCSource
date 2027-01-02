@@ -633,6 +633,7 @@ type
     Procedure TestAdvRecord_Property;
     Procedure TestAdvRecord_PropertyDefault;
     Procedure TestAdvRecord_Property_ClassMethod;
+    Procedure TestAdvRecord_ClassVarThenVar;
     Procedure TestAdvRecord_Const;
     Procedure TestAdvRecord_ExternalField;
     Procedure TestAdvRecord_SubRecord;
@@ -18360,6 +18361,42 @@ begin
     'if ($mod.TRec.GetInt() === 2) ;',
     '$mod.TRec.SetInt($mod.TRec.GetInt() + 2);',
     '$mod.TRec.SetInt($mod.r.Fx);',
+    '']));
+end;
+
+procedure TTestModule.TestAdvRecord_ClassVarThenVar;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch AdvancedRecords}',
+  'type',
+  '  TRec = record',
+  '    class var K: longint;',
+  '    var x: longint;',
+  '  end;',
+  'var r: TRec;',
+  'begin',
+  '  r.K:=1;',
+  '  r.x:=2;']);
+  ConvertProgram;
+  CheckSource('TestAdvRecord_ClassVarThenVar',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.K = 0;',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '}, true);',
+    'this.r = this.TRec.$new();',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.TRec.K = 1;',
+    '$mod.r.x = 2;',
     '']));
 end;
 
