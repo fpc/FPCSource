@@ -166,11 +166,25 @@ function bigsquare(big: boolean): double; noinline;
   end;
 {$pop}
 
+{ x - const + const and x + const - const in a loop that is unrolled }
+
+{$push}{$optimization fastmath}{$optimization loopunroll}
+function addsubreal(x: double): double; noinline;
+  var
+    i: longint;
+  begin
+    addsubreal := 0;
+    for i := 0 to 3 do
+      addsubreal := (x - 0.5 + 2.0) * 10 + (x + 0.5 - 2.0);
+  end;
+{$pop}
+
 begin
   check('sumofsquares', trunc(sumofsquares(1)), 5);
   check('sumofroots', trunc(4 * sumofroots(1)), 7);
   check('sqr of 4097 as calculated', sqrminusknown(16785408), sqrminus(4097, 16785408));
   check('bigsquare', trunc(bigsquare(false)), 1);
+  check('x - 0.5 + 2 and x + 0.5 - 2', trunc(2 * addsubreal(8)), 203);
   check('l - l mod 8 + 5', multipleaddinlined(-13), -3);
   check('l + 10 - 3', addsub(high(longint)), low(longint) + 6);
   check('l + 10 - 3, no overflow', addsub(5), 12);

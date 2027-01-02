@@ -1805,6 +1805,7 @@ const
                     Result:=getcopy;
                     Result.nodetype:=addn;
                     taddnode(result).right:=cunaryminusnode.create(taddnode(result).right);
+                    do_typecheckpass(taddnode(result).right);
                     exit;
                   end;
 
@@ -1817,6 +1818,7 @@ const
                     Result:=getcopy;
                     taddnode(Result).left.nodetype:=addn;
                     taddnode(taddnode(Result).left).right:=cunaryminusnode.create(taddnode(taddnode(Result).left).right);
+                    do_typecheckpass(taddnode(taddnode(Result).left).right);
                     exit;
                   end;
 
