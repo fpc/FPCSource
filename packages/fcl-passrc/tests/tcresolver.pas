@@ -777,6 +777,11 @@ type
     Procedure TestArray_ConstOfEnumSubrange;
     Procedure TestProperty_ReadArrayFieldElement;
     Procedure TestProperty_ReadArrayFieldElementVarIndexFail;
+    procedure TestProperty_ReadArrayFieldElementOutOfRangeFail;
+    procedure TestProperty_WriteArrayFieldElementOutOfRangeFail;
+    procedure TestProperty_ReadArrayFieldElementEnumOutOfRangeFail;
+    procedure TestProperty_ReadArrayFieldElementCharOutOfRangeFail;
+    procedure TestProperty_ReadArrayFieldElementWrongTypeFail;
     Procedure TestProperty_ReadDynArrayElementFail;
     Procedure TestVar_AbsoluteRecordFieldProperty;
     Procedure TestVar_AbsoluteRecordGetterPropertyFail;
@@ -13514,6 +13519,87 @@ begin
   'begin',
   '']);
   CheckResolverException(sConstantExpressionExpected,nConstantExpressionExpected);
+end;
+
+procedure TTestResolver.TestProperty_ReadArrayFieldElementOutOfRangeFail;
+// The element is fixed, so this is an error even without $R+
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TKind = (kOK, kHelp, kNo);',
+  '  TObject = class',
+  '    FVals: array[1..3] of longint;',
+  '    property P: longint read FVals[9];',
+  '  end;',
+  'begin',
+  '']);
+  CheckResolverException('range check error while evaluating constants (9 is not between 1 and 3)',
+    nRangeCheckEvaluatingConstantsVMinMax);
+end;
+
+procedure TTestResolver.TestProperty_WriteArrayFieldElementOutOfRangeFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TKind = (kOK, kHelp, kNo);',
+  '  TObject = class',
+  '    FVals: array[1..3] of longint;',
+  '    property P: longint read FVals[1] write FVals[0];',
+  '  end;',
+  'begin',
+  '']);
+  CheckResolverException('range check error while evaluating constants (0 is not between 1 and 3)',
+    nRangeCheckEvaluatingConstantsVMinMax);
+end;
+
+procedure TTestResolver.TestProperty_ReadArrayFieldElementEnumOutOfRangeFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TKind = (kOK, kHelp, kNo);',
+  '  TObject = class',
+  '    FVals: array[kOK..kHelp] of longint;',
+  '    property P: longint read FVals[kNo];',
+  '  end;',
+  'begin',
+  '']);
+  CheckResolverException('range check error while evaluating constants (kNo is not between kOK and kHelp)',
+    nRangeCheckEvaluatingConstantsVMinMax);
+end;
+
+procedure TTestResolver.TestProperty_ReadArrayFieldElementCharOutOfRangeFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TKind = (kOK, kHelp, kNo);',
+  '  TObject = class',
+  '    FVals: array[''b''..''d''] of longint;',
+  '    property P: longint read FVals[''a''];',
+  '  end;',
+  'begin',
+  '']);
+  CheckResolverException('range check error while evaluating constants (''a'' is not between ''b'' and ''d'')',
+    nRangeCheckEvaluatingConstantsVMinMax);
+end;
+
+procedure TTestResolver.TestProperty_ReadArrayFieldElementWrongTypeFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TKind = (kOK, kHelp, kNo);',
+  '  TObject = class',
+  '    FVals: array[1..3] of longint;',
+  '    property P: longint read FVals[kOK];',
+  '  end;',
+  'begin',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "TKind", expected "Longint"',
+    nIncompatibleTypeArgNo);
 end;
 
 procedure TTestResolver.TestProperty_ReadDynArrayElementFail;

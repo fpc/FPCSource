@@ -2381,6 +2381,61 @@ function TPasResolver.ResolveAccessor(Expr: TPasExpr): TPasElement;
     CheckFoundElementVisibility(FindData,Ref);
   end;
 
+  procedure CheckIndexes(ArrType: TPasArrayType; Params: TParamsExpr);
+  // check type and bounds of the constant indexes of a static array.
+  // The accessed element is fixed, so a wrong index is always an error,
+  // independent of $R
+  var
+    i, DimNo: Integer;
+    Param, RangeExpr: TPasExpr;
+    Value, RangeValue: TResEvalValue;
+    RgInt: TResEvalRangeInt;
+    RgUInt: TResEvalRangeUInt;
+    MinStr, MaxStr: String;
+  begin
+    CheckCallArrayCompatibility(ArrType,Params,true,false);
+    DimNo:=0;
+    for i:=0 to length(Params.Params)-1 do
+      begin
+      if DimNo=length(ArrType.Ranges) then
+        begin
+        // continue in sub array
+        ArrType:=ResolveAliasType(ArrType.ElType) as TPasArrayType;
+        DimNo:=0;
+        end;
+      Param:=Params.Params[i];
+      RangeExpr:=ArrType.Ranges[DimNo];
+      inc(DimNo);
+      if ExprNeedsSpecialization(RangeExpr) then
+        continue; // checked when the array is specialized
+      Value:=nil;
+      RangeValue:=nil;
+      try
+        Value:=Eval(Param,[refConst]);
+        RangeValue:=Eval(RangeExpr,[refConst]);
+        if fExprEvaluator.IsInRange(Value,Param,RangeValue,RangeExpr,false) then
+          continue;
+        if RangeValue.Kind=revkRangeInt then
+          begin
+          RgInt:=TResEvalRangeInt(RangeValue);
+          MinStr:=RgInt.ElementAsString(RgInt.RangeStart);
+          MaxStr:=RgInt.ElementAsString(RgInt.RangeEnd);
+          end
+        else
+          begin
+          RgUInt:=RangeValue as TResEvalRangeUInt;
+          MinStr:=IntToStr(RgUInt.RangeStart);
+          MaxStr:=IntToStr(RgUInt.RangeEnd);
+          end;
+        fExprEvaluator.EmitRangeCheckConst(20270102130000,Value.AsString,
+          MinStr,MaxStr,Param,mtError);
+      finally
+        ReleaseEvalValue(Value);
+        ReleaseEvalValue(RangeValue);
+      end;
+      end;
+  end;
+
 var
   Prim: TPrimitiveExpr;
   DeclEl: TPasElement;
@@ -2465,6 +2520,8 @@ begin
     if AccessorElementType(Expr)=nil then
       RaiseXExpectedButYFound(20260927120001,'static array',
         GetElementTypeName(TPasVariable(Result).VarType),Expr);
+    CheckIndexes(ResolveAliasType(TPasVariable(Result).VarType) as TPasArrayType,
+      TParamsExpr(Expr));
     end
   else
     RaiseNotYetImplemented(20160922163436,Expr);
