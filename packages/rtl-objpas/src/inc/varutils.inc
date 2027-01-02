@@ -669,8 +669,7 @@ begin
     exit;
   try
     Result:=SafeArrayAllocDescriptor(psa^.DimCount,psaOut);
-    if Result<>VAR_OK then
-      Exit;
+    if Result=VAR_OK then
     try
       With psaOut^ do
         begin
@@ -685,9 +684,8 @@ begin
           end;
         end;
       Result:=SafeArrayAllocData(psaOut);
-      if Result<>VAR_OK then
-        exit;
-      Result:=SafeArrayCopyDataSpace(psa, psaOut);
+      if Result=VAR_OK then
+        Result:=SafeArrayCopyDataSpace(psa, psaOut);
     finally
       if Result<>VAR_OK then
         begin

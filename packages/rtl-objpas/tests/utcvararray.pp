@@ -52,6 +52,7 @@ type
     procedure TestCopyRefElement;
     procedure TestCopyRefs;
     procedure TestSafeArrayCopy;
+    procedure TestSafeArrayCopyOutOfMemory;
   end;
 
 implementation
@@ -1082,6 +1083,50 @@ begin
   VariantClear(lVarCopy);
   VariantClear(lVar);
   SafeArrayDestroy(lSource);
+end;
+
+
+procedure TTestVariantArrays.TestSafeArrayCopyOutOfMemory;
+
+const
+  cCount = 4001;
+
+  procedure CheckRefused(const aMessage: string; aSize: PtrUInt);
+
+  var
+    lHook: TMemoryManager;
+    lBounds: TVarArrayBoundArray;
+    lSource, lCopy: PVarArray;
+    lResult: HRESULT;
+
+  begin
+    lBounds[0].LowBound := 0;
+    lBounds[0].ElementCount := cCount;
+    lSource := SafeArrayCreate(varByte, 1, lBounds);
+    AssertNotNull(aMessage + ': array', lSource);
+    lCopy := nil;
+    GetMemoryManager(OldManager);
+    lHook := OldManager;
+    lHook.GetMem := @HookGetMem;
+    SetMemoryManager(lHook);
+    try
+      FailSize := aSize;
+      lResult := SafeArrayCopy(lSource, lCopy);
+    finally
+      FailSize := 0;
+      SetMemoryManager(OldManager);
+    end;
+{$IF not (defined(WIN32) or defined(WIN64))}
+    AssertEquals(aMessage + ': result', VAR_OUTOFMEMORY, lResult);
+{$ENDIF}
+    if lResult = VAR_OK then
+      SafeArrayDestroy(lCopy);
+    AssertEquals(aMessage + ': the array is not locked', VAR_OK, SafeArrayDestroy(lSource));
+  end;
+
+begin
+  CheckRefused('Elements', cCount);
+  CheckRefused('Descriptor', SizeOf(TVarArray));
 end;
 
 
