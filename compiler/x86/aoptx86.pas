@@ -6820,6 +6820,8 @@ unit aoptx86;
             ActiveReg := taicpu(p).oper[1]^.reg;
             { Ensures the entire register was updated }
             if (taicpu(p).opsize >= S_L) and
+              { for example the carry for the upper half of a 64-bit addition }
+              not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) and
               GetNextInstructionUsingReg(p,hp1, ActiveReg) and
               MatchInstruction(hp1,A_LEA,[]) and
               { The reference must use the register itself, not another size of it: the
@@ -6875,11 +6877,12 @@ unit aoptx86;
               MatchInstruction(hp1,A_ADD,A_SUB,[taicpu(p).opsize]) and
               (taicpu(hp1).oper[1]^.reg = ActiveReg) then
               begin
-                { Make sure the flags aren't in use by the second operation }
+                { Make sure the flags of both operations aren't in use }
                 TransferUsedRegs(TmpUsedRegs);
                 UpdateUsedRegsBetween(TmpUsedRegs, tai(p.next), hp1);
 
-                if not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
+                if not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) and
+                  not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
                   begin
                     if taicpu(hp1).oper[0]^.typ = top_const then
                       begin
@@ -8386,6 +8389,8 @@ unit aoptx86;
             ActiveReg := taicpu(p).oper[1]^.reg;
             { Ensures the entire register was updated }
             if (taicpu(p).opsize >= S_L) and
+              { for example the carry for the upper half of a 64-bit addition }
+              not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) and
               GetNextInstructionUsingReg(p,hp1, ActiveReg) and
               MatchInstruction(hp1,A_LEA,[]) and
               { The reference must use the register itself, not another size of it: the
@@ -8439,11 +8444,12 @@ unit aoptx86;
               MatchInstruction(hp1,A_SUB,[taicpu(p).opsize]) and
               (taicpu(hp1).oper[1]^.reg = ActiveReg) then
               begin
-                { Make sure the flags aren't in use by the second operation }
+                { Make sure the flags of both operations aren't in use }
                 TransferUsedRegs(TmpUsedRegs);
                 UpdateUsedRegsBetween(TmpUsedRegs, tai(p.next), hp1);
 
-                if not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
+                if not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) and
+                  not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
                   begin
                     if (taicpu(hp1).oper[0]^.typ = top_const) then
                       begin
