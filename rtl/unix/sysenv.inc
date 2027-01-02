@@ -1,8 +1,11 @@
 { Current environment array of the process for Unix system units. }
 
+{$if defined(VER3_2) and defined(freebsd)}
+  {$define NO_WEAK_EXTERNAL}
+{$endif}
 {$if defined(linux) or defined(freebsd)}
 var
-  libc_environ: PPAnsiChar; weakexternal name 'environ';
+  libc_environ: PPAnsiChar; {$ifdef NO_WEAK_EXTERNAL}external{$else}weakexternal{$endif} name 'environ';
 {$endif}
 
 function CurrentEnvP: PPAnsiChar;
