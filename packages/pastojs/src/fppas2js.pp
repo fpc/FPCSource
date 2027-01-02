@@ -12858,6 +12858,25 @@ var
   Proc: TPasProcedure;
   AccessorExpr: TPasExpr;
   IsPath: Boolean;
+
+  function IsTypeWithOwnPath(El: TPasElement): boolean;
+  // true if the JS path of the type does not start with the path of the left side
+  var
+    aType: TPasType;
+  begin
+    if not (El is TPasType) then
+      exit(false);
+    if coShortRefGlobals in Options then
+      exit(true); // short reference, e.g. $lt1
+    aType:=aResolver.ResolveAliasType(TPasType(El));
+    if (aType=nil) or (aType.Parent=nil) then
+      exit(false);
+    if (aType.ClassType=TPasClassType) and TPasClassType(aType).IsExternal then
+      exit(true); // external name
+    // alias of a type declared somewhere else
+    Result:=aType.Parent<>El.Parent;
+  end;
+
 begin
   aResolver:=AContext.Resolver;
   IsPath:=false;
@@ -12914,10 +12933,10 @@ begin
     Result:=ConvertIdentifierExpr(RightEl,'',aContext);
     exit;
     end
-  else if (coShortRefGlobals in Options) and (RightRefDecl is TPasType) then
+  else if IsTypeWithOwnPath(RightRefDecl) then
     begin
     // nested type, e.g. TBird.TLeg
-    // the short reference is already the full path, so omit the left side
+    // the reference is already the full path, so omit the left side
     if Assigned(OnConvertRight) then
       Result:=OnConvertRight(RightEl,AContext,Data)
     else

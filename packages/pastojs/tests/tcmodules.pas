@@ -743,6 +743,7 @@ type
 
     // nested class
     Procedure TestNestedClass_Alias;
+    Procedure TestNestedClass_AliasOfOuterClass;
     Procedure TestNestedClass_Record;
     Procedure TestNestedClass_Class;
     Procedure TestNestedClass_CallInherited;
@@ -803,6 +804,7 @@ type
     Procedure TestExternalClass_IncompatibleArgDuplicateIdentifier;
     Procedure TestExternalClass_NestedConstructor;
     Procedure TestExternalClass_NestedAncestor;
+    Procedure TestExternalClass_NestedInClass;
 
     // class interfaces
     Procedure TestClassInterface_Corba;
@@ -24151,6 +24153,62 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestNestedClass_AliasOfOuterClass;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class',
+  '    constructor Create;',
+  '  end;',
+  '  TWing = class',
+  '    class function Run: TObject;',
+  '  end;',
+  '  TBird = class',
+  '  public type',
+  '    TWingAlias = TWing;',
+  '  end;',
+  'constructor TObject.Create;',
+  'begin',
+  'end;',
+  'class function TWing.Run: TObject;',
+  'begin',
+  'end;',
+  'var o: TObject;',
+  'begin',
+  '  o:=TBird.TWingAlias.Create;',
+  '  o:=TBird.TWingAlias.Run;',
+  '  if o is TBird.TWingAlias then ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestNestedClass_AliasOfOuterClass',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.Create = function () {',
+    '    return this;',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TWing", this.TObject, function () {',
+    '  this.Run = function () {',
+    '    var Result = null;',
+    '    return Result;',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TBird", this.TObject, function () {',
+    '});',
+    'this.o = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.o = $mod.TWing.$create("Create");',
+    '$mod.o = $mod.TWing.Run();',
+    'if ($mod.TWing.isPrototypeOf($mod.o)) ;',
+    '']));
+end;
+
 procedure TTestModule.TestNestedClass_Record;
 begin
   WithTypeInfo:=true;
@@ -26599,6 +26657,55 @@ begin
     '$mod.w = new $with1();',
     '$mod.w = new Object.Bird.Wing.Create();',
     '$mod.w = new Object.Bird.Wing.Create(31);',
+    '']));
+end;
+
+procedure TTestModule.TestExternalClass_NestedInClass;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch externalclass}',
+  'type',
+  '  TObject = class',
+  '  end;',
+  '  TBird = class',
+  '  public type',
+  '    TExtA = class external name ''ExtA''',
+  '    type',
+  '      TExtB = class external name ''ExtB''',
+  '        constructor New;',
+  '      end;',
+  '    public',
+  '      constructor New;',
+  '      class procedure DoIt;',
+  '    end;',
+  '  end;',
+  'var',
+  '  a: TBird.TExtA;',
+  '  b: TBird.TExtA.TExtB;',
+  'begin',
+  '  a:=TBird.TExtA.New;',
+  '  b:=TBird.TExtA.TExtB.New;',
+  '  TBird.TExtA.DoIt;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestExternalClass_NestedInClass',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TBird", this.TObject, function () {',
+    '});',
+    'this.a = null;',
+    'this.b = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.a = new ExtA();',
+    '$mod.b = new ExtA.ExtB();',
+    'ExtA.DoIt();',
     '']));
 end;
 
