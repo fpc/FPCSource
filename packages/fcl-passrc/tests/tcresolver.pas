@@ -1101,6 +1101,11 @@ type
     Procedure TestPropertyArgs_StringConstDefault;
     Procedure TestPropertyInherited;
     Procedure TestClassProperty;
+    Procedure TestClassProperty_FieldPath;
+    Procedure TestClassProperty_FieldPathReadVarFail;
+    Procedure TestClassProperty_FieldPathWriteVarFail;
+    Procedure TestProperty_FieldPathReadClassVarFail;
+    Procedure TestProperty_FieldPathWriteClassVarFail;
     Procedure TestClassPropertyNonStaticFail;
     Procedure TestClassPropertyNonStaticAllow;
     Procedure TestArrayProperty;
@@ -20252,6 +20257,101 @@ begin
   'begin',
   '']);
   ParseProgram;
+end;
+
+procedure TTestResolver.TestClassProperty_FieldPath;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch advancedrecords}',
+  'type',
+  '  TPoint = record',
+  '    x: longint;',
+  '    class var s: longint;',
+  '  end;',
+  '  TRect = record',
+  '    p: TPoint;',
+  '  end;',
+  '  TObject = class',
+  '    class var cr: TRect;',
+  '    var r: TRect;',
+  '    class property X: longint read cr.p.x write cr.p.x;',
+  '    class property S: longint read cr.p.s;',
+  '    property S2: longint read r.p.s;',
+  '  end;',
+  '  TWing = record',
+  '    class var cr: TRect;',
+  '    class property X: longint read cr.p.x write cr.p.x;',
+  '  end;',
+  'begin',
+  '  TObject.X:=TObject.X+1;',
+  '  TWing.X:=TWing.X+1;',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestClassProperty_FieldPathReadVarFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TPoint = record x: longint; end;',
+  '  TObject = class',
+  '    class var cr: TPoint;',
+  '    var r: TPoint;',
+  '    class property X: longint read r.x;',
+  '  end;',
+  'begin',
+  '']);
+  CheckResolverException('class var expected, but var found',nXExpectedButYFound);
+end;
+
+procedure TTestResolver.TestClassProperty_FieldPathWriteVarFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TPoint = record x: longint; end;',
+  '  TObject = class',
+  '    class var cr: TPoint;',
+  '    var r: TPoint;',
+  '    class property X: longint write r.x;',
+  '  end;',
+  'begin',
+  '']);
+  CheckResolverException('class var expected, but var found',nXExpectedButYFound);
+end;
+
+procedure TTestResolver.TestProperty_FieldPathReadClassVarFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TPoint = record x: longint; end;',
+  '  TObject = class',
+  '    class var cr: TPoint;',
+  '    var r: TPoint;',
+  '    property X: longint read cr.x;',
+  '  end;',
+  'begin',
+  '']);
+  CheckResolverException('var expected, but class var found',nXExpectedButYFound);
+end;
+
+procedure TTestResolver.TestProperty_FieldPathWriteClassVarFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TPoint = record x: longint; end;',
+  '  TObject = class',
+  '    class var cr: TPoint;',
+  '    var r: TPoint;',
+  '    property X: longint write cr.x;',
+  '  end;',
+  'begin',
+  '']);
+  CheckResolverException('var expected, but class var found',nXExpectedButYFound);
 end;
 
 procedure TTestResolver.TestClassPropertyNonStaticFail;

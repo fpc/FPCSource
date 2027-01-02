@@ -3306,6 +3306,22 @@ var
     RaiseXExpectedButYFound(20170923194234,'identifier',GetResolverResultDescription(ResolvedEl),Expr);
   end;
 
+  procedure CheckAccessorClassVar(AccExpr: TPasExpr;
+    const VarId, ClassVarId: TMaxPrecInt);
+  // A class property needs a class var, a normal property needs a normal var.
+  // For a path, e.g. `read r.x` or `read a[1]`, the first field (r, a) decides.
+  var
+    Root: TPasVariable;
+  begin
+    Root:=GetAccessorRoot(AccExpr) as TPasVariable;
+    if (vmClass in PropEl.VarModifiers)=(vmClass in Root.VarModifiers) then
+      exit;
+    if vmClass in PropEl.VarModifiers then
+      RaiseXExpectedButYFound(VarId,'class var','var',AccExpr)
+    else
+      RaiseXExpectedButYFound(ClassVarId,'var','class var',AccExpr);
+  end;
+
   function SelectAccessorOverload(AccExpr: TPasExpr; AccEl: TPasElement;
     NeededArgCount: integer; IsSetter: boolean): TPasElement;
   // A property read/write accessor may name an overloaded method. ResolveAccessor
@@ -3573,11 +3589,7 @@ begin
             and not ProcTypesHaveSameSignature(PropType,AccType) then
           RaiseIncompatibleType(20170216151826,nIncompatibleTypesGotExpected,
             [],PropType,AccType,ErrorEl);
-        if (vmClass in PropEl.VarModifiers)<>(vmClass in TPasVariable(AccEl).VarModifiers) then
-          if vmClass in PropEl.VarModifiers then
-            RaiseXExpectedButYFound(20170216151828,'class var','var',ErrorEl)
-          else
-            RaiseXExpectedButYFound(20170216151831,'var','class var',ErrorEl);
+        CheckAccessorClassVar(PropEl.ReadAccessor,20170216151828,20170216151831);
         end
       else if AccEl is TPasProcedure then
         begin
@@ -3650,11 +3662,7 @@ begin
             and not ProcTypesHaveSameSignature(PropType,AccType) then
           RaiseIncompatibleType(20170216151855,nIncompatibleTypesGotExpected,
             [],PropType,AccType,ErrorEl);
-        if (vmClass in PropEl.VarModifiers)<>(vmClass in TPasVariable(AccEl).VarModifiers) then
-          if vmClass in PropEl.VarModifiers then
-            RaiseXExpectedButYFound(20170216151858,'class var','var',ErrorEl)
-          else
-            RaiseXExpectedButYFound(20170216151900,'var','class var',ErrorEl);
+        CheckAccessorClassVar(PropEl.WriteAccessor,20170216151858,20170216151900);
         end
       else if AccEl is TPasProcedure then
         begin

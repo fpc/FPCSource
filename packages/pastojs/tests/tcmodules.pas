@@ -667,6 +667,7 @@ type
     Procedure TestClass_Property;
     Procedure TestClass_Property_ArrayElement;
     Procedure TestClass_Property_RecordField;
+    Procedure TestClass_ClassProperty_RecordField;
     Procedure TestClass_Property_ClassMethod;
     Procedure TestClass_Property_ClassMethodStatic;
     Procedure TestClass_Property_Indexed;
@@ -20387,6 +20388,77 @@ begin
     '$mod.o.Next.Next = $mod.o.Next.Next;',
     'var $with = $mod.o;',
     '$with.r.p.x = $with.r.p.x + 1;',
+    '']));
+end;
+
+procedure TTestModule.TestClass_ClassProperty_RecordField;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TPoint = record',
+  '    x: longint;',
+  '  end;',
+  '  TObject = class',
+  '    class var r: TPoint;',
+  '    class procedure DoIt;',
+  '    class property X: longint read r.x write r.x;',
+  '  end;',
+  '  TBird = class',
+  '  end;',
+  '  TBirdClass = class of TBird;',
+  'class procedure TObject.DoIt;',
+  'begin',
+  '  X:=X+1;',
+  '  Self.X:=Self.X+2;',
+  'end;',
+  'var',
+  '  o: TObject;',
+  '  c: TBirdClass;',
+  'begin',
+  '  TObject.X:=TObject.X+3;',
+  '  TBird.X:=TBird.X+4;',
+  '  o.X:=o.X+5;',
+  '  c.X:=c.X+6;',
+  '  with TBird do',
+  '    X:=X+7;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClass_ClassProperty_RecordField',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TPoint", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.r = $mod.TPoint.$new();',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.DoIt = function () {',
+    '    this.r.x = this.r.x + 1;',
+    '    this.r.x = this.r.x + 2;',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TBird", this.TObject, function () {',
+    '});',
+    'this.o = null;',
+    'this.c = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.TObject.r.x = $mod.TObject.r.x + 3;',
+    '$mod.TBird.r.x = $mod.TBird.r.x + 4;',
+    '$mod.o.r.x = $mod.o.r.x + 5;',
+    '$mod.c.r.x = $mod.c.r.x + 6;',
+    'var $with = $mod.TBird;',
+    '$with.r.x = $with.r.x + 7;',
     '']));
 end;
 
