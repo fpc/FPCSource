@@ -28,6 +28,9 @@ procedure LibExit; external name 'FPC_LIB_EXIT';
 function cxa_atexit(func: TLibExitCallback; arg, dso: pointer): longint; cdecl; external 'c' name '__cxa_atexit';
 {$endif}
 
+function NSGetArgc: plongint; cdecl; external 'c' name '_NSGetArgc';
+function NSGetArgv: PPPAnsiChar; cdecl; external 'c' name '_NSGetArgv';
+
 var
 {$ifdef CPUAARCH64}
   { the Mach-O header of the image this unit is linked into }
@@ -88,6 +91,8 @@ end;
 
 procedure FPC_LIBMAIN; cdecl; [public];
 begin
+  SysInitEntryInformation.OS.argc := NSGetArgc()^;
+  SysInitEntryInformation.OS.argv := NSGetArgv()^;
 {$ifdef CPUAARCH64}
   { the dynamic linker of macOS 27.2.1 ran the __mod_term_func entry of no
     arm64 image tested, so the library's finalization is also registered with

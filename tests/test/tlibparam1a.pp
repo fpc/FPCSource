@@ -1,8 +1,8 @@
-{ %target=linux }
+{ %target=linux,darwin }
 { %skiptarget=$nosharedlib }
 { %norun }
 
-{ library part of tlibparam1b, issue #20752 }
+{ library part of tlibparam1b, issue #20752, and of tlibparam1c }
 library tlibparam1a;
 
 {$mode objfpc}{$h+}
