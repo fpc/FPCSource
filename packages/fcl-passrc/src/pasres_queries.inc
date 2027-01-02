@@ -3461,6 +3461,8 @@ function TPasResolver.EvalRangeLimit(RangeExpr: TPasExpr; Flags: TResEvalFlags;
 var
   Range: TResEvalValue;
   EnumType: TPasEnumType;
+  EnumValue: TPasEnumValue;
+  Int: TMaxPrecInt;
 begin
   Result:=nil;
   Range:=Eval(RangeExpr,Flags+[refConst]);
@@ -3473,12 +3475,20 @@ begin
         begin
         EnumType:=NoNil(TResEvalRangeInt(Range).ElType) as TPasEnumType;
         if EvalLow then
-          Result:=TResEvalEnum.CreateValue(
-            TResEvalRangeInt(Range).RangeStart,TPasEnumValue(EnumType.Values[0]))
+          Int:=TResEvalRangeInt(Range).RangeStart
         else
-          Result:=TResEvalEnum.CreateValue(
-            TResEvalRangeInt(Range).RangeEnd,
-            TPasEnumValue(EnumType.Values[EnumType.Values.Count-1]));
+          Int:=TResEvalRangeInt(Range).RangeEnd;
+        // Note: the range can be a subrange of the enum
+        EnumValue:=GetEnumValueForOrdinal(EnumType,Int);
+        if EnumValue<>nil then
+          Result:=TResEvalEnum.CreateValue(Int,EnumValue)
+        else
+          begin
+          // enum with holes: there is no name for this ordinal
+          Result:=TResEvalEnum.Create;
+          TResEvalEnum(Result).Index:=Int;
+          TResEvalEnum(Result).ElType:=EnumType;
+          end;
         end;
       revskInt:
         if EvalLow then

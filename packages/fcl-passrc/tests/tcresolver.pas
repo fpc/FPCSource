@@ -369,6 +369,10 @@ type
     Procedure TestSet_IntRange_Const;
     Procedure TestSet_Byte_Const;
     Procedure TestEnumRange;
+    Procedure TestEnumRange_ArrayHighName;
+    Procedure TestEnumRange_ArrayLowName;
+    Procedure TestEnumRange_SetHighName;
+    Procedure TestEnumRange_SetLowName;
     Procedure TestEnum_ForIn;
     Procedure TestEnum_ForInRangeFail;
     Procedure TestEnum_ScopedEnums;
@@ -7659,6 +7663,74 @@ begin
   '']);
   ParseProgram;
   CheckResolverHint(mtWarning,nCaseStatementNotCovered,'Case statement does not handle all possible cases');
+end;
+
+procedure TTestResolver.TestEnumRange_ArrayHighName;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TKind = (kOK, kHelp, kNo);',
+  '  TFirst = kOK..kOK;',
+  '  TSub = array[kOK..kHelp] of byte;',
+  'const',
+  '  c: TFirst = high(TSub);',
+  'begin',
+  '']);
+  ParseProgram;
+  CheckResolverHint(mtWarning,nRangeCheckEvaluatingConstantsVMinMax,
+    'range check error while evaluating constants (kHelp is not between kOK and kOK)');
+end;
+
+procedure TTestResolver.TestEnumRange_ArrayLowName;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TKind = (kOK, kHelp, kNo);',
+  '  TFirst = kOK..kOK;',
+  '  TSub = array[kHelp..kNo] of byte;',
+  'const',
+  '  c: TFirst = low(TSub);',
+  'begin',
+  '']);
+  ParseProgram;
+  CheckResolverHint(mtWarning,nRangeCheckEvaluatingConstantsVMinMax,
+    'range check error while evaluating constants (kHelp is not between kOK and kOK)');
+end;
+
+procedure TTestResolver.TestEnumRange_SetHighName;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TKind = (kOK, kHelp, kNo);',
+  '  TFirst = kOK..kOK;',
+  '  TSub = set of kOK..kHelp;',
+  'const',
+  '  c: TFirst = high(TSub);',
+  'begin',
+  '']);
+  ParseProgram;
+  CheckResolverHint(mtWarning,nRangeCheckEvaluatingConstantsVMinMax,
+    'range check error while evaluating constants (kHelp is not between kOK and kOK)');
+end;
+
+procedure TTestResolver.TestEnumRange_SetLowName;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TKind = (kOK, kHelp, kNo);',
+  '  TFirst = kOK..kOK;',
+  '  TSub = set of kHelp..kNo;',
+  'const',
+  '  c: TFirst = low(TSub);',
+  'begin',
+  '']);
+  ParseProgram;
+  CheckResolverHint(mtWarning,nRangeCheckEvaluatingConstantsVMinMax,
+    'range check error while evaluating constants (kHelp is not between kOK and kOK)');
 end;
 
 procedure TTestResolver.TestEnum_ForIn;
