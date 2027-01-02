@@ -643,6 +643,9 @@ type
     Procedure TestAdvRecord_Constructor;
     Procedure TestAdvRecord_ClassConstructor_Program;
     Procedure TestAdvRecord_ClassConstructor_Unit;
+    Procedure TestAdvRecord_ClassDestructor_Program;
+    Procedure TestClass_ClassDestructor_Program;
+    Procedure TestClass_ClassDestructor_Unit;
 
     // classes
     Procedure TestClass_TObjectDefaultConstructor;
@@ -18990,6 +18993,122 @@ begin
     LinesToStr([ // $mod.$main
     '$impl.count = 0;',
     '']));
+end;
+
+procedure TTestModule.TestAdvRecord_ClassDestructor_Program;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch AdvancedRecords}',
+  'type',
+  '  TPoint = record',
+  '    class var x: longint;',
+  '    class constructor Init;',
+  '    class destructor Done;',
+  '  end;',
+  'class constructor TPoint.Init;',
+  'begin',
+  '  x:=3;',
+  'end;',
+  'class destructor TPoint.Done;',
+  'begin',
+  '  x:=4;',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  // class destructors are never executed
+  CheckSource('TestAdvRecord_ClassDestructor_Program',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TPoint", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return true;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    return this;',
+    '  };',
+    '}, true);',
+    '']),
+    LinesToStr([ // $mod.$main
+    '(function () {',
+    '  $mod.TPoint.x = 3;',
+    '})();',
+    '']));
+end;
+
+procedure TTestModule.TestClass_ClassDestructor_Program;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class end;',
+  '  TPoint = class',
+  '    class var x: longint;',
+  '    class constructor Init;',
+  '    class destructor Done;',
+  '  end;',
+  'class constructor TPoint.Init;',
+  'begin',
+  '  x:=3;',
+  'end;',
+  'class destructor TPoint.Done;',
+  'begin',
+  '  x:=4;',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  // class destructors are never executed
+  CheckSource('TestClass_ClassDestructor_Program',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TPoint", this.TObject, function () {',
+    '  this.x = 0;',
+    '});',
+    '']),
+    LinesToStr([ // $mod.$main
+    '(function () {',
+    '  $mod.TPoint.x = 3;',
+    '})();',
+    '']));
+end;
+
+procedure TTestModule.TestClass_ClassDestructor_Unit;
+begin
+  StartUnit(false);
+  Add([
+  'interface',
+  'type',
+  '  TObject = class',
+  '    class var x: longint;',
+  '    class destructor Done;',
+  '  end;',
+  'implementation',
+  'class destructor TObject.Done;',
+  'begin',
+  '  x:=4;',
+  'end;',
+  '']);
+  ConvertUnit;
+  // class destructors are never executed -> no $init
+  CheckSource('TestClass_ClassDestructor_Unit',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.x = 0;',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    '']),
+    '', // $mod.$init
+    '');
 end;
 
 procedure TTestModule.TestClass_TObjectDefaultConstructor;

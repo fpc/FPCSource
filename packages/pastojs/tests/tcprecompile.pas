@@ -62,6 +62,7 @@ type
     procedure TestPCU_Class_Forward;
     procedure TestPCU_Class_Constructor;
     procedure TestPCU_Class_ClassConstructor;
+    procedure TestPCU_Class_ClassDestructor;
     procedure TestPCU_ClassInterface;
     procedure TestPCU_EnumNames;
     procedure TestPCU_Namespace;
@@ -425,6 +426,45 @@ begin
     'class constructor TBird.InitBird;',
     'begin',
     '  exit;',
+    'end;',
+    '']);
+  AddUnit('src/unit2.pp',[
+    'uses unit1;',
+    'procedure DoIt;',
+    ''],[
+    'procedure DoIt;',
+    'begin',
+    '  TBird.Create;',
+    'end;',
+    '']);
+  AddFile('test1.pas',[
+    'uses unit2;',
+    'begin',
+    '  DoIt;',
+    'end.']);
+  CheckPrecompile('test1.pas','src');
+end;
+
+procedure TTestCLI_Precompile.TestPCU_Class_ClassDestructor;
+begin
+  AddUnit('src/system.pp',[
+    'type integer = longint;',
+    'procedure Writeln; varargs;'],
+    ['procedure Writeln; begin end;']);
+  AddUnit('src/unit1.pp',[
+    'type',
+    '  TObject = class',
+    '    constructor Create;',
+    '  end;',
+    '  TBird = class',
+    '    class var Count: integer;',
+    '    class destructor DoneBird;',
+    '  end;',
+    ''],[
+    'constructor TObject.Create; begin end;',
+    'class destructor TBird.DoneBird;',
+    'begin',
+    '  Count:=3;',
     'end;',
     '']);
   AddUnit('src/unit2.pp',[

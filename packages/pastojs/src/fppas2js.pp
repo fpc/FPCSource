@@ -19697,12 +19697,14 @@ begin
             end
           else if C=TPasConstructor then
             HasConstructor:=true
-          else if (C=TPasClassConstructor)
-              or (C=TPasClassDestructor) then
+          else if C=TPasClassConstructor then
             begin
             AddGlobalClassMethod(AContext,Proc);
             continue;
             end
+          else if C=TPasClassDestructor then
+            // class destructors are never executed, there is no finalization
+            continue
           else if (Proc.MessageExpr<>nil) and (aResolver<>nil) then
             aResolver.AddMessageIdToClassScope(Proc,false);
           NewEl:=ConvertProcedure(Proc,FuncContext);
@@ -33553,9 +33555,10 @@ begin
         end
       else if C.InheritsFrom(TPasProcedure) then
         begin
-        if (C=TPasClassConstructor)
-           or (C=TPasClassDestructor) then
+        if C=TPasClassConstructor then
           AddGlobalClassMethod(FuncContext,TPasProcedure(P))
+        else if C=TPasClassDestructor then
+          // class destructors are never executed, there is no finalization
         else
           Methods.Add(P);
         end

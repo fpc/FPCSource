@@ -35,6 +35,7 @@ type
     Procedure TestGen_Class_ClassProc;
     Procedure TestGen_Class_ReferGenClass_DelphiFail;
     Procedure TestGen_Class_ClassConstructor;
+    Procedure TestGen_Class_ClassDestructor;
     Procedure TestGen_Class_TypeCastSpecializesWarn;
     Procedure TestGen_Class_TypeCastSpecializesJSValueNoWarn;
     procedure TestGen_Class_OverloadsInUnit;
@@ -941,6 +942,59 @@ begin
     '  $mod.TPoint$G2.Fly();',
     '})();',
     '$mod.TPoint$G1.x = 10;',
+    '']));
+end;
+
+procedure TTestGenerics.TestGen_Class_ClassDestructor;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class end;',
+  '  generic TPoint<T> = class',
+  '    class var x: T;',
+  '    class constructor Init;',
+  '    class destructor Done;',
+  '  end;',
+  'class constructor TPoint.Init;',
+  'begin',
+  '  x:=3;',
+  'end;',
+  'class destructor TPoint.Done;',
+  'begin',
+  '  x:=4;',
+  'end;',
+  'var',
+  '  r: specialize TPoint<word>;',
+  '  s: specialize TPoint<smallint>;',
+  'begin',
+  '']);
+  ConvertProgram;
+  // class destructors are never executed
+  CheckSource('TestGen_Class_ClassDestructor',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TPoint$G1", this.TObject, function () {',
+    '  this.x = 0;',
+    '}, "TPoint<System.Word>");',
+    'this.r = null;',
+    'rtl.createClass(this, "TPoint$G2", this.TObject, function () {',
+    '  this.x = 0;',
+    '}, "TPoint<System.SmallInt>");',
+    'this.s = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '(function () {',
+    '  $mod.TPoint$G1.x = 3;',
+    '})();',
+    '(function () {',
+    '  $mod.TPoint$G2.x = 3;',
+    '})();',
     '']));
 end;
 
