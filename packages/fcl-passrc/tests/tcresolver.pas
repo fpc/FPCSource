@@ -347,6 +347,7 @@ type
     Procedure TestEnum_EqualNilFail;
     Procedure TestEnum_CastIntegerToEnum;
     Procedure TestEnum_Str;
+    Procedure TestEnum_StrConst;
     Procedure TestConstEnumOperators;
     Procedure TestEnumSetConstRange;
     Procedure TestEnumSet_AnonymousEnumtype;
@@ -7257,6 +7258,31 @@ begin
   '  writestr(astring,f,i);',
   '  val(aString,f,i);']);
   ParseProgram;
+end;
+
+procedure TTestResolver.TestEnum_StrConst;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TFlag = (red, green, blue);',
+  '  TArr = array[red..green] of byte;',
+  'const',
+  '  a = str(high(TArr));',
+  '  b: string = str(blue);',
+  '  c = str(3)+a;',
+  'var',
+  '  s: string;',
+  'begin',
+  '  s:=a+b+c;',
+  '  case s of',
+  '  a: ;',
+  '  ''green'': ;',
+  '  end;',
+  '']);
+  // a is evaluated to 'green'
+  CheckResolverException('Duplicate case value "string", other at afile.pp(14,3)',
+    nDuplicateCaseValueXatY);
 end;
 
 procedure TTestResolver.TestConstEnumOperators;

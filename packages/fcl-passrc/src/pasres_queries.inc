@@ -1404,6 +1404,7 @@ begin
   else if (C=TPasEnumValue)
       or (C=TPasArgument)
       or (C=TPasVariable)
+      or (C=TPasConst)
       or (C=TPasExportSymbol) then
     Result:=true
   else if C=TPasClassType then

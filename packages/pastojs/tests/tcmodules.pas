@@ -440,6 +440,7 @@ type
     Procedure TestEnum_ConstFail;
     Procedure TestEnum_CompareConst;
     Procedure TestEnum_Functions;
+    Procedure TestEnum_StrConst;
     Procedure TestEnum_ValCode;
     Procedure TestEnumRg_Functions;
     Procedure TestEnum_AsParams;
@@ -7401,6 +7402,44 @@ begin
     '  $mod.i = v;',
     '});',
     '$mod.i=$mod.e;',
+    '']));
+end;
+
+procedure TTestModule.TestEnum_StrConst;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TKind = (kOK, kHelp, kNo);',
+  '  TArr = array[kOK..kHelp] of byte;',
+  'const',
+  '  a = str(high(TArr));',
+  '  b: string = str(kNo);',
+  '  c = str(3);',
+  'var s: string;',
+  'begin',
+  '  s:=a;',
+  '  s:=b;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestEnum_StrConst',
+    LinesToStr([ // statements
+    'this.TKind = {',
+    '  "0": "kOK",',
+    '  kOK: 0,',
+    '  "1": "kHelp",',
+    '  kHelp: 1,',
+    '  "2": "kNo",',
+    '  kNo: 2',
+    '};',
+    'this.a = this.TKind[this.TKind.kHelp];',
+    'this.b = this.TKind[this.TKind.kNo];',
+    'this.c = "" + 3;',
+    'this.s = "";',
+    '']),
+    LinesToStr([
+    '$mod.s = $mod.a;',
+    '$mod.s = $mod.b;',
     '']));
 end;
 
