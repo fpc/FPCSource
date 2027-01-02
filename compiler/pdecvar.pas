@@ -782,7 +782,7 @@ implementation
            end;
 *)
          { Parse possible "implements" keyword }
-         if not is_record(astruct) and try_to_consume(_IMPLEMENTS) then
+         if is_class(astruct) and try_to_consume(_IMPLEMENTS) then
            repeat
              single_type(def,[]);
 
