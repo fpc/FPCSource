@@ -1479,7 +1479,7 @@ var S : String;
 
 begin
   S:=GetAsString;
-  result := (Length(S)>0) and (Upcase(S[1]) in ['T',YesNoChars[True]]);
+  result := (Length(S)>0) and CharInSet(Upcase(S[1]),['T',YesNoChars[True]]);
 end;
 
 function TStringField.GetAsDateTime: TDateTime;

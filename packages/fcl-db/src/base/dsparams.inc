@@ -20,7 +20,7 @@ begin
   Inc(p);
   repeat
     notRepeatEscaped := True;
-    while not (p^ in [#0, QuoteChar]) do
+    while (p^<>#0) and (p^<>QuoteChar) do
     begin
       if EscapeSlash and (p^='\') and (p[1] <> #0) then Inc(p,2) // make sure we handle \' and \\ correct
       else Inc(p);
@@ -355,7 +355,6 @@ var
   NewQueryLength:integer;
   NewQuery:string;
   NewQueryIndex,BufIndex,CopyLen,i:integer;    // Parambinding will have length ParamCount in the end
-  ParamDelim : Set of Char;
   b:integer;
   tmpParam:TParam;
 
@@ -374,13 +373,10 @@ begin
 
   p:=PChar(SQL);
   BufStart:=p; // used to calculate ParamPart.Start values
-  if spoUseMacro in options then
-    ParamDelim:=[MacroChar]
-  else
-    ParamDelim:=[':','?'];
   repeat
     while SkipComments(p,spoEscapeSlash in Options ,spoEscapeRepeat in options) do ;
-    if p^ in ParamDelim then // parameter
+    if ((spoUseMacro in Options) and (p^=MacroChar))
+       or (not (spoUseMacro in Options) and (p^ in [':','?'])) then // parameter
         begin
           IgnorePart := False;
           if (P^<>'?') then

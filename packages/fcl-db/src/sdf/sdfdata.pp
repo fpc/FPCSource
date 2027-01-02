@@ -1073,13 +1073,13 @@ begin
       end;
     SetLength(Result, pDest-@Result[1]);
     // skip trailing DQ and white spaces after DQ
-    while (Pos <= Len) and not(S[Pos] in [Delimiter,CR,LF,#0]) do
+    while (Pos <= Len) and not CharInSet(S[Pos],[Delimiter,CR,LF,#0]) do
       Inc(Pos);
     end
   else
     // unquoted field
     begin
-    while (Pos <= Len) and not(S[Pos] in [Delimiter,CR,LF,#0]) do
+    while (Pos <= Len) and not CharInSet(S[Pos],[Delimiter,CR,LF,#0]) do
       Inc(Pos);
     Result := Copy(S, P1, Pos-P1);
     end;
