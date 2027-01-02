@@ -17358,6 +17358,8 @@ unit aoptx86;
 
                   A_SHL:
                     if MatchOpType(taicpu(hp1),top_const,top_reg) and
+                      { 0 is no mask of this kind, and has no highest bit }
+                      (taicpu(p).oper[0]^.val<>0) and
                       (getsupreg(taicpu(p).oper[1]^.reg)=getsupreg(taicpu(hp1).oper[1]^.reg)) then
                       begin
 {$ifopt R+}

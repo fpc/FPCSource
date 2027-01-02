@@ -55,6 +55,17 @@ begin
   Result := Take(1, 2, X and 255, 3);
 end;
 
+{ the shift to the right leaves no bit of the mask }
+function NoBit(A: LongWord): QWord; noinline;
+begin
+  Result := QWord(A and 65535) shr 17 shl 18;
+end;
+
+function NoBit32(A: LongWord): LongWord; noinline;
+begin
+  Result := (A and 255) shr 9 shl 10;
+end;
+
 { the shifted value is used as well }
 function Used(A: LongWord; P: PLongWord; B: LongWord): LongWord; noinline;
 var
@@ -77,6 +88,8 @@ begin
   Check('fourth, memory 2', M[1], 98);
   Check('shift first', ShiftFirst($04000000, @M, 95), 1243);
   Check('shift first, memory', M[0], 95);
+  Check('no bit', NoBit($12345678) shr 8, 0);
+  Check('no bit, 32 bits', NoBit32($12345678), 0);
   Check('used', Used(4, @M, 96), 1243);
   Check('used, memory', M[0], 96);
   Check('used, memory 2', M[1], 1024);
