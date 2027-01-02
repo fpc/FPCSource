@@ -25,7 +25,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry, Pas2jsFileUtils, Pas2JsFiler,
-  Pas2jsCompiler, Pas2JSUtils, TCUnitSearch, TCModules;
+  Pas2jsCompiler, Pas2jsLogger, Pas2JSUtils, TCUnitSearch, TCModules;
 
 type
 
@@ -70,6 +70,7 @@ type
     procedure TestPCU_CheckVersionMain2;
     procedure TestPCU_CheckVersionSystem;
     procedure TestPCU_RecordGeneric_TValueInference; // ToDo
+    procedure TestPCU_CrossUnitSpecializeWithoutJc;
   end;
 
 function LinesToList(const Lines: array of string): TStringList;
@@ -759,6 +760,33 @@ begin
   '  TValue.From<longint>(1234);',
   'end.']);
   CheckPrecompile('test1.pas','src');
+end;
+
+procedure TTestCLI_Precompile.TestPCU_CrossUnitSpecializeWithoutJc;
+begin
+  AddUnit('src/system.pp',[
+    'type',
+    '  TObject = class',
+    '  end;',
+    ''],['']);
+  AddUnit('src/unit1.pas',[
+    'type',
+    '  generic TBird<T> = class',
+    '    a: T;',
+    '  end;',
+    ''],['']);
+  AddUnit('src/unit2.pas',[
+    'uses unit1;',
+    'var b: specialize TBird<word>;',
+    ''],['']);
+  AddFile('test1.pas',[
+    'uses unit2;',
+    'begin',
+    '  if b=nil then ;',
+    'end.']);
+  // the second run reads the specialization from unit2.pcu
+  CheckPrecompile('test1.pas','src',nil,nil,LinesToList(['-Jc-']),ExitCodeSyntaxError);
+  AssertEquals('ErrorMsg','Specializing "TBird" of unit "unit1" requires option -Jc',ErrorMsg);
 end;
 
 Initialization

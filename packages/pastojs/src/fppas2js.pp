@@ -524,6 +524,7 @@ const
   nDuplicateMessageIdXAtY = 4029;
   nDispatchRequiresX = 4030;
   nConstRefNotForXAsConst = 4031;
+  nSpecializeXOfUnitYNeedsJc = 4032;
 // resourcestring patterns of messages
 resourcestring
   sPasElementNotSupported = 'Pascal element not supported: %s';
@@ -558,6 +559,7 @@ resourcestring
   sDuplicateMessageIdXAtY = 'Duplicate message id "%s" at %s';
   sDispatchRequiresX = 'Dispatch requires %s';
   sConstRefNotForXAsConst = 'ConstRef not yet implemented for %s. Treating as Const';
+  sSpecializeXOfUnitYNeedsJc = 'Specializing "%s" of unit "%s" requires option -Jc';
 
 const
   ExtClassBracketAccessor = '[]'; // external name '[]' marks the array param getter/setter
@@ -1583,6 +1585,7 @@ type
     FJSBuiltInProcs: array[TPas2jsBuiltInProc] of TResElDataBuiltInProc;
     FExternalNames: TPasResHashList; // list of TPasIdentifier, case sensitive
     FFirstElementData, FLastElementData: TPas2JsElementData;
+    FCrossUnitSpecialize: boolean;
     function GetJSBaseTypes(aBaseType: TPas2jsBaseType): TPasUnresolvedSymbolRef; inline;
     function GetJSBuiltInProcs(aProc: TPas2jsBuiltInProc): TResElDataBuiltInProc; inline;
     procedure InternalAdd(Item: TPasIdentifier);
@@ -1746,6 +1749,9 @@ type
     function CheckCallAsyncFuncResult(Param: TPasExpr; out ResolvedEl: TPasResolverResult): boolean; virtual;
   protected
     // generic/specialize
+    function CreateSpecializedItem(El: TPasElement; GenericEl: TPasElement;
+      const ParamsResolved: TPasTypeArray;
+      const AConstExprs: array of TPasExpr): TPRSpecializedItem; override;
     procedure SpecializeGenericIntf(SpecializedItem: TPRSpecializedItem);
       override;
     procedure SpecializeGenericImpl(SpecializedItem: TPRSpecializedItem);
@@ -1879,6 +1885,11 @@ type
     function IsLocalVariable(El: TPasElement): boolean; virtual;
     function GetRefUses(Root: TPasImplBlock): TPas2JSRefUses; virtual;
     function GetInitVars(ImplProc: TPasProcedure): TPas2JSInitVars; virtual;
+    function IsDynArraySpecializedByOtherUnit(El: TPasType): boolean; virtual;
+    // The JS of a specialization is written into the unit of the generic.
+    // False = error if another unit needs such JS, because each unit has its own file.
+    property CrossUnitSpecialize: boolean read FCrossUnitSpecialize
+      write FCrossUnitSpecialize default true;
   end;
 
 //------------------------------------------------------------------------------
@@ -6438,6 +6449,43 @@ begin
   ResolvedEl:=Default(TPasResolverResult);
 end;
 
+function TPas2JSResolver.CreateSpecializedItem(El: TPasElement;
+  GenericEl: TPasElement; const ParamsResolved: TPasTypeArray;
+  const AConstExprs: array of TPasExpr): TPRSpecializedItem;
+
+  function NeedsJS: boolean;
+  // true if the specialization creates JS in the unit of the generic
+  var
+    i: Integer;
+  begin
+    Result:=false;
+    for i:=0 to length(ParamsResolved)-1 do
+      if ParamsResolved[i] is TPasGenericTemplateType then
+        exit; // inside another generic -> not fully specialized
+    if GenericEl is TPasClassType then
+      Result:=not TPasClassType(GenericEl).IsExternal
+    else if GenericEl is TPasArrayType then
+      // a dynamic array has only RTTI, see TPasToJSConverter.CreateTypeInfoRef
+      Result:=length(TPasArrayType(GenericEl).Ranges)>0
+    else if GenericEl is TPasProcedure then
+      Result:=not TPasProcedure(GenericEl).IsExternal
+    else
+      Result:=true;
+  end;
+
+var
+  GenModule: TPasModule;
+begin
+  if not CrossUnitSpecialize then
+    begin
+    GenModule:=GenericEl.GetModule;
+    if (El.GetModule<>GenModule) and NeedsJS then
+      RaiseMsg(20270102160000,nSpecializeXOfUnitYNeedsJc,
+        sSpecializeXOfUnitYNeedsJc,[GenericEl.Name,GenModule.Name],El);
+    end;
+  Result:=inherited CreateSpecializedItem(El,GenericEl,ParamsResolved,AConstExprs);
+end;
+
 procedure TPas2JSResolver.SpecializeGenericIntf(
   SpecializedItem: TPRSpecializedItem);
 var
@@ -6546,6 +6594,21 @@ begin
       exit(Param); // param in a later unit interface
     // generic in a later unit interface -> no delay needed
     end;
+end;
+
+function TPas2JSResolver.IsDynArraySpecializedByOtherUnit(El: TPasType): boolean;
+var
+  Item: TPRSpecializedItem;
+begin
+  Result:=false;
+  if not (El is TPasArrayType) then exit;
+  if length(TPasArrayType(El).Ranges)>0 then exit;
+  if not (El.CustomData is TPasGenericScope) then exit;
+  Item:=TPasGenericScope(El.CustomData).SpecializedFromItem;
+  if (Item=nil) or (Item.FirstSpecialize=nil) then exit;
+  if not IsFullySpecialized(TPasGenericType(El)) then
+    exit; // e.g. TArray<T> inside another generic
+  Result:=Item.FirstSpecialize.GetModule<>El.GetModule;
 end;
 
 function TPas2JSResolver.IsSpecializedNonStaticMethod(
@@ -7476,6 +7539,7 @@ begin
   ExprEvaluator.DefaultStringCodePage:=CP_UTF16;
   {$ENDIF}
   FExternalNames:=TPasResHashList.Create;
+  FCrossUnitSpecialize:=true;
   StoreSrcColumns:=true;
   Options:=Options+DefaultPasResolverOptions;
   ScopeClass_Class:=TPas2JSClassScope;
@@ -24428,6 +24492,13 @@ begin
   El:=ResolveSimpleAliasType(El);
   if El is TPasSpecializeType then
     El:=TPasSpecializeTypeData(El.CustomData).SpecializedType;
+  if (AContext.Resolver<>nil)
+      and not AContext.Resolver.CrossUnitSpecialize
+      and AContext.Resolver.IsDynArraySpecializedByOtherUnit(El) then
+    // the RTTI is missing in the JS file of the generic's unit
+    DoError(20270102160100,nSpecializeXOfUnitYNeedsJc,sSpecializeXOfUnitYNeedsJc,
+      [TPasGenericScope(El.CustomData).SpecializedFromItem.GenericEl.Name,
+       El.GetModule.Name],ErrorEl);
   aName:=GetTypeInfoName(El,AContext,ErrorEl);
   if aName=GetBIName(pbivnRTTILocal) then
     Result:=CreatePrimitiveDotExpr(aName,El)

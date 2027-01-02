@@ -1046,6 +1046,7 @@ begin
   FPasResolver.OnLog:=@OnPasResolverLog;
   FPasResolver.Log:=Log;
   FPasResolver.Hub:=aCompiler.ResolverHub;
+  FPasResolver.CrossUnitSpecialize:=aCompiler.AllJSIntoMainJS;
   FPasResolver.AddObjFPCBuiltInIdentifiers(btAllJSBaseTypes,bfAllJSBaseProcs);
   FIsMainFile:=Compiler.FS.SameFileName(Compiler.MainSrcFile,PasFilename);
   for ub in TUsedBySection do
@@ -4957,7 +4958,7 @@ begin
   w('  -I<x>  : Add <x> to include paths, same as -Fi');
   w('  -J...  Extra options of pas2js');
   w('   -Ja<x>: Append JS file <x> to main JS file. E.g. -Jamap.js. Can be given multiple times. To remove a file name append a minus, e.g. -Jamap.js-.');
-  w('   -Jc   : Write all JavaScript concatenated into the output file');
+  w('   -Jc   : Write all JavaScript concatenated into the output file. Required for specializing generics of other units.');
   w('   -Je<x>: Encode messages as <x>.');
   w('     -Jeconsole: Console codepage. This is the default.');
   w('     -Jesystem : System codepage. On non Windows console and system are the same.');

@@ -174,6 +174,19 @@ type
     // linklib
     procedure TestUS_ProgramLinklib;
     procedure TestUS_UnitLinklib;
+
+    // specialize a generic of another unit
+    procedure TestUS_CrossUnitSpecialize_Class;
+    procedure TestUS_CrossUnitSpecialize_ClassJc;
+    procedure TestUS_CrossUnitSpecialize_Record;
+    procedure TestUS_CrossUnitSpecialize_Proc;
+    procedure TestUS_CrossUnitSpecialize_ExternalClass;
+    procedure TestUS_CrossUnitSpecialize_DynArray;
+    procedure TestUS_CrossUnitSpecialize_DynArrayTypeInfo;
+    procedure TestUS_CrossUnitSpecialize_DynArrayTypeInfoInGeneric;
+    procedure TestUS_CrossUnitSpecialize_InGenericUnit;
+    procedure TestUS_CrossUnitSpecialize_NestedGeneric;
+    procedure TestUS_CrossUnitSpecialize_NestedGenericSpecialized;
   end;
 
 function LinesToStr(const Lines: array of string): string;
@@ -1110,6 +1123,232 @@ begin
     LinesToStr([
     'import * as Thunderbird from "Bird.js";',
     'pas.$libimports.Thunderbird = Thunderbird;']));
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_CrossUnitSpecialize_Class;
+begin
+  AddUnit('system.pp',[''],['']);
+  AddUnit('unit1.pas',[
+    'type',
+    '  TObject = class',
+    '  end;',
+    '  generic TBird<T> = class',
+    '    a: T;',
+    '  end;'],
+    ['']);
+  AddFile('test1.pas',[
+    'uses unit1;',
+    'var b: specialize TBird<word>;',
+    'begin',
+    'end.']);
+  Compile(['test1.pas'],ExitCodeSyntaxError);
+  AssertEquals('ErrorMsg','Specializing "TBird" of unit "unit1" requires option -Jc',ErrorMsg);
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_CrossUnitSpecialize_ClassJc;
+begin
+  AddUnit('system.pp',[''],['']);
+  AddUnit('unit1.pas',[
+    'type',
+    '  TObject = class',
+    '  end;',
+    '  generic TBird<T> = class',
+    '    a: T;',
+    '  end;'],
+    ['']);
+  AddFile('test1.pas',[
+    'uses unit1;',
+    'var b: specialize TBird<word>;',
+    'begin',
+    'end.']);
+  Compile(['test1.pas','-Jc']);
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_CrossUnitSpecialize_Record;
+begin
+  AddUnit('system.pp',[''],['']);
+  AddUnit('unit1.pas',[
+    'type',
+    '  generic TRec<T> = record',
+    '    a: T;',
+    '  end;'],
+    ['']);
+  AddFile('test1.pas',[
+    'uses unit1;',
+    'var r: specialize TRec<word>;',
+    'begin',
+    'end.']);
+  Compile(['test1.pas'],ExitCodeSyntaxError);
+  AssertEquals('ErrorMsg','Specializing "TRec" of unit "unit1" requires option -Jc',ErrorMsg);
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_CrossUnitSpecialize_Proc;
+begin
+  AddUnit('system.pp',[''],['']);
+  AddUnit('unit1.pas',[
+    'generic function Run<T>(a: T): T;'],[
+    'generic function Run<T>(a: T): T;',
+    'begin',
+    '  Result:=a;',
+    'end;']);
+  AddFile('test1.pas',[
+    'uses unit1;',
+    'begin',
+    '  specialize Run<word>(3);',
+    'end.']);
+  Compile(['test1.pas'],ExitCodeSyntaxError);
+  AssertEquals('ErrorMsg','Specializing "Run" of unit "unit1" requires option -Jc',ErrorMsg);
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_CrossUnitSpecialize_ExternalClass;
+begin
+  AddUnit('system.pp',[''],['']);
+  AddUnit('unit1.pas',[
+    '{$modeswitch externalclass}',
+    'type',
+    '  generic TGPromise<T> = class external name ''Promise''',
+    '  end;'],
+    ['']);
+  AddFile('test1.pas',[
+    'uses unit1;',
+    'var p: specialize TGPromise<word>;',
+    'begin',
+    'end.']);
+  Compile(['test1.pas']);
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_CrossUnitSpecialize_DynArray;
+begin
+  AddUnit('system.pp',[''],['']);
+  AddUnit('unit1.pas',[
+    'type generic TArr<T> = array of T;'],
+    ['']);
+  AddFile('test1.pas',[
+    'uses unit1;',
+    'var a: specialize TArr<word>;',
+    'begin',
+    '  SetLength(a,3);',
+    '  a[0]:=4;',
+    'end.']);
+  Compile(['test1.pas']);
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_CrossUnitSpecialize_DynArrayTypeInfo;
+begin
+  AddUnit('system.pp',[''],['']);
+  AddUnit('unit1.pas',[
+    'type generic TArr<T> = array of T;'],
+    ['']);
+  AddFile('test1.pas',[
+    'uses unit1;',
+    'type TWordArr = specialize TArr<word>;',
+    'var p: pointer;',
+    'begin',
+    '  p:=typeinfo(TWordArr);',
+    'end.']);
+  Compile(['test1.pas'],ExitCodeConverterError);
+  AssertEquals('ErrorMsg','Specializing "TArr" of unit "unit1" requires option -Jc',ErrorMsg);
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_CrossUnitSpecialize_DynArrayTypeInfoInGeneric;
+begin
+  // as in unit rtti: TArr<T> is not fully specialized -> no error
+  AddUnit('system.pp',[''],['']);
+  AddUnit('unit1.pas',[
+    'type generic TArr<T> = array of T;'],
+    ['']);
+  AddUnit('unit2.pas',[
+    'uses unit1;',
+    'generic procedure Run<T>(a: T);',
+    'generic procedure Fly<T>(a: T);'],[
+    'generic procedure Run<T>(a: T);',
+    'var p: pointer;',
+    'begin',
+    '  p:=typeinfo(T);',
+    'end;',
+    'generic procedure Fly<T>(a: T);',
+    'var arr: specialize TArr<T>;',
+    'begin',
+    '  specialize Run<specialize TArr<T>>(arr);',
+    'end;']);
+  AddFile('test1.pas',[
+    'uses unit2;',
+    'begin',
+    'end.']);
+  Compile(['test1.pas']);
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_CrossUnitSpecialize_InGenericUnit;
+begin
+  AddUnit('system.pp',[''],['']);
+  AddUnit('unit1.pas',[
+    'type',
+    '  TObject = class',
+    '  end;',
+    '  generic TBird<T> = class',
+    '    a: T;',
+    '  end;',
+    '  TWordBird = specialize TBird<word>;'],
+    ['']);
+  AddFile('test1.pas',[
+    'uses unit1;',
+    'var',
+    '  b: TWordBird;',
+    '  c: specialize TBird<word>;',
+    'begin',
+    '  b:=c;',
+    'end.']);
+  Compile(['test1.pas']);
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_CrossUnitSpecialize_NestedGeneric;
+begin
+  AddUnit('system.pp',[''],['']);
+  AddUnit('unit1.pas',[
+    'type',
+    '  TObject = class',
+    '  end;',
+    '  generic TBird<T> = class',
+    '    a: T;',
+    '  end;'],
+    ['']);
+  AddUnit('unit2.pas',[
+    'uses unit1;',
+    'type',
+    '  generic TEagle<T> = class(specialize TBird<T>)',
+    '  end;'],
+    ['']);
+  AddFile('test1.pas',[
+    'uses unit2;',
+    'begin',
+    'end.']);
+  Compile(['test1.pas']);
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_CrossUnitSpecialize_NestedGenericSpecialized;
+begin
+  AddUnit('system.pp',[''],['']);
+  AddUnit('unit1.pas',[
+    'type',
+    '  TObject = class',
+    '  end;',
+    '  generic TBird<T> = class',
+    '    a: T;',
+    '  end;'],
+    ['']);
+  AddUnit('unit2.pas',[
+    'uses unit1;',
+    'type',
+    '  generic TEagle<T> = class(specialize TBird<T>)',
+    '  end;'],
+    ['']);
+  AddFile('test1.pas',[
+    'uses unit2;',
+    'var e: specialize TEagle<word>;',
+    'begin',
+    'end.']);
+  Compile(['test1.pas'],ExitCodeSyntaxError);
+  AssertEquals('ErrorMsg','Specializing "TEagle" of unit "unit2" requires option -Jc',ErrorMsg);
 end;
 
 Initialization
