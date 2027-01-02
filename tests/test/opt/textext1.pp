@@ -59,7 +59,43 @@ begin
   A[X1 and 7] := V6 xor (V1 - V4);
 end;
 
+{ a mask for the bits that come from the sign }
+function MaskShortInt(var X: ShortInt): Boolean; noinline;
 begin
+  Result := (X and not LongInt($80)) <> 0;
+end;
+
+function MaskSmallInt(var X: SmallInt): Boolean; noinline;
+begin
+  Result := (X and not LongInt($8000)) <> 0;
+end;
+
+function MaskUpper(X: ShortInt): Boolean; noinline;
+begin
+  Result := (X and -256) <> 0;
+end;
+
+function MaskByte(var X: Byte): Boolean; noinline;
+begin
+  Result := (X and not LongInt($80)) <> 0;
+end;
+
+var
+  S: ShortInt;
+  W: SmallInt;
+  B: Byte;
+  I: LongInt;
+begin
+  for I := Low(ShortInt) to High(ShortInt) do
+    begin
+      S := I;
+      Check('mask, ShortInt', Ord(MaskShortInt(S)), Ord(I <> 0));
+      Check('mask, upper bits', Ord(MaskUpper(S)), Ord(I < 0));
+    end;
+  W := -32768;
+  Check('mask, SmallInt', Ord(MaskSmallInt(W)), 1);
+  B := 128;
+  Check('mask, Byte', Ord(MaskByte(B)), 0);
   Check('signed', Signed(-100, 3, 3, 5, 5, @Q, A), 5);
   Check('signed, negative', LongInt(Signed(-100, 3, 3, -5, 5, @Q, A)), -5);
   Check('unsigned', Unsigned(-100, 3, 3, 200, 5, @Q, A), 200);

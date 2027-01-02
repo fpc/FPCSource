@@ -16317,6 +16317,10 @@ unit aoptx86;
                           TrackAndCorrectRefMove(taicpu(p).oper[0]^.ref^,p,hp1,True);
                         taicpu(hp1).opcode := A_TEST;
                         taicpu(hp1).opsize := NewSize;
+                        { the upper bits of a sign-extended value are copies of
+                          the highest bit of (oper) }
+                        if (taicpu(p).opcode <> A_MOVZX) and (taicpu(hp1).oper[0]^.val < 0) then
+                          taicpu(hp1).oper[0]^.val := (taicpu(hp1).oper[0]^.val and Limit) or (Limit - Limit shr 1);
                         RemoveInstruction(hp2);
                         RemoveCurrentP(p, hp1);
                         Result:=true;
