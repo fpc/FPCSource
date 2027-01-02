@@ -3684,6 +3684,11 @@ begin
         Case lowercase(S) of
           'searchlikefpc': FS.SearchLikeFPC:=Enable;
           'usestrict': SetOption(coUseStrict,Enable);
+          'checkversion':
+            if Enable then
+              Result:=False
+            else
+              RTLVersionCheck:=rvcNone;
           'checkversion=main': RTLVersionCheck:=rvcMain;
           'checkversion=system': RTLVersionCheck:=rvcSystem;
           'checkversion=unit': RTLVersionCheck:=rvcUnit;
@@ -4146,7 +4151,7 @@ begin
           inc(p);
           if (p<=l) and (Param[p]='I') then
             begin
-            Identifier:=copy(Param,p,length(Param));
+            Identifier:=copy(Param,p+1,length(Param));
             if SameText(Identifier,'com') then
               InterfaceType:=citCom
             else if SameText(Identifier,'corba') then
@@ -5033,7 +5038,7 @@ begin
   w('  -SI<x>  : Set interface style to <x>');
   w('    -SIcom  : COM, reference counted interface (default)');
   w('    -SIcorba: CORBA interface');
-  w('  -t<x>  : Set subtarget (searches for pas2js-<subtarget>.cfg');
+  w('  -t<x>  : Set subtarget (searches for pas2js-<subtarget>.cfg)');
   w('  -T<x>  : Set target platform');
   w('    -Tbrowser: default');
   w('    -Tnodejs : add pas.run(), includes -Jc');
