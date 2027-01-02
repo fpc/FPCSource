@@ -17,23 +17,16 @@
 { ---------------------------------------------------------------------
     Environment variable auxiliary routines
   ---------------------------------------------------------------------}
-Const
-  FPC_EnvCount : Integer = -1;
-
 Function FPCCountEnvVar(EP : PPAnsiChar) : integer;
 
 begin
-  If (FPC_EnvCount=-1) then
-    begin
-    FPC_EnvCount:=0;
-    If (EP<>Nil) then
-      While (EP^<>Nil) do
-        begin
-        Inc(FPC_EnvCount);
-        Inc(EP);
-        end;
-    end;
-  Result:=FPC_EnvCount;
+  Result:=0;
+  If (EP<>Nil) then
+    While (EP^<>Nil) do
+      begin
+      Inc(Result);
+      Inc(EP);
+      end;
 end;
 
 Function FPCGetEnvVarFromP(EP : PPAnsiChar; EnvVar : String) : String;
