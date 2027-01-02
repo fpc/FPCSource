@@ -2873,6 +2873,8 @@ type
     function ProcTypesHaveSameSignature(T1, T2: TPasType): boolean;
     function GetPasPropertyWriteAccessor(El: TPasProperty): TPasExpr;
     function GetAccessorDeclaration(Expr: TPasExpr): TPasElement;
+    function IsAccessorPath(Expr: TPasExpr): boolean; // true for a[1], r.x, false for x, TType.x
+    function GetAccessorRoot(Expr: TPasExpr): TPasElement; // a of a[1], r of r.x and TType.r.x
     function AccessorElementType(Expr: TPasExpr): TPasType;
     function GetPasPropertySetter(El: TPasProperty): TPasElement;
     function GetPropertyAccessorForParams(El: TPasProperty; Params: TParamsExpr;

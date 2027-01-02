@@ -840,6 +840,39 @@ begin
     Result:=TResolvedReference(Expr.CustomData).Declaration;
 end;
 
+function TPasResolver.IsAccessorPath(Expr: TPasExpr): boolean;
+// True if the accessor is not simply a member, but an element of an array field
+// or a field of a field. Then GetAccessorDeclaration is not enough to access it.
+begin
+  while (Expr is TBinaryExpr) and (TBinaryExpr(Expr).OpCode=eopSubIdent) do
+    begin
+    if not (GetAccessorDeclaration(TBinaryExpr(Expr).Left) is TPasType) then
+      exit(true);
+    // type qualifier, e.g. TType.Field
+    Expr:=TBinaryExpr(Expr).right;
+    end;
+  Result:=(Expr is TParamsExpr) and (TParamsExpr(Expr).Kind=pekArrayParams);
+end;
+
+function TPasResolver.GetAccessorRoot(Expr: TPasExpr): TPasElement;
+// The first field of a property accessor, skipping type qualifiers.
+begin
+  repeat
+    if (Expr is TParamsExpr) and (TParamsExpr(Expr).Kind=pekArrayParams) then
+      Expr:=TParamsExpr(Expr).Value
+    else if (Expr is TBinaryExpr) and (TBinaryExpr(Expr).OpCode=eopSubIdent) then
+      begin
+      if GetAccessorDeclaration(TBinaryExpr(Expr).Left) is TPasType then
+        Expr:=TBinaryExpr(Expr).right
+      else
+        Expr:=TBinaryExpr(Expr).Left;
+      end
+    else
+      break;
+  until false;
+  Result:=GetAccessorDeclaration(Expr);
+end;
+
 function TPasResolver.GetPasPropertySetter(El: TPasProperty): TPasElement;
 // search the member variable or setter procedure of a property
 var

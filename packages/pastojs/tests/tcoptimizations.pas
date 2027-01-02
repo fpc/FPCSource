@@ -196,6 +196,7 @@ type
     procedure TestWPO_OmitNotUsedTObject;
     procedure TestWPO_TObject;
     procedure TestWPO_Class_Property;
+    procedure TestWPO_Class_PropertyPath;
     procedure TestWPO_Class_OmitField;
     procedure TestWPO_Class_OmitMethod;
     procedure TestWPO_Class_OmitClassMethod;
@@ -7983,6 +7984,55 @@ begin
     '']),
     LinesToStr([
     '$mod.o.SetA($mod.o.GetA());']));
+end;
+
+procedure TTestOptimizations.TestWPO_Class_PropertyPath;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TPoint = record x, y: longint; end;',
+  '  TObject = class',
+  '  private',
+  '    FPos: TPoint;',
+  '    FVals: array[1..2] of longint;',
+  '    FUnused: array[1..2] of longint;',
+  '    property X: longint read FPos.x write FPos.x;',
+  '    property V: longint read FVals[2] write FVals[2];',
+  '    property U: longint read FUnused[2] write FUnused[2];',
+  '  end;',
+  'var o: TObject;',
+  'begin',
+  '  o.X:=o.X;',
+  '  o.V:=o.V;']);
+  ConvertProgram;
+  CheckSource('TestWPO_Class_PropertyPath',
+    LinesToStr([
+    'rtl.recNewT(this, "TPoint", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.FPos = $mod.TPoint.$new();',
+    '    this.FVals = rtl.arraySetLength(null, 0, 2);',
+    '  };',
+    '  this.$final = function () {',
+    '    this.FPos = undefined;',
+    '    this.FVals = undefined;',
+    '  };',
+    '});',
+    'this.o = null;',
+    '']),
+    LinesToStr([
+    '$mod.o.FPos.x = $mod.o.FPos.x;',
+    '$mod.o.FVals[1] = $mod.o.FVals[1];']));
 end;
 
 procedure TTestOptimizations.TestWPO_Class_OmitField;

@@ -143,6 +143,7 @@ type
     procedure TestM_Hint_PrivateTypeNeverUsed;
     procedure TestM_Hint_PrivateConstNeverUsed;
     procedure TestM_Hint_PrivatePropertyNeverUsed;
+    procedure TestM_Hint_PrivateFieldUsedByPropertyPath;
     procedure TestM_Hint_LocalClassInProgramNotUsed;
     procedure TestM_Hint_LocalMethodInProgramNotUsed;
     procedure TestM_Hint_LocalVarOfNotUsedProc;
@@ -2517,6 +2518,36 @@ begin
     'Private property "TMobile.A" never used');
   CheckUseAnalyzerHint(mtHint,nPAPrivateFieldIsNeverUsed,
     'Private field "TMobile.FA" is never used');
+  CheckUseAnalyzerUnexpectedHints;
+end;
+
+procedure TTestUseAnalyzer.TestM_Hint_PrivateFieldUsedByPropertyPath;
+begin
+  StartProgram(true,[supTObject]);
+  Add([
+  'type',
+  '  TPoint = record x: longint; end;',
+  '  TMobile = class',
+  '  private',
+  '    const cIndex = 2;',
+  '  private',
+  '    FPos: TPoint;',
+  '    FVals: array[1..2] of longint;',
+  '  public',
+  '    constructor Create;',
+  '    property X: longint read FPos.x write FPos.x;',
+  '    property V: longint read FVals[cIndex] write FVals[cIndex];',
+  '  end;',
+  'constructor TMobile.Create;',
+  'begin',
+  'end;',
+  'var m: TMobile;',
+  'begin',
+  '  m:=TMobile.Create;',
+  '  m.X:=m.X+1;',
+  '  m.V:=m.V+1;',
+  '']);
+  AnalyzeProgram;
   CheckUseAnalyzerUnexpectedHints;
 end;
 

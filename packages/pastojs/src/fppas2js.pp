@@ -2434,6 +2434,8 @@ type
       aSafeCall: boolean; AContext: TConvertContext): TJSElement; virtual;
     Function CreateSafeCallback(Expr: TPasExpr; JS: TJSElement; AContext: TConvertContext): TJSElement; virtual;
     // property
+    Function CreateAccessorPathExpr(Expr: TPasExpr; Ref: TResolvedReference;
+      AContext: TConvertContext; PosEl: TPasElement): TJSElement; virtual;
     Function CreatePropertyGet(Prop: TPasProperty; Expr: TPasExpr;
       AContext: TConvertContext; PosEl: TPasElement): TJSElement; virtual;
     Function AppendPropertyAssignArgs(Call: TJSCallExpression; Prop: TPasProperty;
@@ -2457,6 +2459,10 @@ type
       AContext: TConvertContext): TJSElement; virtual;
     Function CreateRTTIMemberMethod(ParentEl: TPasMembersType; Members: TFPList; Index: integer;
       AContext: TConvertContext): TJSElement; virtual;
+    Function GetRTTIPathAccessorName(Prop: TPasProperty; IsSetter: boolean;
+      AContext: TConvertContext): string; virtual;
+    Procedure AddRTTIPathAccessors(ParentEl: TPasMembersType; Prop: TPasProperty;
+      Src: TJSSourceElements; AContext: TConvertContext); virtual;
     Function CreateRTTIMemberProperty(ParentEl: TPasMembersType; Members: TFPList; Index: integer;
       AContext: TConvertContext): TJSElement; virtual;
     Procedure CreateRTTIAnonymous(El: TPasType; AContext: TConvertContext); virtual; // needed by precompiled files from 2.0.0
@@ -8570,6 +8576,7 @@ var
   C: TClass;
   IdentEl, Setter, Getter: TPasElement;
   Prop: TPasProperty;
+  ReadExpr, WriteExpr: TPasExpr;
 begin
   if not (rrfReadable in ExprResolved.Flags) then exit;
   if not (rrfWritable in ExprResolved.Flags) then exit;
@@ -8591,7 +8598,16 @@ begin
         if not (Getter is TPasVariable) then
           exit;
         Setter:=GetPasPropertySetter(Prop);
-        Result:=Getter=Setter;
+        if Getter<>Setter then
+          exit;
+        ReadExpr:=GetPasPropertyReadAccessor(Prop);
+        WriteExpr:=GetPasPropertyWriteAccessor(Prop);
+        if IsAccessorPath(ReadExpr) or IsAccessorPath(WriteExpr) then
+          // e.g. read a[1] write a[2]
+          Result:=(GetAccessorRoot(ReadExpr)=GetAccessorRoot(WriteExpr))
+            and SameText(ReadExpr.GetDeclaration(false),WriteExpr.GetDeclaration(false))
+        else
+          Result:=true;
         end;
       end;
     end;
@@ -12773,8 +12789,11 @@ var
   RightRef: TResolvedReference;
   RightRefDecl: TPasElement;
   Proc: TPasProcedure;
+  AccessorExpr: TPasExpr;
+  IsPath: Boolean;
 begin
   aResolver:=AContext.Resolver;
+  IsPath:=false;
 
   // Note: TPasParser guarantees that there is at most one TBinaryExpr
   //       and/or one TInlineSpecializeExpr between
@@ -12798,20 +12817,29 @@ begin
   if RightRefDecl.ClassType=TPasProperty then
     begin
     // redirect to Getter/Setter
+    AccessorExpr:=nil;
     case AContext.Access of
     caAssign:
       begin
+      AccessorExpr:=aResolver.GetPasPropertyWriteAccessor(TPasProperty(RightRefDecl));
       RightRefDecl:=aResolver.GetPasPropertySetter(TPasProperty(RightRefDecl));
       if RightRefDecl=nil then
         DoError(20190211111137,nNoMemberIsProvidedToAccessProperty,sNoMemberIsProvidedToAccessProperty,[],RightEl);
       end;
     caRead:
       begin
+      AccessorExpr:=aResolver.GetPasPropertyReadAccessor(TPasProperty(RightRefDecl));
       RightRefDecl:=aResolver.GetPasPropertyGetter(TPasProperty(RightRefDecl));
       if RightRefDecl=nil then
         DoError(20190211111038,nNoMemberIsProvidedToAccessProperty,sNoMemberIsProvidedToAccessProperty,[],RightEl);
       end;
     end;
+    if aResolver.IsAccessorPath(AccessorExpr) then
+      begin
+      // e.g. a[1] or r.x  -> the left side is the owner of a or r
+      IsPath:=true;
+      RightRefDecl:=aResolver.GetAccessorRoot(AccessorExpr);
+      end;
     end
   else if RightRefDecl.ClassType=TPasEnumValue then
     begin
@@ -12819,7 +12847,7 @@ begin
     Result:=ConvertIdentifierExpr(RightEl,'',aContext);
     exit;
     end;
-  if aResolver.IsClassField(RightRefDecl)
+  if not IsPath and aResolver.IsClassField(RightRefDecl)
       and ((AContext.Access=caAssign)
         or ((AContext.Access=caByReference)
           and not ((RightRefDecl is TPasConst) and TPasConst(RightRefDecl).IsConst))) then
@@ -13244,6 +13272,7 @@ var
   BracketExpr: TJSBracketMemberExpression;
   PathExpr: TJSElement;
   Proc: TPasProcedure;
+  AccessorExpr: TPasExpr;
 begin
   Result:=nil;
   if not (El.CustomData is TResolvedReference) then
@@ -13333,6 +13362,14 @@ begin
           Call:=CreateCallExpression(El);
           Call.Expr:=CreateReferencePathExpr(Decl,AContext,false,Ref);
           Result:=AppendPropertyAssignArgs(Call,Prop,AssignContext,El);
+          exit;
+          end;
+        AccessorExpr:=aResolver.GetPasPropertyWriteAccessor(Prop);
+        if aResolver.IsAccessorPath(AccessorExpr) then
+          begin
+          // e.g. property write a[1]  or  write r.x
+          Result:=CreateAccessorPathExpr(AccessorExpr,Ref,AContext,El);
+          CallTypeSetter;
           exit;
           end;
         end;
@@ -24074,6 +24111,132 @@ begin
   Result:=AssignSt;
 end;
 
+function TPasToJSConverter.CreateAccessorPathExpr(Expr: TPasExpr;
+  Ref: TResolvedReference; AContext: TConvertContext; PosEl: TPasElement
+  ): TJSElement;
+// convert a property accessor, which is not a simple member, e.g. a[1], r.x, r.a[2]
+// Ref is the reference of the property access
+var
+  aResolver: TPas2JSResolver;
+
+  function AddName(Left: TJSElement; const aName: string): TJSElement;
+  // Left.aName  or  Left["name"]. Left can be nil in a dot context
+  var
+    Bracket: TJSBracketMemberExpression;
+  begin
+    if aName[1]='[' then
+      begin
+      // external name '["name"]'
+      Bracket:=TJSBracketMemberExpression(CreateElement(TJSBracketMemberExpression,PosEl));
+      Bracket.MExpr:=Left;
+      Bracket.Name:=CreateLiteralCustomValue(PosEl,
+        {$IFDEF FPC_HAS_CPSTRING}
+        UTF8Decode(copy(aName,2,length(aName)-2))
+        {$ELSE}
+        TJSString(copy(aName,2,length(aName)-2))
+        {$ENDIF}
+        );
+      Result:=Bracket;
+      end
+    else if Left=nil then
+      Result:=CreatePrimitiveDotExpr(aName,PosEl)
+    else
+      Result:=CreateDotNameExpr(PosEl,Left,TJSString(aName));
+  end;
+
+  function GetOrd(Value: TResEvalValue; ErrorEl: TPasElement): TMaxPrecInt;
+  // releases Value
+  var
+    OrdEl: TResEvalValue;
+  begin
+    Result:=0;
+    if Value=nil then
+      RaiseNotSupported(ErrorEl,AContext,20270102120000);
+    OrdEl:=nil;
+    try
+      OrdEl:=aResolver.ExprEvaluator.OrdValue(Value,ErrorEl);
+      if OrdEl is TResEvalInt then
+        Result:=TResEvalInt(OrdEl).Int
+      else
+        RaiseNotSupported(ErrorEl,AContext,20270102120001);
+    finally
+      if OrdEl<>Value then
+        ReleaseEvalValue(OrdEl);
+      ReleaseEvalValue(Value);
+    end;
+  end;
+
+  function ConvertPath(El: TPasExpr): TJSElement;
+  var
+    Decl: TPasElement;
+    OldAccess: TCtxAccess;
+    Path: String;
+    Params: TParamsExpr;
+    ArrType: TPasType;
+    Bracket: TJSBracketMemberExpression;
+    DimNo, i: Integer;
+    Ranges: TPasExprArray;
+    Index: TMaxPrecInt;
+  begin
+    Result:=nil;
+    if (El is TParamsExpr) and (TParamsExpr(El).Kind=pekArrayParams) then
+      begin
+      // element of a static array, the resolver checked that the index is constant
+      Params:=TParamsExpr(El);
+      ArrType:=aResolver.ResolveAliasType(
+        TPasVariable(aResolver.GetAccessorDeclaration(Params.Value)).VarType);
+      Result:=ConvertPath(Params.Value);
+      DimNo:=0;
+      for i:=0 to length(Params.Params)-1 do
+        begin
+        Ranges:=(ArrType as TPasArrayType).Ranges;
+        Index:=GetOrd(aResolver.Eval(Params.Params[i],[refConst]),Params.Params[i])
+          -GetOrd(aResolver.EvalRangeLimit(Ranges[DimNo],[refConst],true,Params),Params);
+        Bracket:=TJSBracketMemberExpression(CreateElement(TJSBracketMemberExpression,PosEl));
+        Bracket.MExpr:=Result;
+        Bracket.Name:=CreateLiteralNumber(PosEl,Index);
+        Result:=Bracket;
+        inc(DimNo);
+        if DimNo=length(Ranges) then
+          begin
+          // next is the sub array
+          ArrType:=aResolver.ResolveAliasType(TPasArrayType(ArrType).ElType);
+          DimNo:=0;
+          end;
+        end;
+      exit;
+      end;
+
+    Decl:=aResolver.GetAccessorDeclaration(El);
+    if (Decl=nil) or (Decl.ClassType=TPasProperty) then
+      RaiseNotSupported(El,AContext,20270102120002,GetObjName(Decl));
+    if aResolver.IsAccessorPath(El) then
+      begin
+      // field of a field
+      if aResolver.IsClassField(Decl) then
+        RaiseNotSupported(El,AContext,20270102120003,GetObjName(Decl));
+      while aResolver.GetAccessorDeclaration(TBinaryExpr(El).Left) is TPasType do
+        El:=TBinaryExpr(El).right;
+      Result:=AddName(ConvertPath(TBinaryExpr(El).Left),TransformElToJSName(Decl,AContext));
+      end
+    else
+      begin
+      // the first field is only read, even if the property is written
+      OldAccess:=AContext.Access;
+      AContext.Access:=caRead;
+      Path:=CreateReferencePath(Decl,AContext,rpkPathAndName,false,Ref);
+      AContext.Access:=OldAccess;
+      if (Path[1]='[') and not (AContext is TDotContext) then
+        RaiseNotSupported(El,AContext,20270102120004,Path);
+      Result:=AddName(nil,Path);
+      end;
+  end;
+
+begin
+  aResolver:=AContext.Resolver;
+  Result:=ConvertPath(Expr);
+end;
+
 function TPasToJSConverter.CreatePropertyGet(Prop: TPasProperty;
   Expr: TPasExpr; AContext: TConvertContext; PosEl: TPasElement): TJSElement;
 var
@@ -24082,9 +24245,11 @@ var
   Call: TJSCallExpression;
   Name: String;
   Ref: TResolvedReference;
+  AccessorExpr: TPasExpr;
 begin
   aResolver:=AContext.Resolver;
   Decl:=aResolver.GetPasPropertyGetter(Prop);
+  AccessorExpr:=aResolver.GetPasPropertyReadAccessor(Prop);
   if (Expr<>nil) and (Expr.CustomData is TResolvedReference) then
     Ref:=TResolvedReference(Expr.CustomData)
   else
@@ -24112,6 +24277,8 @@ begin
   else
     begin
     // read field
+    if aResolver.IsAccessorPath(AccessorExpr) then
+      exit(CreateAccessorPathExpr(AccessorExpr,Ref,AContext,PosEl));
     Name:=CreateReferencePath(Decl,AContext,rpkPathAndName,false,Ref);
     Result:=CreatePrimitiveDotExpr(Name,PosEl);
     end;
@@ -24792,6 +24959,130 @@ begin
   end;
 end;
 
+function TPasToJSConverter.GetRTTIPathAccessorName(Prop: TPasProperty;
+  IsSetter: boolean; AContext: TConvertContext): string;
+// name of the function created by AddRTTIPathAccessors
+var
+  aType: TPasType;
+  Cnt, i: Integer;
+  Member: TPasElement;
+  aResolver: TPas2JSResolver;
+begin
+  if IsSetter then
+    Result:='$set'
+  else
+    Result:='$get';
+  Result:=Result+TransformToJSName(Prop,Prop.Name,false,AContext);
+  if not (Prop.Parent is TPasClassType) then exit;
+  // the RTTI of an ancestor property with same name needs its own function
+  aResolver:=AContext.Resolver;
+  Cnt:=0;
+  aType:=aResolver.GetPasClassAncestor(TPasClassType(Prop.Parent),true);
+  while aType is TPasClassType do
+    begin
+    for i:=0 to TPasClassType(aType).Members.Count-1 do
+      begin
+      Member:=TPasElement(TPasClassType(aType).Members[i]);
+      if (Member.ClassType=TPasProperty) and SameText(Member.Name,Prop.Name) then
+        inc(Cnt);
+      end;
+    aType:=aResolver.GetPasClassAncestor(TPasClassType(aType),true);
+    end;
+  if Cnt>0 then
+    Result:=Result+'$'+IntToStr(Cnt);
+end;
+
+procedure TPasToJSConverter.AddRTTIPathAccessors(ParentEl: TPasMembersType;
+  Prop: TPasProperty; Src: TJSSourceElements; AContext: TConvertContext);
+// The RTTI accesses a property by a member name. If the accessor is a path,
+// e.g. a[1] or r.x, create functions:
+//   this.$getProp = function(){ return this.a[1]; };
+//   this.$setProp = function(v){ this.a[1] = v; };
+var
+  aResolver: TPas2JSResolver;
+  PropResolved: TPasResolverResult;
+  FuncContext: TFunctionContext;
+
+  function AddFunction(const aName: string): TJSFunctionDeclarationStatement;
+  var
+    AssignSt: TJSSimpleAssignStatement;
+  begin
+    AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,Prop));
+    AddToSourceElements(Src,AssignSt);
+    AssignSt.LHS:=CreateMemberExpression(['this',aName]);
+    Result:=CreateFunctionSt(Prop);
+    AssignSt.Expr:=Result;
+    FuncContext:=TFunctionContext.Create(Prop,Result,AContext);
+    FuncContext.ThisVar.Element:=ParentEl;
+    FuncContext.ThisVar.Kind:=cvkInstance;
+  end;
+
+var
+  Expr: TPasExpr;
+  Fun: TJSFunctionDeclarationStatement;
+  RetSt: TJSReturnStatement;
+  AssignSt: TJSSimpleAssignStatement;
+  Call: TJSCallExpression;
+  LHS, RHS: TJSElement;
+  TypeEl: TPasType;
+begin
+  aResolver:=AContext.Resolver;
+  aResolver.ComputeElement(aResolver.GetPasPropertyType(Prop),PropResolved,[rcType]);
+  TypeEl:=PropResolved.LoTypeEl;
+  FuncContext:=nil;
+  LHS:=nil;
+  RHS:=nil;
+  try
+    Expr:=aResolver.GetPasPropertyReadAccessor(Prop);
+    if aResolver.IsAccessorPath(Expr) then
+      begin
+      Fun:=AddFunction(GetRTTIPathAccessorName(Prop,false,AContext));
+      RetSt:=TJSReturnStatement(CreateElement(TJSReturnStatement,Prop));
+      Fun.AFunction.Body.A:=RetSt;
+      RetSt.Expr:=CreateAccessorPathExpr(Expr,nil,FuncContext,Prop);
+      if (TypeEl is TPasClassType) and aResolver.IsManagedJSType(TypeEl) then
+        // a function returns a COM interface with a reference
+        RetSt.Expr:=CreateAddRef(RetSt.Expr,Prop);
+      FreeAndNil(FuncContext);
+      end;
+
+    Expr:=aResolver.GetPasPropertyWriteAccessor(Prop);
+    if aResolver.IsAccessorPath(Expr) then
+      begin
+      Fun:=AddFunction(GetRTTIPathAccessorName(Prop,true,AContext));
+      if aResolver.GetPasPropertyIndex(Prop)<>nil then
+        // flag pfHasIndex: the index specifier is passed in front of the value
+        Fun.AFunction.TypedParams.AddParam('i');
+      Fun.AFunction.TypedParams.AddParam(TJSString(TempRefObjSetterArgName));
+      LHS:=CreateAccessorPathExpr(Expr,nil,FuncContext,Prop);
+      RHS:=CreatePrimitiveDotExpr(TempRefObjSetterArgName,Prop);
+      if TypeEl is TPasRecordType then
+        begin
+        // path.$assign(v)
+        Call:=CreateCallExpression(Prop);
+        Fun.AFunction.Body.A:=Call;
+        Call.Expr:=CreateDotNameExpr(Prop,LHS,TJSString(GetBIName(pbifnRecordAssign)));
+        Call.AddArg(RHS);
+        end
+      else if aResolver.IsManagedJSType(TypeEl) then
+        Fun.AFunction.Body.A:=CreateAssignManagedVar(PropResolved,LHS,RHS,FuncContext,Prop)
+      else
+        begin
+        AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,Prop));
+        Fun.AFunction.Body.A:=AssignSt;
+        AssignSt.LHS:=LHS;
+        AssignSt.Expr:=RHS;
+        end;
+      LHS:=nil;
+      RHS:=nil;
+      end;
+  finally
+    FuncContext.Free;
+    LHS.Free;
+    RHS.Free;
+  end;
+end;
+
 function TPasToJSConverter.CreateRTTIMemberProperty(ParentEl: TPasMembersType; Members: TFPList;
   Index: integer; AContext: TConvertContext): TJSElement;
 // create  $r.addProperty("propname",flags,proptype,"getter","setter",{options})
@@ -24840,6 +25131,7 @@ var
   StoredValue, PasValue, IndexValue: TResEvalValue;
   aResolver: TPas2JSResolver;
   Attr: TPasExprArray;
+  GetterIsPath, SetterIsPath: Boolean;
 begin
   Result:=nil;
   Prop:=TPasProperty(Members[Index]);
@@ -24857,10 +25149,12 @@ begin
     // add flags
     Flags:=0;
     GetterPas:=aResolver.GetPasPropertyGetter(Prop);
-    if GetterPas is TPasProcedure then
+    GetterIsPath:=aResolver.IsAccessorPath(aResolver.GetPasPropertyReadAccessor(Prop));
+    if (GetterPas is TPasProcedure) or GetterIsPath then
       inc(Flags,pfGetFunction);
     SetterPas:=aResolver.GetPasPropertySetter(Prop);
-    if SetterPas is TPasProcedure then
+    SetterIsPath:=aResolver.IsAccessorPath(aResolver.GetPasPropertyWriteAccessor(Prop));
+    if (SetterPas is TPasProcedure) or SetterIsPath then
       inc(Flags,pfSetProcedure);
     StoredExpr:=aResolver.GetPasPropertyStoredExpr(Prop);
     IndexExpr:=aResolver.GetPasPropertyIndex(Prop);
@@ -24915,12 +25209,16 @@ begin
     // add "getter"
     if GetterPas=nil then
       Call.AddArg(CreateLiteralString(Prop,''))
+    else if GetterIsPath then
+      Call.AddArg(CreateLiteralString(Prop,GetRTTIPathAccessorName(Prop,false,AContext)))
     else
       Call.AddArg(CreateLiteralString(Prop,GetAccessorName(GetterPas)));
 
     // add "setter"
     if SetterPas=nil then
       Call.AddArg(CreateLiteralString(Prop,''))
+    else if SetterIsPath then
+      Call.AddArg(CreateLiteralString(Prop,GetRTTIPathAccessorName(Prop,true,AContext)))
     else
       Call.AddArg(CreateLiteralString(Prop,GetAccessorName(SetterPas)));
 
@@ -25199,6 +25497,8 @@ begin
     // add RTTI element
     if not Result then
       CreateLocalvar;
+    if C=TPasProperty then
+      AddRTTIPathAccessors(El,TPasProperty(P),MembersSrc,MembersFuncContext);
     AddToSourceElements(MembersSrc,NewEl);
     end;
 end;
@@ -26114,6 +26414,7 @@ var
     Prop: TPasProperty;
     OldAccess: TCtxAccess;
     GetExpr, SetExpr, LeftJS, PathExpr, RHS: TJSElement;
+    BracketExpr: TJSBracketMemberExpression;
     DotExpr: TJSDotMemberExpression;
     AssignSt: TJSSimpleAssignStatement;
     SetterArgName, aName: String;
@@ -26158,7 +26459,9 @@ var
       GetExpr:=CreateMemberExpression(['this',TempRefGetPathName,aName]);
       SetterArgName:=TempRefObjSetterArgName;
       RHS:=CreatePrimitiveDotExpr(SetterArgName,PosEl);
-      if vmClass in Prop.VarModifiers then
+      if (vmClass in Prop.VarModifiers)
+          and not AContext.Resolver.IsAccessorPath(
+            AContext.Resolver.GetPasPropertyReadAccessor(Prop)) then
         // assign class field -> always use class path
         SetExpr:=CreateDotExpression(PosEl,
            CreateReferencePathExpr(Prop.Parent,AContext),
@@ -26173,6 +26476,35 @@ var
       else
         begin
         // create  SetExpr=v
+        AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,PosEl));
+        AssignSt.LHS:=SetExpr;
+        SetExpr:=AssignSt;
+        AssignSt.Expr:=RHS;
+        end;
+      end
+    else if LeftJS.ClassType=TJSBracketMemberExpression then
+      begin
+      // getter is an array element
+      // convert to {p:path,get:function(){return this.p[1]},set:function(v){ this.p[1]=v }}
+      BracketExpr:=TJSBracketMemberExpression(LeftJS);
+      PathExpr:=BracketExpr.MExpr;
+      BracketExpr.MExpr:=CreateMemberExpression(['this',TempRefGetPathName]);
+      GetExpr:=BracketExpr;
+      if not (BracketExpr.Name is TJSLiteral)
+          or (TJSLiteral(BracketExpr.Name).Value.ValueType<>jstNumber) then
+        RaiseNotSupported(PosEl,AContext,20270102120005,GetObjName(BracketExpr.Name));
+      BracketExpr:=TJSBracketMemberExpression(CreateElement(TJSBracketMemberExpression,PosEl));
+      BracketExpr.MExpr:=CreateMemberExpression(['this',TempRefGetPathName]);
+      BracketExpr.Name:=CreateLiteralNumber(PosEl,
+        TJSLiteral(TJSBracketMemberExpression(GetExpr).Name).Value.AsNumber);
+      SetExpr:=BracketExpr;
+      SetterArgName:=TempRefObjSetterArgName;
+      RHS:=CreatePrimitiveDotExpr(SetterArgName,PosEl);
+      if aManaged then
+        // create   rtl.setIntfP(path,index,v)
+        SetExpr:=CreateAssignManagedVar(LeftResolved,SetExpr,RHS,AContext,PosEl)
+      else
+        begin
         AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,PosEl));
         AssignSt.LHS:=SetExpr;
         SetExpr:=AssignSt;

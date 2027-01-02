@@ -631,6 +631,7 @@ type
     // advanced record
     Procedure TestAdvRecord_Function;
     Procedure TestAdvRecord_Property;
+    Procedure TestAdvRecord_Property_FieldPath;
     Procedure TestAdvRecord_PropertyDefault;
     Procedure TestAdvRecord_Property_ClassMethod;
     Procedure TestAdvRecord_ClassVarThenVar;
@@ -661,6 +662,8 @@ type
     Procedure TestClass_CallClassMethod;
     Procedure TestClass_CallClassMethodStatic;
     Procedure TestClass_Property;
+    Procedure TestClass_Property_ArrayElement;
+    Procedure TestClass_Property_RecordField;
     Procedure TestClass_Property_ClassMethod;
     Procedure TestClass_Property_ClassMethodStatic;
     Procedure TestClass_Property_Indexed;
@@ -904,6 +907,7 @@ type
     Procedure TestTypeHelper_PassClassConst;
     Procedure TestTypeHelper_PassFuncResult;
     Procedure TestTypeHelper_PassPropertyField;
+    Procedure TestTypeHelper_PassPropertyPath;
     Procedure TestTypeHelper_PassPropertyGetter;
     Procedure TestTypeHelper_PassClassPropertyField;
     Procedure TestTypeHelper_PassClassPropertyGetterStatic;
@@ -1032,6 +1036,7 @@ type
     Procedure TestRTTI_Class_MethodArgFlags;
     Procedure TestRTTI_Class_MethodPrivate;
     Procedure TestRTTI_Class_Property;
+    Procedure TestRTTI_Class_PropertyPath;
     Procedure TestRTTI_Class_PropertyParams;
     Procedure TestRTTI_Class_PropertyPrivate;
     Procedure TestRTTI_Class_ClassProperty;
@@ -18235,6 +18240,63 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestAdvRecord_Property_FieldPath;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch advancedrecords}',
+  'type',
+  '  TPoint = record',
+  '    x: longint;',
+  '  end;',
+  '  TRect = record',
+  '    p: TPoint;',
+  '    v: array[-1..1] of longint;',
+  '    property X: longint read p.x write p.x;',
+  '    property V0: longint read v[0] write v[1];',
+  '  end;',
+  'var r: TRect;',
+  'begin',
+  '  r.X:=r.X+1;',
+  '  r.V0:=r.V0+1;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestAdvRecord_Property_FieldPath',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TPoint", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'rtl.recNewT(this, "TRect", function () {',
+    '  this.$new = function () {',
+    '    var r = Object.create(this);',
+    '    r.p = $mod.TPoint.$new();',
+    '    r.v = rtl.arraySetLength(null, 0, 3);',
+    '    return r;',
+    '  };',
+    '  this.$eq = function (b) {',
+    '    return this.p.$eq(b.p) && rtl.arrayEq(this.v, b.v);',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.p.$assign(s.p);',
+    '    this.v = s.v.slice(0);',
+    '    return this;',
+    '  };',
+    '});',
+    'this.r = this.TRect.$new();',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.r.p.x = $mod.r.p.x + 1;',
+    '$mod.r.v[2] = $mod.r.v[1] + 1;',
+    '']));
+end;
+
 procedure TTestModule.TestAdvRecord_PropertyDefault;
 begin
   StartProgram(false);
@@ -20033,6 +20095,177 @@ begin
     '$mod.Obj.SetInt($mod.Obj.GetInt() + 2);',
     '$mod.Obj.SetInt($mod.Obj.Fx);'
     ]));
+end;
+
+procedure TTestModule.TestClass_Property_ArrayElement;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TKind = (kOK, kHelp);',
+  '  TObject = class',
+  '    FVals: array[5..8] of longint;',
+  '    FKinds: array[TKind] of string;',
+  '    FFlags: array[boolean] of longint;',
+  '    class var FShared: array[''b''..''d''] of longint;',
+  '    procedure DoIt;',
+  '    property Six: longint read FVals[6] write FVals[7];',
+  '    property Help: string read FKinds[kHelp] write FKinds[kHelp];',
+  '    property Flag: longint read FFlags[true] write FFlags[false];',
+  '    class property Shared: longint read FShared[''d''] write FShared[''d''];',
+  '  end;',
+  '  TBird = class',
+  '    property Six;',
+  '  end;',
+  'procedure TObject.DoIt;',
+  'begin',
+  '  Six:=Six+1;',
+  '  Self.Six:=Self.Six+1;',
+  'end;',
+  'var',
+  '  o: TObject;',
+  '  b: TBird;',
+  'begin',
+  '  o.Six:=o.Six+1;',
+  '  o.Help:=o.Help+''a'';',
+  '  o.Flag:=o.Flag;',
+  '  o.Shared:=o.Shared+1;',
+  '  b.Six:=b.Six;',
+  '  with o do',
+  '    Six:=Six+1;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClass_Property_ArrayElement',
+    LinesToStr([ // statements
+    'this.TKind = {',
+    '  "0": "kOK",',
+    '  kOK: 0,',
+    '  "1": "kHelp",',
+    '  kHelp: 1',
+    '};',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.FShared = rtl.arraySetLength(null, 0, 3);',
+    '  this.$init = function () {',
+    '    this.FVals = rtl.arraySetLength(null, 0, 4);',
+    '    this.FKinds = rtl.arraySetLength(null, "", 2);',
+    '    this.FFlags = rtl.arraySetLength(null, 0, 2);',
+    '  };',
+    '  this.$final = function () {',
+    '    this.FVals = undefined;',
+    '    this.FKinds = undefined;',
+    '    this.FFlags = undefined;',
+    '  };',
+    '  this.DoIt = function () {',
+    '    this.FVals[2] = this.FVals[1] + 1;',
+    '    this.FVals[2] = this.FVals[1] + 1;',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TBird", this.TObject, function () {',
+    '});',
+    'this.o = null;',
+    'this.b = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.o.FVals[2] = $mod.o.FVals[1] + 1;',
+    '$mod.o.FKinds[1] = $mod.o.FKinds[1] + "a";',
+    '$mod.o.FFlags[0] = $mod.o.FFlags[1];',
+    '$mod.o.FShared[2] = $mod.o.FShared[2] + 1;',
+    '$mod.b.FVals[2] = $mod.b.FVals[1];',
+    'var $with = $mod.o;',
+    '$with.FVals[2] = $with.FVals[1] + 1;',
+    '']));
+end;
+
+procedure TTestModule.TestClass_Property_RecordField;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TPoint = record',
+  '    x: longint;',
+  '  end;',
+  '  TRect = record',
+  '    p: TPoint;',
+  '    Items: array[1..3] of longint;',
+  '  end;',
+  '  TObject = class',
+  '    r: TRect;',
+  '    Next: TObject;',
+  '    procedure DoIt;',
+  '    property X: longint read r.p.x write r.p.x;',
+  '    property P: TPoint read r.p write r.p;',
+  '    property Item: longint read r.Items[2] write r.Items[3];',
+  '    property NextNext: TObject read Next.Next write Next.Next;',
+  '  end;',
+  'procedure TObject.DoIt;',
+  'begin',
+  '  X:=X+1;',
+  '  Self.X:=Self.X+1;',
+  'end;',
+  'var o: TObject;',
+  'begin',
+  '  o.X:=o.X+1;',
+  '  o.P:=o.P;',
+  '  o.P.x:=3;',
+  '  o.Item:=o.Item;',
+  '  o.NextNext:=o.NextNext;',
+  '  with o do',
+  '    X:=X+1;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClass_Property_RecordField',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TPoint", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'rtl.recNewT(this, "TRect", function () {',
+    '  this.$new = function () {',
+    '    var r = Object.create(this);',
+    '    r.p = $mod.TPoint.$new();',
+    '    r.Items = rtl.arraySetLength(null, 0, 3);',
+    '    return r;',
+    '  };',
+    '  this.$eq = function (b) {',
+    '    return this.p.$eq(b.p) && rtl.arrayEq(this.Items, b.Items);',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.p.$assign(s.p);',
+    '    this.Items = s.Items.slice(0);',
+    '    return this;',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.r = $mod.TRect.$new();',
+    '    this.Next = null;',
+    '  };',
+    '  this.$final = function () {',
+    '    this.r = undefined;',
+    '    this.Next = undefined;',
+    '  };',
+    '  this.DoIt = function () {',
+    '    this.r.p.x = this.r.p.x + 1;',
+    '    this.r.p.x = this.r.p.x + 1;',
+    '  };',
+    '});',
+    'this.o = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.o.r.p.x = $mod.o.r.p.x + 1;',
+    '$mod.o.r.p.$assign($mod.o.r.p);',
+    '$mod.o.r.p.x = 3;',
+    '$mod.o.r.Items[2] = $mod.o.r.Items[1];',
+    '$mod.o.Next.Next = $mod.o.Next.Next;',
+    'var $with = $mod.o;',
+    '$with.r.p.x = $with.r.p.x + 1;',
+    '']));
 end;
 
 procedure TTestModule.TestClass_Property_ClassMethod;
@@ -32969,6 +33202,83 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestTypeHelper_PassPropertyPath;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch typehelpers}',
+  'type',
+  '  TRec = record',
+  '    x: word;',
+  '  end;',
+  '  TObject = class',
+  '    a: array[1..2] of word;',
+  '    r: TRec;',
+  '    property A2: word read a[2] write a[2];',
+  '    property X: word read r.x write r.x;',
+  '  end;',
+  '  THelper = type helper for word',
+  '    procedure Fly;',
+  '  end;',
+  'procedure THelper.Fly;',
+  'begin',
+  'end;',
+  'var o: TObject;',
+  'begin',
+  '  o.A2.Fly;',
+  '  o.X.Fly;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestTypeHelper_PassPropertyPath',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.a = rtl.arraySetLength(null, 0, 2);',
+    '    this.r = $mod.TRec.$new();',
+    '  };',
+    '  this.$final = function () {',
+    '    this.a = undefined;',
+    '    this.r = undefined;',
+    '  };',
+    '});',
+    'rtl.createHelper(this, "THelper", null, function () {',
+    '  this.Fly = function () {',
+    '  };',
+    '});',
+    'this.o = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.THelper.Fly.call({',
+    '  p: $mod.o.a,',
+    '  get: function () {',
+    '      return this.p[1];',
+    '    },',
+    '  set: function (v) {',
+    '      this.p[1] = v;',
+    '    }',
+    '});',
+    '$mod.THelper.Fly.call({',
+    '  p: $mod.o.r,',
+    '  get: function () {',
+    '      return this.p.x;',
+    '    },',
+    '  set: function (v) {',
+    '      this.p.x = v;',
+    '    }',
+    '});',
+    '']));
+end;
+
 procedure TTestModule.TestTypeHelper_PassPropertyGetter;
 begin
   StartProgram(false);
@@ -39649,6 +39959,71 @@ begin
     '      stored: "$getExtSizeStored"',
     '    }',
     '  );',
+    '});',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestRTTI_Class_PropertyPath;
+begin
+  WithTypeInfo:=true;
+  StartProgram(false);
+  Add([
+  'type',
+  '  TPoint = record',
+  '    x: longint;',
+  '  end;',
+  '  TObject = class',
+  '  private',
+  '    FVals: array[1..3] of longint;',
+  '    FPos: TPoint;',
+  '  published',
+  '    property A: longint read FVals[2] write FVals[3];',
+  '    property X: longint read FPos.x;',
+  '  end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRTTI_Class_PropertyPath',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TPoint", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '  var $r = $mod.$rtti.$Record("TPoint", {}, this);',
+    '  $r.addField("x", rtl.longint);',
+    '});',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.FVals = rtl.arraySetLength(null, 0, 3);',
+    '    this.FPos = $mod.TPoint.$new();',
+    '  };',
+    '  this.$final = function () {',
+    '    this.FVals = undefined;',
+    '    this.FPos = undefined;',
+    '  };',
+    '  var $r = this.$rtti;',
+    '  $mod.$rtti.$StaticArray("TObject.FVals$a", {',
+    '    dims: [3],',
+    '    eltype: rtl.longint',
+    '  });',
+    '  this.$getA = function () {',
+    '    return this.FVals[1];',
+    '  };',
+    '  this.$setA = function (v) {',
+    '    this.FVals[2] = v;',
+    '  };',
+    '  $r.addProperty("A", 3, rtl.longint, "$getA", "$setA");',
+    '  this.$getX = function () {',
+    '    return this.FPos.x;',
+    '  };',
+    '  $r.addProperty("X", 1, rtl.longint, "$getX", "");',
     '});',
     '']),
     LinesToStr([ // $mod.$main

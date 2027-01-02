@@ -287,6 +287,7 @@ type
     procedure UseImplBlock(Block: TPasImplBlock; Mark: boolean); virtual;
     procedure UseImplElement(El: TPasImplElement); virtual;
     procedure UseExpr(El: TPasExpr); virtual;
+    procedure UsePropertyAccessor(Expr: TPasExpr; Access: TResolvedRefAccess); virtual;
     procedure UseExprRef(El: TPasElement; Expr: TPasExpr;
       Access: TResolvedRefAccess; UseFull: boolean); virtual;
     procedure UseInheritedExpr(El: TInheritedExpr); virtual;
@@ -1283,8 +1284,8 @@ begin
     for i:=0 to Args.Count-1 do
       UseSubEl(TPasArgument(Args[i]).ArgType);
     UseSubEl(Resolver.GetPasPropertyType(Prop));
-    UseElement(Resolver.GetPasPropertyGetter(Prop),rraRead,false);
-    UseElement(Resolver.GetPasPropertySetter(Prop),rraRead,false);
+    UsePropertyAccessor(Resolver.GetPasPropertyReadAccessor(Prop),rraRead);
+    UsePropertyAccessor(Resolver.GetPasPropertyWriteAccessor(Prop),rraRead);
     UseElement(Resolver.GetPasPropertyIndex(Prop),rraRead,false);
     // stored and defaultvalue are only used with typeinfo -> mark as used
     UseElement(Resolver.GetPasPropertyStoredExpr(Prop),rraRead,false);
@@ -2016,6 +2017,37 @@ begin
     UseExpr(Branch.Value);
     end;
   UseExpr(El.ElseExpr);
+end;
+
+procedure TPasAnalyzer.UsePropertyAccessor(Expr: TPasExpr;
+  Access: TResolvedRefAccess);
+// mark all elements of a property accessor, e.g. Field, Proc, Arr[1], Rec.Field
+var
+  Decl: TPasElement;
+  Bin: TBinaryExpr;
+  i: Integer;
+begin
+  if Expr=nil then exit;
+  UseElement(Resolver.GetAccessorDeclaration(Expr),Access,false);
+  if not Resolver.IsAccessorPath(Expr) then exit;
+  if Expr is TParamsExpr then
+    begin
+    for i:=0 to length(TParamsExpr(Expr).Params)-1 do
+      UseExpr(TParamsExpr(Expr).Params[i]);
+    Expr:=TParamsExpr(Expr).Value;
+    end;
+  while Expr is TBinaryExpr do
+    begin
+    Bin:=TBinaryExpr(Expr);
+    Expr:=Bin.Left;
+    Decl:=Resolver.GetAccessorDeclaration(Expr);
+    if Decl is TPasType then exit;
+    // writing a record field writes the record, a class instance is only read
+    Decl:=Resolver.GetAccessorDeclaration(Bin.right);
+    if not (Decl.Parent is TPasRecordType) and not (Decl.Parent is TPasVariant) then
+      Access:=rraRead;
+    UseElement(Resolver.GetAccessorDeclaration(Expr),Access,false);
+    end;
 end;
 
 procedure TPasAnalyzer.UseExprRef(El: TPasElement; Expr: TPasExpr;
@@ -2815,9 +2847,9 @@ begin
       '');
     {$ENDIF}
     if UseRead then
-      UseElement(Resolver.GetPasPropertyGetter(Prop),rraRead,false);
+      UsePropertyAccessor(Resolver.GetPasPropertyReadAccessor(Prop),rraRead);
     if UseWrite then
-      UseElement(Resolver.GetPasPropertySetter(Prop),rraAssign,false);
+      UsePropertyAccessor(Resolver.GetPasPropertyWriteAccessor(Prop),rraAssign);
     end;
 end;
 
