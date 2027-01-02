@@ -712,6 +712,9 @@ type
     Procedure TestClass_TObjectFreeNewInstance;
     Procedure TestClass_TObjectFreeLowerCase;
     Procedure TestClass_TObjectFreeFunctionFail;
+    Procedure TestClass_TObjectFreeFunctionNoBracketsFail;
+    Procedure TestClass_TObjectFreeFuncVarFail;
+    Procedure TestClass_TObjectFreeFuncNameIsResult;
     Procedure TestClass_TObjectFreePropertyFail;
     Procedure TestClass_ForIn;
     Procedure TestClass_DispatchMessage;
@@ -23000,6 +23003,87 @@ begin
   '']);
   SetExpectedPasResolverError(sFreeNeedsVar,nFreeNeedsVar);
   ConvertProgram;
+end;
+
+procedure TTestModule.TestClass_TObjectFreeFunctionNoBracketsFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class',
+  '    procedure Free;',
+  '  end;',
+  'procedure tobject.free;',
+  'begin',
+  'end;',
+  'function F: tobject;',
+  'begin',
+  'end;',
+  'begin',
+  '  F.Free;',
+  '']);
+  SetExpectedPasResolverError(sFreeNeedsVar,nFreeNeedsVar);
+  ConvertProgram;
+end;
+
+procedure TTestModule.TestClass_TObjectFreeFuncVarFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class',
+  '    procedure Free;',
+  '  end;',
+  '  TFunc = function: tobject;',
+  'procedure tobject.free;',
+  'begin',
+  'end;',
+  'var f: TFunc;',
+  'begin',
+  '  f.Free;',
+  '']);
+  SetExpectedPasResolverError(sFreeNeedsVar,nFreeNeedsVar);
+  ConvertProgram;
+end;
+
+procedure TTestModule.TestClass_TObjectFreeFuncNameIsResult;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class',
+  '    procedure Free;',
+  '  end;',
+  'procedure tobject.free;',
+  'begin',
+  'end;',
+  'function F: tobject;',
+  'begin',
+  '  F.Free;',
+  '  F.Free();',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClass_TObjectFreeFuncNameIsResult',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.Free = function () {',
+    '  };',
+    '});',
+    'this.F = function () {',
+    '  var Result = null;',
+    '  Result = rtl.freeLoc(Result);',
+    '  Result = rtl.freeLoc(Result);',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
 end;
 
 procedure TTestModule.TestClass_TObjectFreePropertyFail;

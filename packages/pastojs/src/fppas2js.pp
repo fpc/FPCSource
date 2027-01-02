@@ -5047,9 +5047,12 @@ procedure TPas2JSResolver.ResolveNameExpr(El: TPasExpr; const aName: string;
          or (IdentEl.ClassType=TPasConst) then
         exit; // readable and writable variable -> ok
       if (IdentEl.ClassType=TPasResultElement)
-          and (Left is TPrimitiveExpr) then
+          and (Left is TPrimitiveExpr)
+          and (Left.CustomData is TResolvedReference)
+          and (TResolvedReference(Left.CustomData).Declaration=IdentEl) then
         begin
         // "Result.Free" -> ok
+        // Note: "Func.Free" and "FuncVar.Free" are implicit calls -> not ok
         exit;
         end;
       {$IFDEF VerbosePas2JS}
